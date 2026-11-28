@@ -27,3 +27,12 @@ add_action( 'wp_enqueue_scripts', function () {
 		);
 	}
 }, 99 );
+
+// 3) La foto principal se pide con prioridad alta: competía con fuentes y scripts (28-nov).
+add_filter( 'woocommerce_gallery_image_html_attachment_image_params', function ( $params, $attachment_id, $image_size, $main_image ) {
+	if ( $main_image ) {
+		$params['fetchpriority'] = 'high';
+		$params['loading']       = 'eager';
+	}
+	return $params;
+}, 10, 4 );

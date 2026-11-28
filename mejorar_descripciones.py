@@ -313,6 +313,9 @@ def _opciones_accesorio(prod):
     return " ".join(frases)
 
 
+PATRON_PROMO = re.compile(r"promoci[oó]n|ll[eé]vate|\bS/\.?\s?\d|\b2x\d|descuento|oferta especial", re.I)
+
+
 def quitar_promos(desc):
     desc = re.sub(r"<h2>\s*Promociones.*?</h2>.*?(?=<h2|\Z)", "", desc, flags=re.S | re.I)
     return re.sub(r"<p>\s*<img[^>]*aplicador[^>]*>\s*</p>", "", desc, flags=re.I)
@@ -331,9 +334,13 @@ def calcular(prod):
         nueva_desc = quitar_promos(desc)
         if nueva_desc != desc:
             payload["description"] = nueva_desc
-        corta = corta_generica(prod)
-        if corta:
-            payload["short_description"] = corta
+        # Solo se rehace la descripción corta si está vacía o trae promociones/precios: las que ya
+        # escribió este script (o el panel) se respetan. Así el script se puede correr cada semana.
+        corta_actual = _texto(prod.get("short_description"))
+        if not corta_actual or PATRON_PROMO.search(corta_actual):
+            corta = corta_generica(prod)
+            if corta:
+                payload["short_description"] = corta
         info["tipo"] = "otro"
     for k in list(payload):
         if _texto(payload[k]) == _texto(prod.get(k)):

@@ -222,6 +222,9 @@ def revisar_blog(s):
         "proximo": min(((p["date"][:10], p["title"]["raw"]) for p in fut), default=None),
         "dias_desde_ultimo": (datetime.now() - datetime.fromisoformat(ultima)).days if ultima else None,
         "sin_imagen_destacada": [p["title"]["raw"] for p in pub + fut if not p.get("featured_media")],
+        # Programados cuya fecha ya pasó: WordPress perdió el evento de publicación ("missed schedule")
+        "programados_vencidos": [f'{p["title"]["raw"]} (id {p["id"]}, {p["date"][:10]})' for p in fut
+                                 if datetime.fromisoformat(p["date_gmt"]) < datetime.utcnow() - timedelta(hours=1)],
         "urls_publicadas": [p["link"] for p in pub],
     }
 
@@ -313,6 +316,10 @@ def construir_acciones(d, anterior):
         claude.append("Hubo agradecimientos postventa pero 0 reseñas nuevas: proponer un mensaje de reseña más directo o un incentivo.")
     if blog["programados"] < 2:
         claude.append("Quedan menos de 2 artículos programados: redactar 2 artículos nuevos y subirlos como borradores.")
+    if blog.get("programados_vencidos"):
+        usuario.append("Artículos programados que WordPress no publicó en su fecha: "
+                       + "; ".join(blog["programados_vencidos"])
+                       + ". Entradas → abrir el artículo → Publicar (o pídeselo a Claude).")
     if blog["borradores"]:
         usuario.append(f"Revisar y programar {blog['borradores']} borradores del blog.")
     if blog["sin_imagen_destacada"]:
