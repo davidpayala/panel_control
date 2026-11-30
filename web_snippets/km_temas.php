@@ -134,7 +134,9 @@ if ( ! function_exists( 'km_tema_estilos' ) ) {
 					// Cabecera: guirnalda de bastón de caramelo bajo la barra.
 					. '.km-header{border-bottom:0;position:relative}'
 					. '@media(min-width:782px){.km-header{position:sticky}}'
-					. '.km-header:after{content:"";position:absolute;left:0;right:0;bottom:-5px;height:5px;z-index:2;background:repeating-linear-gradient(-45deg,var(--kmn-rojo) 0 10px,#fff 10px 16px,var(--kmn-verde) 16px 26px,#fff 26px 32px)}'
+					. '.km-header:after{content:"";position:absolute;left:0;right:0;bottom:-5px;height:5px;z-index:1;pointer-events:none;background:repeating-linear-gradient(-45deg,var(--kmn-rojo) 0 10px,#fff 10px 16px,var(--kmn-verde) 16px 26px,#fff 26px 32px)}'
+					// Los submenús de la cabecera quedan por encima de la guirnalda (antes tapaba "Lentes Fantasía").
+					. '.km-header .wp-block-navigation__submenu-container{z-index:20!important}'
 					// Botones principales en rojo (los de borde se mantienen).
 					. '.wp-block-button:not(.is-style-outline)>.wp-block-button__link,button.single_add_to_cart_button,.wc-block-components-button:not(.is-link),.wp-block-search__button,.wc-block-cart__submit-button{background-color:var(--kmn-rojo)!important;color:#fff!important}'
 					. '.wp-block-button:not(.is-style-outline)>.wp-block-button__link:hover,button.single_add_to_cart_button:hover,.wc-block-components-button:not(.is-link):hover{background-color:var(--km-pd)!important}'
