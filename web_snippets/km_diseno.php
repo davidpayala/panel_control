@@ -101,7 +101,7 @@ img{max-width:100%}
 .km-header .wp-block-search__input{border:0!important;background:transparent;padding:10px 16px;font-size:14px}
 .km-header .wp-block-search__button{margin:0!important;border-radius:999px!important;background:var(--km-p)!important;color:#fff!important;padding:8px 14px!important}
 .km-header__iconos{flex:none;gap:6px!important}
-/* PC: queda fija la barra del logo y el menú; la franja de avisos de arriba se va al bajar (30-nov). Lo fijo es el <header> de la plantilla, corrido hacia arriba el alto de la franja (--km-tb-h, lo mide un script). */@media(min-width:782px){header.site-header{position:sticky;top:calc(-1 * var(--km-tb-h,46px));z-index:50}.admin-bar header.site-header{top:calc(32px - var(--km-tb-h,46px))}.km-header{position:relative;z-index:50}}
+/* PC (≥1024 px de ancho y ≥600 px de alto; no celular en horizontal ni tablet vertical, donde el menú ocupa 2–3 filas): queda fija la barra del logo y el menú; la franja de avisos de arriba se va al bajar (30-nov). Lo fijo es el <header> de la plantilla, corrido hacia arriba el alto de la franja (--km-tb-h, lo mide un script). */@media(min-width:1024px) and (min-height:600px){header.site-header{position:sticky;top:calc(-1 * var(--km-tb-h,46px));z-index:50}.admin-bar header.site-header{top:calc(32px - var(--km-tb-h,46px))}.km-header{position:relative;z-index:50}}
 @media(max-width:781px){
  .km-header__row{flex-wrap:wrap!important;gap:10px 14px!important;padding:8px 16px!important}
  .km-header .wp-block-site-logo{margin-right:auto}
