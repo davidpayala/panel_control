@@ -110,9 +110,9 @@ if ( ! function_exists( 'km_tema_estilos' ) ) {
 				// la original. Generadas con web_snippets/imagenes_categorias/navidad.py; ya subidas a la biblioteca.
 				'imagenes' => array(
 					'km-cat-accesorios-cuadrado-v2' => '2026/11/km-cat-accesorios-cuadrado-v2-navidad',
-					'km-cat-accesorios' => '2026/11/km-cat-accesorios-navidad',
-					'km-cat-fantasia' => '2026/11/km-cat-fantasia-navidad',
-					'km-cat-naturales' => '2026/11/km-cat-naturales-navidad',
+					'km-cat-accesorios' => '2026/11/km-cat-accesorios-navidad2',
+					'km-cat-fantasia' => '2026/11/km-cat-fantasia-navidad2',
+					'km-cat-naturales' => '2026/11/km-cat-naturales-navidad2',
 					'km-col-azul' => '2026/11/km-col-azul-navidad',
 					'km-col-gris' => '2026/11/km-col-gris-navidad',
 					'km-col-marron' => '2026/11/km-col-marron-navidad',
@@ -163,6 +163,8 @@ if ( ! function_exists( 'km_tema_estilos' ) ) {
 					. '.km-promo-ficha{border-color:var(--kmn-rojo);background:#fff7f1 linear-gradient(90deg,var(--kmn-rojo),var(--kmn-oro),var(--kmn-verde)) top/100% 4px no-repeat}'
 					// Banners de las páginas de categoría (bloque Cover): nieve fija y guirnalda abajo, solo CSS (0 KB extra).
 					. '.wp-block-post-content .wp-block-cover:after{content:"";position:absolute;inset:0;pointer-events:none;z-index:1;background:radial-gradient(circle at 15% 25%,rgba(255,255,255,.45) 0 1.5px,transparent 2.5px) 0 0/140px 140px,repeating-linear-gradient(-45deg,var(--kmn-rojo) 0 10px,#fff 10px 16px,var(--kmn-verde) 16px 26px,#fff 26px 32px) bottom/100% 6px no-repeat}'
+					// Fichas de la portada (esferas): se muestran completas, con su proporción reservada (sin saltos).
+					. '.wp-block-uagb-image img[src*="-navidad2"]{width:100%!important;height:auto!important;aspect-ratio:736/900!important;object-fit:cover!important;object-position:50% 50%!important}'
 					// Fichas de categoría (core/image y uagb/image): borde dorado suave al pasar el mouse.
 					. '.wp-block-image a img[src*="-navidad"],.wp-block-uagb-image a img[src*="-navidad"]{transition:box-shadow .25s,transform .25s}.wp-block-image a:hover img[src*="-navidad"],.wp-block-uagb-image a:hover img[src*="-navidad"]{box-shadow:0 0 0 3px var(--kmn-oro),0 10px 24px rgba(138,20,29,.18);transform:translateY(-2px)}',
 			),

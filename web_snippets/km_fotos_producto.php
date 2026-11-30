@@ -20,16 +20,23 @@ add_filter( 'render_block_woocommerce/product-image', function ( $html ) {
 	return preg_replace( '/\ssizes="[^"]*"/', ' sizes="' . KM_CARD_SIZES . '"', $html, 1 );
 } );
 
+// El adjunto se busca por la URL que realmente se muestra (src): el ID de la clase uag-image-N a veces es
+// el de una imagen antigua ya reemplazada, y su srcset haría ver la imagen vieja.
 add_filter( 'render_block_uagb/image', function ( $html ) {
-	if ( ! preg_match( '/class="uag-image-(\d+)"/', $html, $m ) ) {
+	if ( ! preg_match( '/<img\b[^>]*\ssrc="([^"]+)"/', $html, $m ) ) {
 		return $html;
 	}
-	$set = wp_get_attachment_image_srcset( (int) $m[1], 'full' );
+	$src = preg_replace( '/-\d+x\d+(\.\w+)$/', '$1', $m[1] );
+	$id  = attachment_url_to_postid( $src );
+	$set = $id ? wp_get_attachment_image_srcset( $id, 'full' ) : '';
 	if ( ! $set ) {
-		return $html;
+		// Sin adjunto conocido: se quita el srcset (podría apuntar a otra imagen) y queda solo el src.
+		return preg_replace( '/\s(srcset|sizes)="[^"]*"/', '', $html );
 	}
-	$html = preg_replace( '/\ssrcset="[^"]*"/', ' srcset="' . esc_attr( $set ) . '"', $html, 1 );
-	return preg_replace( '/\ssizes="[^"]*"/', ' sizes="auto, (max-width: 480px) 150px, 360px"', $html, 1 );
+	$w     = preg_match( '/\swidth="(\d+)"/', $html, $wm ) ? (int) $wm[1] : 360;
+	$sizes = $w <= 300 ? 'auto, (max-width: 480px) 150px, ' . $w . 'px' : 'auto, (max-width: 781px) 92vw, ' . $w . 'px';
+	$html  = preg_replace( '/\ssrcset="[^"]*"/', ' srcset="' . esc_attr( $set ) . '"', $html, 1 );
+	return preg_replace( '/\ssizes="[^"]*"/', ' sizes="' . $sizes . '"', $html, 1 );
 } );
 
 add_action( 'rest_api_init', function () {
