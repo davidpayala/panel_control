@@ -564,10 +564,13 @@ def render_tab_promociones():
         st.caption("Se aplica a todo kmlentes.pe solo entre las fechas de arriba (y con la promo activa). "
                    "Al terminar, la web vuelve sola a su estilo normal y la portada recupera su imagen de siempre.")
         temas = list(promos.TEMAS)
-        c1, c2 = st.columns([2, 1])
+        c1, c2, c3 = st.columns([2, 1, 1])
         tema = c1.selectbox("Tema", temas, index=temas.index(d.get("tema", "")) if d.get("tema", "") in temas else 0,
                             format_func=promos.TEMAS.get)
         nieve = c2.checkbox("❄️ Nieve cayendo", value=bool(d.get("tema_nieve", True)))
+        imgs_tema = c3.checkbox("🖼️ Fichas de categoría del tema", value=bool(d.get("tema_imagenes", True)),
+                                help="Cambia las imágenes de Naturales, Fantasía, colores y marcas por su versión del tema "
+                                     "(ya guardadas en la web). Al apagar el tema vuelven las normales.")
         banner = st.text_input("Banner de la portada (URL de la imagen; vacío = dejar la imagen normal)", d.get("banner", ""),
                                help="Sube la imagen a la biblioteca de medios de WordPress y pega aquí su URL.")
         c1, c2, c3, c4 = st.columns([3, 2, 1, 1])
@@ -594,7 +597,7 @@ def render_tab_promociones():
             "precio_base": base, "packs": [p for p in nuevos if p["precio"] > 0],
             "regalo": regalo.strip(), "envio": envio.strip(), "barra": barra.strip(), "frase_ia": frase_ia.strip(),
             "usar_mensajes": u_msg, "usar_estados": u_est, "usar_facebook": u_fb,
-            "tema": tema, "tema_nieve": nieve, "banner": banner.strip(), "banner_alt": banner_alt.strip(),
+            "tema": tema, "tema_nieve": nieve, "tema_imagenes": imgs_tema, "banner": banner.strip(), "banner_alt": banner_alt.strip(),
             "banner_enlace": banner_enlace.strip(), "banner_w": int(banner_w), "banner_h": int(banner_h),
             "registro_sanitario": {str(r["marca"]).strip(): str(r["texto"]).strip() for _, r in rs_ed.iterrows()
                                    if str(r["marca"] or "").strip() and str(r["texto"] or "").strip()},

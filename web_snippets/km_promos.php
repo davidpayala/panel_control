@@ -18,6 +18,7 @@ if ( ! function_exists( 'km_promo_cfg' ) ) {
 			// Estilo de temporada (snippet 'KM: temas de temporada'): '' = estilo normal.
 			'tema'          => '',
 			'tema_nieve'    => true,
+			'tema_imagenes' => true,
 			'banner'        => '',
 			'banner_alt'    => '',
 			'banner_enlace' => '',
@@ -282,6 +283,7 @@ add_action( 'rest_api_init', function () {
 				'barra'       => sanitize_text_field( (string) $r->get_param( 'barra' ) ),
 				'tema'          => sanitize_key( (string) $r->get_param( 'tema' ) ),
 				'tema_nieve'    => (bool) $r->get_param( 'tema_nieve' ),
+				'tema_imagenes' => null === $r->get_param( 'tema_imagenes' ) ? true : (bool) $r->get_param( 'tema_imagenes' ),
 				'banner'        => esc_url_raw( (string) $r->get_param( 'banner' ) ),
 				'banner_alt'    => sanitize_text_field( (string) $r->get_param( 'banner_alt' ) ),
 				'banner_enlace' => esc_url_raw( (string) $r->get_param( 'banner_enlace' ) ),

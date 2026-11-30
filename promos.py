@@ -20,7 +20,7 @@ CATEGORIAS_LENTE = ("estilo natural", "estilo fantasía", "estilo fantasia")
 # Temas visuales disponibles en la web (deben existir en km_tema_estilos() de web_snippets/km_temas.php).
 TEMAS = {"": "Ninguno (estilo normal)", "navidad": "🎄 Navidad"}
 CAMPOS_WEB = ("activo", "nombre", "desde", "hasta", "precio_base", "packs", "regalo", "barra",
-              "tema", "tema_nieve", "banner", "banner_alt", "banner_enlace", "banner_w", "banner_h")
+              "tema", "tema_nieve", "tema_imagenes", "banner", "banner_alt", "banner_enlace", "banner_w", "banner_h")
 
 DEFECTO = {
     "activo": True,
@@ -39,6 +39,7 @@ DEFECTO = {
     # Estilo de la web mientras la promo está vigente (snippet 'KM: temas de temporada'). "" = estilo normal.
     "tema": "navidad",
     "tema_nieve": True,
+    "tema_imagenes": True,
     "banner": "https://kmlentes.pe/wp-content/uploads/2026/11/banner-navidad-2026-promo-lentes.webp",
     "banner_alt": "¡Feliz Navidad! Lentes de contacto naturales y de fantasía: 2 pares a S/99 y 3 pares a S/139",
     "banner_enlace": "/promociones/",

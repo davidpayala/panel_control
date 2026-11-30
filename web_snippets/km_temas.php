@@ -50,6 +50,28 @@ if ( ! function_exists( 'km_tema_banner' ) ) {
 	}
 }
 
+// Tamaños del banner: en celular ocupa el ancho de la pantalla; en PC, la columna derecha (~650 px).
+if ( ! defined( 'KM_HERO_SIZES' ) ) {
+	define( 'KM_HERO_SIZES', '(max-width: 781px) calc(100vw - 32px), 660px' );
+}
+
+// srcset del banner (tamaños que WordPress ya generó al subirlo), para no mandar 1640 px a un celular.
+if ( ! function_exists( 'km_tema_banner_srcset' ) ) {
+	function km_tema_banner_srcset() {
+		static $rs = null;
+		if ( null !== $rs ) {
+			return $rs;
+		}
+		$rs = '';
+		$b  = km_tema_banner();
+		if ( $b ) {
+			$id = attachment_url_to_postid( $b['src'] );
+			$rs = $id ? (string) wp_get_attachment_image_srcset( $id, 'full' ) : '';
+		}
+		return $rs;
+	}
+}
+
 // Imagen a precargar en la portada (la usa el snippet 'banner optimi').
 if ( ! function_exists( 'km_hero_imagen' ) ) {
 	function km_hero_imagen() {
@@ -68,7 +90,9 @@ add_filter( 'render_block_core/image', function ( $html, $block ) {
 		return $html;
 	}
 	$dim = ( $b['w'] && $b['h'] ) ? ' width="' . $b['w'] . '" height="' . $b['h'] . '" style="aspect-ratio:' . $b['w'] . '/' . $b['h'] . '"' : '';
-	$img = '<img src="' . esc_url( $b['src'] ) . '" alt="' . esc_attr( $b['alt'] ) . '"' . $dim . ' fetchpriority="high" decoding="async"/>';
+	$rs  = km_tema_banner_srcset();
+	$set = $rs ? ' srcset="' . esc_attr( $rs ) . '" sizes="' . KM_HERO_SIZES . '"' : '';
+	$img = '<img src="' . esc_url( $b['src'] ) . '"' . $set . ' alt="' . esc_attr( $b['alt'] ) . '"' . $dim . ' fetchpriority="high"/>';
 	if ( $b['enlace'] ) {
 		$img = '<a href="' . esc_url( $b['enlace'] ) . '">' . $img . '</a>';
 	}
@@ -82,6 +106,25 @@ if ( ! function_exists( 'km_tema_estilos' ) ) {
 		return array(
 			'navidad' => array(
 				'nieve' => true,
+				// Fichas de categoría/color/marca: versión navideña (franja roja, nieve, acebo). Mismo tamaño que
+				// la original. Generadas con web_snippets/imagenes_categorias/navidad.py; ya subidas a la biblioteca.
+				'imagenes' => array(
+					'km-cat-accesorios-cuadrado-v2' => '2026/11/km-cat-accesorios-cuadrado-v2-navidad',
+					'km-cat-accesorios' => '2026/11/km-cat-accesorios-navidad',
+					'km-cat-fantasia' => '2026/11/km-cat-fantasia-navidad',
+					'km-cat-naturales' => '2026/11/km-cat-naturales-navidad',
+					'km-col-azul' => '2026/11/km-col-azul-navidad',
+					'km-col-gris' => '2026/11/km-col-gris-navidad',
+					'km-col-marron' => '2026/11/km-col-marron-navidad',
+					'km-col-miel' => '2026/11/km-col-miel-navidad',
+					'km-col-verde' => '2026/11/km-col-verde-navidad',
+					'km-marca-freshlady' => '2026/11/km-marca-freshlady-navidad',
+					'km-marca-meetone' => '2026/11/km-marca-meetone-navidad',
+					'km-marca-otras' => '2026/11/km-marca-otras-navidad',
+					'km-sub-circle' => '2026/11/km-sub-circle-navidad',
+					'km-sub-miopia' => '2026/11/km-sub-miopia-navidad',
+					'km-sub-todos' => '2026/11/km-sub-todos-navidad',
+				),
 				'css'   =>
 					':root{--km-p:#b3202a;--km-pd:#8a141d;--km-dark:#3a0d12;--km-soft:#fdf6ee;--km-line:#f0e1d2;--kmn-rojo:#b3202a;--kmn-verde:#17603f;--kmn-oro:#e0b25a;--ico-copo:' . $copo . '}'
 					// Franja superior: roja, con íconos dorados.
@@ -117,11 +160,36 @@ if ( ! function_exists( 'km_tema_estilos' ) ) {
 					. '.km-pagos .km-pagos__txt:before{background:var(--kmn-oro)}'
 					// Ficha y carrito.
 					. '.km-confianza li:before{background:var(--kmn-verde)}'
-					. '.km-promo-ficha{border-color:var(--kmn-rojo);background:#fff7f1 linear-gradient(90deg,var(--kmn-rojo),var(--kmn-oro),var(--kmn-verde)) top/100% 4px no-repeat}',
+					. '.km-promo-ficha{border-color:var(--kmn-rojo);background:#fff7f1 linear-gradient(90deg,var(--kmn-rojo),var(--kmn-oro),var(--kmn-verde)) top/100% 4px no-repeat}'
+					// Banners de las páginas de categoría (bloque Cover): nieve fija y guirnalda abajo, solo CSS (0 KB extra).
+					. '.wp-block-post-content .wp-block-cover:after{content:"";position:absolute;inset:0;pointer-events:none;z-index:1;background:radial-gradient(circle at 15% 25%,rgba(255,255,255,.45) 0 1.5px,transparent 2.5px) 0 0/140px 140px,repeating-linear-gradient(-45deg,var(--kmn-rojo) 0 10px,#fff 10px 16px,var(--kmn-verde) 16px 26px,#fff 26px 32px) bottom/100% 6px no-repeat}'
+					// Fichas de categoría (core/image y uagb/image): borde dorado suave al pasar el mouse.
+					. '.wp-block-image a img[src*="-navidad"],.wp-block-uagb-image a img[src*="-navidad"]{transition:box-shadow .25s,transform .25s}.wp-block-image a:hover img[src*="-navidad"],.wp-block-uagb-image a:hover img[src*="-navidad"]{box-shadow:0 0 0 3px var(--kmn-oro),0 10px 24px rgba(138,20,29,.18);transform:translateY(-2px)}',
 			),
 		);
 	}
 }
+
+// Cambia al vuelo las imágenes km-*.webp por su versión de temporada (también los tamaños -300x300, etc.).
+// Corre antes que 'KM: imágenes ligeras' (prioridad 20), que luego les pone srcset/lazy de la imagen nueva.
+add_filter( 'render_block', function ( $html, $block ) {
+	$tipo = $block['blockName'] ?? '';
+	if ( ( 'core/image' !== $tipo && 'core/cover' !== $tipo && 'uagb/image' !== $tipo ) || false === strpos( $html, '/km-' ) ) {
+		return $html;
+	}
+	$t = km_tema_activo();
+	$e = km_tema_estilos();
+	if ( '' === $t || empty( $e[ $t ]['imagenes'] ) ) {
+		return $html;
+	}
+	if ( function_exists( 'km_promo_cfg' ) && isset( km_promo_cfg()['tema_imagenes'] ) && ! km_promo_cfg()['tema_imagenes'] && empty( $_GET['km_tema'] ) ) {
+		return $html; // desactivado en el panel: fichas normales aunque el tema esté puesto
+	}
+	$mapa = $e[ $t ]['imagenes'];
+	return preg_replace_callback( '#/uploads/\d{4}/\d\d/(km-[a-z0-9-]+?)(-\d+x\d+)?\.webp#', function ( $m ) use ( $mapa ) {
+		return isset( $mapa[ $m[1] ] ) ? '/uploads/' . $mapa[ $m[1] ] . ( $m[2] ?? '' ) . '.webp' : $m[0];
+	}, $html );
+}, 10, 2 );
 
 add_action( 'wp_head', function () {
 	$t = km_tema_activo();
