@@ -18,6 +18,7 @@ SNIPPETS = {
     'KM: temas de temporada': 'web_snippets/km_temas.php',
     'KM: imágenes ligeras': 'web_snippets/km_imagenes_ligeras.php',
     'KM: fotos de producto livianas': 'web_snippets/km_fotos_producto.php',
+    'KM: velocidad de categorías': 'web_snippets/km_velocidad.php',
 }
 B = 'https://kmlentes.pe/wp-json/code-snippets/v1/snippets'
 
