@@ -191,7 +191,10 @@ def render_tab_videos():
                                   format_func=lambda s: SESIONES_VIS[s])
         fotos_lentes = st.checkbox("Mantener también los estados con FOTO en la cuenta Lentes",
                                    value=bool(cfg.get('fotos_lentes', False)),
-                                   help="Apagado: Lentes solo publica los videos. Principal (pelucas) sigue con sus estados normales.")
+                                   help="Apagado: Lentes solo publica los videos.")
+        fotos_lentes_pri = st.checkbox("Mantener también fotos de LENTES en los estados de Principal",
+                                       value=bool(cfg.get('fotos_lentes_principal', False)),
+                                       help="Apagado: en Principal los lentes van solo por video y las fotos son solo de pelucas.")
 
         def t(s):
             h, m = (int(x) for x in s.split(':'))
@@ -219,7 +222,7 @@ def render_tab_videos():
             else:
                 cfg.update({
                     'activo': activo_gen, 'estados_activo': activo_est, 'plantillas': plantillas,
-                    'estados_sesiones': sesiones, 'fotos_lentes': fotos_lentes,
+                    'estados_sesiones': sesiones, 'fotos_lentes': fotos_lentes, 'fotos_lentes_principal': fotos_lentes_pri,
                     'manana': [m_ini.strftime('%H:%M'), m_fin.strftime('%H:%M')],
                     'tarde': [t_ini.strftime('%H:%M'), t_fin.strftime('%H:%M')],
                     'separacion_min': int(sep), 'texto_estado': texto.strip(),

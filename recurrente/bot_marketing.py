@@ -164,7 +164,8 @@ def grupos_listos(conn):
 # ==============================================================================
 # 🧠 MOTOR DE SELECCIÓN DE PRODUCTOS (Optimizado en RAM)
 # ==============================================================================
-def buscar_producto_dinamico(conn, col_probabilidad):
+def buscar_producto_dinamico(conn, col_probabilidad, excluir_macro=None):
+    """excluir_macro: línea mayor que no se elige (ej. 'Lentes' en los estados de Principal, que van por video)."""
     query_pesos = text(f"""
         SELECT TRIM(s.macro_categoria) as macro, TRIM(s.subcategoria) as subcat, MAX(s.{col_probabilidad}) as prob
         FROM Variantes v
@@ -173,11 +174,12 @@ def buscar_producto_dinamico(conn, col_probabilidad):
                                     AND TRIM(p.macro_categoria) ILIKE TRIM(s.macro_categoria)
         WHERE COALESCE(v.stock_interno, 0) > 0
           AND p.url_imagen IS NOT NULL AND TRIM(p.url_imagen) != ''
+          AND (CAST(:excl AS TEXT) IS NULL OR TRIM(s.macro_categoria) NOT ILIKE CAST(:excl AS TEXT))
         GROUP BY TRIM(s.macro_categoria), TRIM(s.subcategoria)
         HAVING COALESCE(MAX(s.{col_probabilidad}), 0) > 0
     """)
     
-    categorias_validas = conn.execute(query_pesos).fetchall()
+    categorias_validas = conn.execute(query_pesos, {"excl": excluir_macro}).fetchall()
     if not categorias_validas:
         return None 
         
@@ -601,12 +603,17 @@ def ejecutar_francotirador():
                     if cfg_v.get('estados_activo') and not cfg_v.get('fotos_lentes', False):
                         cuentas_estados = [c for c in cuentas_estados if c["sesion"] != "default"]
                         log_mkt(" 🎬 Lentes publica videos automáticos: se omiten sus estados con foto.")
+                    if cfg_v.get('estados_activo') and not cfg_v.get('fotos_lentes_principal', False):
+                        for c in cuentas_estados:
+                            if c["sesion"] == "principal":
+                                c["excluir_macro"] = "Lentes"
+                        log_mkt(" 🎬 Principal: los lentes van solo por video; sus estados con foto serán de pelucas.")
                 except Exception as e:
                     log_mkt(f" ⚠️ No se pudo leer la config de videos: {e}")
                 for cuenta in cuentas_estados:
                     log_mkt(f" 🔍 [TRACE] Evaluando sesión '{cuenta['sesion']}'...")
                     with engine.connect() as conn:
-                        prod_est = buscar_producto_dinamico(conn, cuenta['col_prob'])
+                        prod_est = buscar_producto_dinamico(conn, cuenta['col_prob'], cuenta.get('excluir_macro'))
                         
                     if prod_est:
                         log_mkt(f" 🔍 [TRACE] Producto seleccionado: {prod_est.get('nombre')} (SKU: {prod_est.get('sku')})")

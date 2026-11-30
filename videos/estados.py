@@ -22,7 +22,8 @@ CLAVE = 'videos_auto'
 DEFECTO_ESTADOS = {
     'estados_activo': True,
     'estados_sesiones': ['default', 'principal'],
-    'fotos_lentes': False,          # estados con FOTO en la sesión Lentes (default). Principal sigue igual.
+    'fotos_lentes': False,          # estados con FOTO en la sesión Lentes (default)
+    'fotos_lentes_principal': False,  # fotos de LENTES en los estados de Principal (las de pelucas siguen)
     'manana': ['09:30', '12:30'],
     'tarde': ['14:30', '20:00'],
     'separacion_min': 90,

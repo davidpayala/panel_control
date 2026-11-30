@@ -468,8 +468,8 @@ def render_tab_estados(config):
         st.error(f"🎬 No se pudo cargar la sección de videos automáticos: {e}")
     st.divider()
     st.subheader("📱 Estados con foto (bot)")
-    st.caption("Principal publica sus estados normales (pelucas y lentes según las probabilidades). "
-               "La cuenta Lentes solo publica fotos si está marcado en Videos automáticos.")
+    st.caption("Con los videos automáticos activos, los lentes van por video: Principal publica fotos solo de pelucas "
+               "y Lentes no publica fotos (salvo que se marque lo contrario en Videos automáticos).")
     
     with st.form("form_config_estados"):
         val_actual_est = int(config.intervalo_estados) if config and str(config.intervalo_estados).isdigit() else 100
