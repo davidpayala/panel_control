@@ -380,9 +380,17 @@ def render_catalogo():
                                     print("Nota: El parche de cascada no fue necesario o ya estaba aplicado.", e)
                                 # =====================================================================
 
+                                import cambio_sku
+                                new_sku_val = new_sku_val.strip()
+                                cambia_sku = new_sku_val != curr['sku']
+                                hermanos = {}
                                 try:
                                     with engine.connect() as conn:
                                         trans = conn.begin()
+                                        if cambia_sku and conn.execute(text("SELECT 1 FROM Variantes WHERE sku = :s"), {"s": new_sku_val}).fetchone():
+                                            raise ValueError(f"El SKU {new_sku_val} ya existe en el panel.")
+                                        if cambia_sku:
+                                            hermanos = cambio_sku.hermanos_medida(conn, curr['sku'], new_sku_val)
                                         conn.execute(text("""
                                             UPDATE Variantes 
                                             SET sku=:n_sku, medida=:n_med, precio=:n_pre, precio_rebajado=:n_prer, url_imagen=:uimg_v 
@@ -405,10 +413,29 @@ def render_catalogo():
                                             "ubuy": new_url_buy, "utienda": new_url_tienda.strip() if new_url_tienda.strip() else None, 
                                             "idp": int(curr['id_producto'])
                                         })
+                                        if cambia_sku:
+                                            cambio_sku.actualizar_tablas_panel(conn, curr['sku'], new_sku_val)
+                                            for v_old, v_new in hermanos.items():
+                                                if conn.execute(text("SELECT 1 FROM Variantes WHERE sku = :s"), {"s": v_new}).fetchone():
+                                                    raise ValueError(f"El SKU {v_new} ya existe en el panel.")
+                                                conn.execute(text("UPDATE Variantes SET sku = :n WHERE sku = :v"), {"n": v_new, "v": v_old})
+                                                cambio_sku.actualizar_tablas_panel(conn, v_old, v_new)
                                         trans.commit()
                                     st.success("✅ ¡Actualizado correctamente en catálogo y estantes!")
-                                    time.sleep(1.5)
-                                    st.rerun()
+                                    if hermanos:
+                                        st.info(f"📏 También se renombraron las otras medidas: {', '.join(f'{a} → {b}' for a, b in hermanos.items())}")
+                                    if cambia_sku and new_macro == 'Lentes':
+                                        with st.spinner("Cambiando el SKU en kmlentes.pe (código, dirección, textos y fotos)..."):
+                                            try:
+                                                for m in cambio_sku.cambiar_en_web(curr['sku'], new_sku_val, hermanos):
+                                                    st.write(m)
+                                            except Exception as e:
+                                                st.error(f"El panel quedó con el SKU nuevo, pero falló el cambio en la web: {e}")
+                                        st.session_state.pop("galeria_" + cambio_sku.sku_base(curr['sku']), None)
+                                        st.caption(f"Para seguir editando, busca el SKU nuevo: {new_sku_val}")
+                                    else:
+                                        time.sleep(1.5)
+                                        st.rerun()
                                 except Exception as e: st.error(f"Error: {e}")
 
                     if curr['macro_categoria'] == 'Lentes':
