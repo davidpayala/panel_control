@@ -66,6 +66,11 @@ MAX_DE_OJOS = 5.0           # color medio del iris (ΔE Lab): mismo color de len
 MAX_DE_IRIS_PX = 7.0        # diferencia píxel a píxel dentro del iris (mediana ΔE): mismo dibujo y color
 MIN_CORR_IRIS = 0.80        # parecido del dibujo del iris (correlación de luminosidad, 1 = idéntico)
 MAX_DE_FOTO = 5.0           # diferencia de color típica (mediana) en toda la foto
+MIN_FRAC_COLOR = 0.80       # fracción de TODA la foto alineada con el mismo color (ΔE < 10): descarta collages,
+                            # coincidencias parciales y la misma foto con otro color de lente
+MIN_COBERTURA = 0.70        # la RAW debe cubrir al menos este tanto de nuestra foto (no solo un recorte)
+# calibrado el 1-dic-2026 con 23 casos revisados a ojo: las 5 malas quedan ≤0.70 / cobertura 0.62; las buenas ≥0.80
+MIN_PUNTOS_OK = 60          # puntos en común mínimos para aceptar
 BUENA_RES = 1200            # lado menor a partir del cual una RAW local ya se considera suficiente
 
 SQL = """CREATE TABLE IF NOT EXISTS busqueda_raw (
@@ -115,7 +120,7 @@ def comparar(obj, cand):
         return 0, None
     pares = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(obj["des"], cand["des"], k=2)
     buenos = [m for m, *n in pares if n and m.distance < 0.75 * n[0].distance]
-    if len(buenos) < MIN_INLIERS:
+    if len(buenos) < max(MIN_INLIERS, MIN_PUNTOS_OK):
         return 0, None
     a = np.float32([obj["pts"][m.queryIdx] for m in buenos])
     b = np.float32([cand["pts"][m.trainIdx] for m in buenos])
@@ -123,6 +128,8 @@ def comparar(obj, cand):
     if H is None:
         return 0, None
     n = int(inl.sum())
+    if n < MIN_PUNTOS_OK:
+        return 0, None
     # descarta deformaciones absurdas (la foto publicada es un recorte escalado de la RAW)
     sx, sy = np.hypot(H[0, 0], H[1, 0]), np.hypot(H[0, 1], H[1, 1])
     if not (0.1 < sx < 20 and 0.1 < sy < 20 and 0.7 < sx / sy < 1.4) or abs(H[2, 0]) > 1e-3 or abs(H[2, 1]) > 1e-3:
@@ -161,15 +168,22 @@ def verificar_color(im_web, im_cand, H):
     zona[b:Hh - b, b:W - b] = True
     zona[: int(Hh * 0.12), int(W * 0.2): int(W * 0.8)] = False      # título
     zona[int(Hh * 0.90):, : int(W * 0.35)] = False                  # código
+    zona_total = zona.copy()
     zona &= valida
-    if zona.mean() < 0.3:
-        return False, None, None, "la candidata no cubre la foto"
+    cobertura = float(zona.sum() / max(zona_total.sum(), 1))
+    if cobertura < MIN_COBERTURA:
+        return False, None, None, f"la RAW solo cubre el {cobertura:.0%} de la foto (recorte de un collage)"
     lab_w = cv2.cvtColor(web, cv2.COLOR_RGB2LAB).astype(np.float32)
     lab_c = cv2.cvtColor(alineada, cv2.COLOR_RGB2LAB).astype(np.float32)
     lab_w[..., 0] *= 100 / 255
     lab_c[..., 0] *= 100 / 255
     de = np.sqrt(((lab_w - lab_c) ** 2).sum(axis=2))
     de_foto = float(np.median(de[zona]))
+    # toda la foto debe coincidir en color (no solo un elemento de un collage ni otro color de lente)
+    frac_color = float((de[zona] < 10).mean())
+    if frac_color < MIN_FRAC_COLOR:
+        return False, None, round(de_foto, 2), (f"solo el {frac_color:.0%} de la foto coincide en color: "
+                                                 "collage, otra foto u otro color")
     ojos = _ojos(im_web)
     if not ojos:
         return False, None, de_foto, "no se ubicaron los ojos para comparar el color"
