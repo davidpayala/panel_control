@@ -6,7 +6,8 @@ Cada noche:
   1. Elige al azar N fotos publicadas (por defecto 5) sin RAW registrada en imagenes_raw y que no se
      buscaron sin éxito en los últimos 30 días.
   2. Las busca en la biblioteca local (las RAW del proveedor: /home/panel-control/catalogo_proveedor).
-  3. Si no aparece (o es de baja resolución), le pide a Claude (claude -p con búsqueda web) direcciones de
+  3. Si no aparece (o es de baja resolución), búsqueda inversa en Yandex (gratis). Opcional (--con-claude,
+     apagado por decisión del usuario 1-dic-2026): le pide a Claude (claude -p con búsqueda web) direcciones de
      fotos de ese producto en internet; prueba también la versión "original" de cada enlace (sin el
      sufijo de miniatura) y las imágenes de las páginas que devuelve.
   4. Cada candidata se VERIFICA en dos pasos y solo se acepta si pasa ambos:
@@ -376,13 +377,13 @@ def probar_urls(urls, obj, im_web, mejor, vistos):
     return mejor
 
 
-def buscar_web(obj, prod, img_src, im_web):
-    """1) Yandex (búsqueda inversa, gratis)  2) si no aparece, Claude busca por texto mirando la foto."""
+def buscar_web(obj, prod, img_src, im_web, con_claude=False):
+    """1) Yandex (búsqueda inversa, gratis)  2) solo con --con-claude: Claude busca por texto mirando la foto."""
     vistos, mejor, costo = set(), (0, None, None, None, None), 0.0
     yx = buscar_yandex(img_src)
     log(f"   Yandex: {len(yx)} imágenes parecidas")
     mejor = probar_urls([u for u, w, h in yx][:150], obj, im_web, mejor, vistos)
-    if mejor[1]:
+    if mejor[1] or not con_claude:
         return mejor, costo, len(vistos)
     tmp = os.path.join("/tmp", f"buscar_raw_{os.getpid()}")
     os.makedirs(tmp, exist_ok=True)
@@ -467,7 +468,7 @@ def main():
         web = (0, None, None, None, None)
         if not sin_web and (not ruta_loc or min(tam_loc) < BUENA_RES):
             try:
-                web, costo, probadas = buscar_web(obj, prod, img["src"], im_web)
+                web, costo, probadas = buscar_web(obj, prod, img["src"], im_web, "--con-claude" in args)
                 costo_total += costo
                 log(f"   internet: {probadas} imágenes probadas (US$ {costo:.2f})"
                     + (f" → coincide {web[1][:90]} ({web[3].size[0]}×{web[3].size[1]})" if web[1] else " → sin coincidencias"))
