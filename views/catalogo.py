@@ -1,4 +1,5 @@
 import json
+import os
 import streamlit as st
 import pandas as pd
 import time
@@ -409,6 +410,10 @@ def render_catalogo():
                                     time.sleep(1.5)
                                     st.rerun()
                                 except Exception as e: st.error(f"Error: {e}")
+
+                    if curr['macro_categoria'] == 'Lentes':
+                        st.divider()
+                        seccion_fotos_web(curr)
             else: st.warning("SKU no encontrado.")
 
             st.divider()
@@ -621,6 +626,147 @@ def render_catalogo():
 # ==============================================================================
 # TAB 3: SEO DE KMLENTES.PE (títulos, meta descripciones, alts y noindex)
 # ==============================================================================
+def seccion_fotos_web(curr):
+    """Fotos del producto en kmlentes.pe: ver, ordenar, quitar y agregar desde una foto RAW con formato KM."""
+    import imagenes_producto as ip
+
+    base = ip.sku_base(curr['sku'])
+    clave = f"galeria_{base}"
+    st.markdown(f"#### 🖼️ Fotos en la web · {base}")
+
+    c_rec, c_nas = st.columns([1, 3])
+    if c_rec.button("🔄 Recargar de la web", key=f"rec_{base}") or clave not in st.session_state:
+        try:
+            prod, gal = ip.leer_galeria(curr['sku'])
+        except Exception as e:
+            st.error(f"No se pudo leer la web: {e}")
+            return
+        st.session_state[clave] = {"prod": prod, "gal": gal, "orden": [g["id"] for g in gal]}
+    pend = ip.pendientes_nas()
+    if pend:
+        if c_nas.button(f"☁️ Reintentar Synology ({pend} archivo(s) pendientes)", key=f"nas_{base}"):
+            c_nas.info(ip.subir_pendientes_nas())
+
+    datos = st.session_state[clave]
+    prod, gal = datos["prod"], datos["gal"]
+    if not prod:
+        st.warning("Este SKU todavía no existe en kmlentes.pe.")
+        return
+    por_id = {g["id"]: g for g in gal}
+    orden = [i for i in datos["orden"] if i in por_id]
+    estado = "✅ Publicado" if prod["status"] == "publish" else f"📝 {prod['status']} (no publicado)"
+    st.caption(f"{prod['name']} · {estado} · la 1ª foto es la principal")
+
+    # --- galería con orden ---
+    if not orden:
+        st.info("Este producto no tiene fotos en la web.")
+    else:
+        por_fila = 5
+        for ini in range(0, len(orden), por_fila):
+            cols = st.columns(por_fila)
+            for k, iid in enumerate(orden[ini:ini + por_fila]):
+                n = ini + k
+                with cols[k]:
+                    st.image(por_id[iid]["src"], caption=("⭐ Principal" if n == 0 else f"Foto {n + 1}"), width='stretch')
+                    b1, b2, b3, b4 = st.columns(4)
+                    if b1.button("⬅️", key=f"izq_{base}_{iid}", disabled=n == 0, help="Mover antes"):
+                        orden[n - 1], orden[n] = orden[n], orden[n - 1]
+                        datos["orden"] = orden
+                        st.rerun()
+                    if b2.button("➡️", key=f"der_{base}_{iid}", disabled=n == len(orden) - 1, help="Mover después"):
+                        orden[n + 1], orden[n] = orden[n], orden[n + 1]
+                        datos["orden"] = orden
+                        st.rerun()
+                    if b3.button("⭐", key=f"pri_{base}_{iid}", disabled=n == 0, help="Poner como principal"):
+                        datos["orden"] = [iid] + [x for x in orden if x != iid]
+                        st.rerun()
+                    if b4.button("🗑️", key=f"del_{base}_{iid}", help="Quitar de la galería (no se borra de la biblioteca de medios)"):
+                        datos["orden"] = [x for x in orden if x != iid]
+                        st.rerun()
+    if orden != [g["id"] for g in gal]:
+        c1, c2 = st.columns([1, 1])
+        if c1.button("💾 Guardar orden en la web", type="primary", key=f"guardar_{base}"):
+            try:
+                nuevo = ip.guardar_orden(prod, orden)
+                st.session_state[clave] = {"prod": nuevo, "gal": [{"id": i["id"], "src": i["src"], "alt": i.get("alt", ""), "name": i.get("name", "")} for i in nuevo["images"]],
+                                           "orden": [i["id"] for i in nuevo["images"]]}
+                st.success("✅ Orden guardado en kmlentes.pe")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Error: {e}")
+        if c2.button("↩️ Deshacer cambios", key=f"deshacer_{base}"):
+            datos["orden"] = [g["id"] for g in gal]
+            st.rerun()
+
+    # --- agregar desde foto RAW ---
+    with st.expander("➕ Agregar foto desde imagen RAW (se genera con el formato KM)", expanded=not orden):
+        archivo = st.file_uploader("Foto RAW (jpg, png o webp):", type=["jpg", "jpeg", "png", "webp"], key=f"raw_{base}")
+        if not archivo:
+            return
+        raw = archivo.getvalue()
+        try:
+            im = ip.abrir_raw(raw)
+        except Exception as e:
+            st.error(f"No se pudo abrir la imagen: {e}")
+            return
+        c_pos, c_modo = st.columns(2)
+        opciones = ["⭐ Principal (1ª)"] + [f"Foto {n + 1}" for n in range(1, len(orden))] + ([f"Al final (foto {len(orden) + 1})"] if orden else [])
+        pos_txt = c_pos.selectbox("Ubicación:", opciones, key=f"pos_{base}")
+        posicion = opciones.index(pos_txt)
+        puede_reemplazar = posicion < len(orden)
+        reemplazar = c_modo.radio("Si ya hay una foto ahí:", ["Insertar (la actual se corre)", "Reemplazar la actual"],
+                                  key=f"modo_{base}", disabled=not puede_reemplazar) == "Reemplazar la actual" and puede_reemplazar
+
+        c_t, c_d = st.columns([3, 1])
+        titulo_def = " ".join(f"{curr['modelo'] or ''} {curr['nombre_prod'] or ''}".split())
+        titulo = c_t.text_input("Título en la imagen:", value=titulo_def, key=f"tit_{base}")
+        diametro = c_d.text_input("Diámetro (mm):", value=str(curr['diametro'] or "14.2"), key=f"dia_{base}")
+
+        clave_auto = f"auto_{base}_{archivo.file_id if hasattr(archivo, 'file_id') else archivo.name}"
+        if clave_auto not in st.session_state:
+            st.session_state[clave_auto] = ip.centro_auto(im)
+        auto = st.session_state[clave_auto]
+        encuadre = st.radio("Encuadre:", ["🤖 Automático (centrado en los ojos)", "✋ Manual"], horizontal=True, key=f"enc_{base}")
+        centro, zoom = None, 1.0
+        if encuadre.startswith("✋"):
+            fx, fy = auto or (0.5, 0.40)
+            m1, m2, m3 = st.columns(3)
+            cx = m1.slider("Horizontal (%)", 0, 100, int(fx * 100), key=f"cx_{base}")
+            cy = m2.slider("Vertical (%)", 0, 100, int(fy * 100), key=f"cy_{base}")
+            zoom = m3.slider("Acercar", 1.0, 2.5, 1.0, 0.05, key=f"zm_{base}")
+            centro = (cx / 100, cy / 100)
+        elif not auto:
+            st.caption("No se detectaron ojos: se centra a la altura típica de los ojos. Usa ✋ Manual si no queda bien.")
+
+        try:
+            km, modo = ip.generar_km(im, curr['sku'], titulo, diametro, centro=centro, zoom=zoom)
+        except Exception as e:
+            st.error(f"No se pudo generar la imagen: {e}")
+            return
+        v1, v2 = st.columns(2)
+        v1.image(im, caption=f"RAW ({im.size[0]}×{im.size[1]})", width='stretch')
+        v2.image(km, caption=f"Vista previa KM 1500×1500 · recorte: {modo}", width='stretch')
+
+        publicar = False
+        if prod["status"] != "publish":
+            publicar = st.checkbox("📢 Publicar el producto en la web al subir esta foto", value=True, key=f"pub_{base}")
+        if st.button("🚀 Generar y publicar en la web", type="primary", key=f"subir_{base}"):
+            with st.spinner("Subiendo a kmlentes.pe y guardando en el Synology..."):
+                try:
+                    ext = os.path.splitext(archivo.name)[1].lower() or ".jpg"
+                    nuevo, url, msg_nas = ip.publicar_foto(prod, orden, posicion, km, raw, ext,
+                                                           reemplazar=reemplazar, publicar=publicar)
+                except Exception as e:
+                    st.error(f"Error al publicar: {e}")
+                    return
+            st.session_state[clave] = {"prod": nuevo, "gal": [{"id": i["id"], "src": i["src"], "alt": i.get("alt", ""), "name": i.get("name", "")} for i in nuevo["images"]],
+                                       "orden": [i["id"] for i in nuevo["images"]]}
+            st.session_state.pop(f"raw_{base}", None)
+            st.success(f"✅ Foto publicada en la posición {posicion + 1}. {msg_nas}")
+            time.sleep(1.5)
+            st.rerun()
+
+
 def render_seo_web():
     import seo_woo
     st.header("🌐 SEO de kmlentes.pe")

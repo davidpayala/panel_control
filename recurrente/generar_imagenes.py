@@ -68,16 +68,18 @@ def centro_ojos(im):
     return None
 
 
-def recortar(im, sku):
+def recortar(im, sku, centro=None, zoom=1.0):
+    """Cuadrado de 1500 px. centro=(x, y) relativo (0–1) fuerza el punto central (ajuste manual del panel);
+    zoom > 1 acerca (recorta un cuadrado más chico)."""
     w, h = im.size
-    if abs(w - h) / max(w, h) < 0.04:          # casi cuadrada: se estira un poco, sin recortar
+    if centro is None and zoom == 1.0 and abs(w - h) / max(w, h) < 0.04:   # casi cuadrada: se estira, sin recortar
         return im.resize((LADO, LADO), Image.LANCZOS), "entera"
-    lado = min(w, h)
-    ojos = centro_ojos(im)
-    modo = "ojos" if ojos else "fija"
-    fx, fy = ojos or (0.5, 0.40)
-    fx, fy = AJUSTE_X.get(sku, fx), AJUSTE_Y.get(sku, fy)
-    if sku in AJUSTE_X or sku in AJUSTE_Y:
+    lado = int(min(w, h) / max(zoom, 1.0))
+    ojos = None if centro else centro_ojos(im)
+    modo = "manual" if centro else ("ojos" if ojos else "fija")
+    fx, fy = centro or ojos or (0.5, 0.40)
+    if not centro and (sku in AJUSTE_X or sku in AJUSTE_Y):
+        fx, fy = AJUSTE_X.get(sku, fx), AJUSTE_Y.get(sku, fy)
         modo = "manual"
     x = int(min(max(fx * w - lado / 2, 0), w - lado))
     y = int(min(max(fy * h - lado / 2, 0), h - lado))

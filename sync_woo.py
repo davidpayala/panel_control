@@ -300,6 +300,13 @@ def sync_inventario_completo():
             sincronizar_datos_lentes(aplicar=True, log=log_woo)
         except Exception as e:
             log_woo(f"⚠️ Sincronización de datos de lentes falló: {e}")
+        # Fotos subidas desde el panel que aún no llegaron al Synology (sin permiso / NAS apagado)
+        try:
+            import imagenes_producto
+            if imagenes_producto.pendientes_nas():
+                imagenes_producto.subir_pendientes_nas(log=log_woo)
+        except Exception as e:
+            log_woo(f"⚠️ Reintento de fotos al Synology falló: {e}")
 
     # --- DISPARO 2: PELUCAS ---
     url_pelucas, key_pelucas, sec_pelucas = os.getenv("WOO_PELUCAS_URL"), os.getenv("WOO_PELUCAS_KEY"), os.getenv("WOO_PELUCAS_SECRET")
