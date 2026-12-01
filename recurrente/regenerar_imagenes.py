@@ -16,6 +16,7 @@ Simulación: guarda las imágenes nuevas en /home/panel-control/imagenes_km/rege
 Uso:
     .venv/bin/python recurrente/regenerar_imagenes.py [--sku NL193A,NL194A] [--limite 20]
     .venv/bin/python recurrente/regenerar_imagenes.py --aplicar [--sku ...]
+    --solo-no-1500: solo las fotos que en la web no son de 1500×1500 (formato actual)
 """
 import os
 import shlex
@@ -72,6 +73,45 @@ def ruta_raw(raw):
     return local
 
 
+def codigo_viejo(km):
+    """True si la imagen regenerada muestra OTRO recuadro de código además del nuestro (la "RAW" era una foto
+    que ya tenía un código impreso, p. ej. sacada de un PowerPoint del catálogo)."""
+    import cv2
+    import numpy as np
+    W = km.size[0]
+    k = W / 800
+    a = np.asarray(km.convert("RGB")).copy()
+    a[int(735 * k):int(778 * k), :int(170 * k)] = 0              # nuestro recuadro del código
+    a[:int(80 * k), int(200 * k):int(600 * k)] = 0              # nuestro título
+    for x0, y0, x1, y1 in [(0, int(0.78 * W), int(0.45 * W), W), (int(0.62 * W), 0, W, int(0.16 * W))]:
+        z = a[y0:y1, x0:x1]
+        blanco = (z.min(axis=2) > 205).astype(np.uint8)
+        blanco = cv2.morphologyEx(blanco, cv2.MORPH_CLOSE, np.ones((max(3, int(5 * k)),) * 2, np.uint8))
+        n, _, st, _ = cv2.connectedComponentsWithStats(blanco, 8)
+        for x, y, w, h, area in st[1:]:
+            if 12 * k <= h <= 45 * k and 35 * k <= w <= 230 * k and area >= 0.6 * w * h and w > 1.8 * h:
+                caja = z[y:y + h, x:x + w]
+                oscuro = (caja.max(axis=2) < 140).mean()           # letras dentro del recuadro
+                if 0.03 < oscuro < 0.5:
+                    return True
+    return False
+
+
+def medidas_wp(ids):
+    """{media_id: (ancho, alto)} de las fotos en WordPress."""
+    import requests
+    s = ip._sesion_wp()
+    out = {}
+    ids = [i for i in ids if i]
+    for k in range(0, len(ids), 100):
+        r = s.get(f"{ip.WP}/media", params={"include": ",".join(map(str, ids[k:k + 100])), "per_page": 100,
+                                            "_fields": "id,media_details"}, timeout=120)
+        for m in r.json():
+            md = m.get("media_details") or {}
+            out[m["id"]] = (md.get("width"), md.get("height"))
+    return out
+
+
 def registros(skus=None):
     with engine.connect() as c:
         filas = c.execute(text("""
@@ -88,6 +128,9 @@ def main():
     skus = {s.strip().upper() for s in _arg("--sku").split(",") if s.strip()}
     limite = int(_arg("--limite") or 0)
     regs = registros(skus)
+    if "--solo-no-1500" in sys.argv:                  # solo las que en la web no están en el formato actual
+        tam = medidas_wp([r["wp_media_id"] for r in regs])
+        regs = [r for r in regs if r["wp_media_id"] and tam.get(r["wp_media_id"]) not in (None, (1500, 1500))]
     if limite:
         regs = regs[:limite]
     carpeta = os.path.join(SALIDA, datetime.now().strftime("%Y%m%d_%H%M%S"))
@@ -101,6 +144,9 @@ def main():
             centro = (r["centro_x"], r["centro_y"]) if r["centro_x"] is not None else None
             titulo = r["titulo"] or titulo_panel(r["modelo"], r["nombre"])
             km, modo = ip.generar_km(im, r["sku"], titulo, r["diametro"], centro=centro, zoom=r["zoom"] or 1.0)
+            if codigo_viejo(km):                      # la "RAW" ya traía un código impreso: no duplicar
+                errores.append((r["sku"], r["raw"], "la RAW ya trae un código impreso; se deja la foto actual"))
+                continue
             destino = os.path.join(carpeta, f"{r['sku']}_{r['posicion']}.webp")
             km.save(destino, "WEBP", quality=88)
             nuevas[r["sku"]].append((r, destino))
