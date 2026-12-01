@@ -60,7 +60,9 @@ def carpetas_propuesta():
 def main():
     raiz = listar(CARPETA_DRIVE)
     quiero = None if "--todos" in sys.argv else carpetas_propuesta()
-    modelos = [(fid, nom) for fid, nom, es in raiz if es and (quiero is None or nom in quiero)]
+    # "Imágenes KM 1500 (revisión)" la creó el panel con imágenes ya generadas: no son RAW
+    modelos = [(fid, nom) for fid, nom, es in raiz
+               if es and not nom.startswith("Imágenes KM") and (quiero is None or nom in quiero)]
     print(f"📁 {len(modelos)} carpetas de modelo")
     tareas = []
     for fid, nom in modelos:

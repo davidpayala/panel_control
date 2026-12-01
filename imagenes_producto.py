@@ -165,6 +165,22 @@ def _subir_nas(ruta_local, carpeta_nas):
     return destino
 
 
+def registrar_raw(sku, raw_rel, posicion, wp_media_id, centro=None, zoom=1.0, titulo=None, diametro=None):
+    """Anota en imagenes_raw qué RAW (y con qué encuadre/título) generó esta foto de la web."""
+    from sqlalchemy import text
+    from database import engine
+    import registrar_raw as rr
+    with engine.begin() as c:
+        rr.asegurar_tabla(c)
+        c.execute(text("""INSERT INTO imagenes_raw (sku, posicion, raw, centro_x, centro_y, zoom, titulo, wp_media_id, origen)
+                          VALUES (:s, :p, :r, :cx, :cy, :z, :t, :m, 'panel')
+                          ON CONFLICT (sku, raw) DO UPDATE SET posicion = EXCLUDED.posicion, centro_x = EXCLUDED.centro_x,
+                              centro_y = EXCLUDED.centro_y, zoom = EXCLUDED.zoom, titulo = EXCLUDED.titulo,
+                              wp_media_id = EXCLUDED.wp_media_id, actualizado = NOW()"""),
+                  {"s": sku_base(sku), "p": posicion, "r": raw_rel, "cx": centro[0] if centro else None,
+                   "cy": centro[1] if centro else None, "z": zoom, "t": titulo, "m": wp_media_id})
+
+
 def guardar_archivos(sku, raw_bytes, ext_raw, km_bytes):
     """Guarda RAW y KM en el servidor y los manda al Synology. Devuelve (rutas_locales, mensaje_nas)."""
     base = sku_base(sku)
@@ -212,7 +228,8 @@ def pendientes_nas():
 # ------------------------------------------------------------------------------------------
 # Todo junto
 # ------------------------------------------------------------------------------------------
-def publicar_foto(producto, ids_actuales, posicion, km_img, raw_bytes, ext_raw, reemplazar=False, publicar=None):
+def publicar_foto(producto, ids_actuales, posicion, km_img, raw_bytes, ext_raw, reemplazar=False, publicar=None,
+                  centro=None, zoom=1.0, titulo=None):
     """Sube la foto generada y la coloca en `posicion` (0 = principal). Con reemplazar=True ocupa el
     lugar de la foto que estaba en esa posición (la quita de la galería, no la borra de la biblioteca)."""
     base = sku_base(producto.get("sku") or "")
@@ -226,5 +243,9 @@ def publicar_foto(producto, ids_actuales, posicion, km_img, raw_bytes, ext_raw, 
     else:
         ids.insert(min(posicion, len(ids)), mid)
     nuevo = guardar_orden(producto, ids, publicar=publicar)
-    _, msg_nas = guardar_archivos(base, raw_bytes, ext_raw, km_bytes)
+    rutas, msg_nas = guardar_archivos(base, raw_bytes, ext_raw, km_bytes)
+    try:
+        registrar_raw(base, "panel/" + os.path.relpath(rutas[0], LOCAL), posicion + 1, mid, centro, zoom, titulo)
+    except Exception as e:
+        msg_nas += f" · ⚠️ no se registró la RAW: {e}"
     return nuevo, url, msg_nas

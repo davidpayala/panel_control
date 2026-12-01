@@ -755,7 +755,9 @@ def seccion_fotos_web(curr):
                 try:
                     ext = os.path.splitext(archivo.name)[1].lower() or ".jpg"
                     nuevo, url, msg_nas = ip.publicar_foto(prod, orden, posicion, km, raw, ext,
-                                                           reemplazar=reemplazar, publicar=publicar)
+                                                           reemplazar=reemplazar, publicar=publicar,
+                                                           centro=centro, zoom=zoom,
+                                                           titulo=titulo if titulo != titulo_def else None)
                 except Exception as e:
                     st.error(f"Error al publicar: {e}")
                     return
