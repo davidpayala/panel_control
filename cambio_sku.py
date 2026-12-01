@@ -70,6 +70,27 @@ def actualizar_tablas_panel(conn, viejo, nuevo):
 # Imágenes
 # ------------------------------------------------------------------------------------------
 def recuadro_codigo(im):
+    """Recuadro del código: abajo a la izquierda (formato actual) o arriba a la derecha (diseño anterior)."""
+    return _recuadro_abajo_izq(im) or _recuadro_arriba_der(im)
+
+
+def _recuadro_arriba_der(im):
+    import cv2
+    import numpy as np
+    W, H = im.size
+    k = W / 800
+    zx0, zy1 = int(W * 0.70), int(H * 0.12)
+    zona = np.asarray(im.crop((zx0, 0, W, zy1)).convert("RGB"))
+    blanco = (zona.min(axis=2) > 205).astype(np.uint8)
+    blanco = cv2.morphologyEx(blanco, cv2.MORPH_CLOSE, np.ones((max(3, int(4 * k)), max(3, int(4 * k))), np.uint8))
+    n, _, stats, _ = cv2.connectedComponentsWithStats(blanco, 8)
+    for x, y, w, h, area in sorted(stats[1:], key=lambda s: -s[4]):
+        if 12 * k <= h <= 40 * k and 35 * k <= w <= 200 * k and area >= 0.7 * w * h and x + w > (W - zx0) * 0.8:
+            return int(x + zx0), int(y), int(x + w + zx0), int(y + h)
+    return None
+
+
+def _recuadro_abajo_izq(im):
     """(x0, y0, x1, y1) del recuadro blanco del código (abajo a la izquierda, formato KM), o None.
     Busca una zona blanca rectangular del tamaño esperado (≈ 60–200 × 22–40 px a escala 800)."""
     import cv2
@@ -110,6 +131,8 @@ def reescribir_codigo(im, nuevo):
     alto = y1 - y0
     f = gi.fuente("Medium", alto * 17 / 29)
     ancho = max(x1 - x0, d.textlength(nuevo, font=f) + 20 * k)
+    if x0 > im.size[0] / 2:                            # recuadro a la derecha: crece hacia la izquierda
+        x0 = x1 - ancho
     d.rounded_rectangle((x0, y0, x0 + ancho, y1), max(2, 5 * k), fill=gi.BLANCO, outline=gi.NAVY, width=borde + 1)
     d.text((x0 + ancho / 2, (y0 + y1) / 2), nuevo, font=f, fill=gi.NAVY, anchor="mm")
     return im
