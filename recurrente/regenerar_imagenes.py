@@ -56,6 +56,9 @@ def ruta_raw(raw):
     origen, resto = raw.split("/", 1)
     if origen == "proveedor":
         local, nas = os.path.join(RAW_PROVEEDOR, resto), f"{ip.NAS_IMAGENES}/RAW proveedor/{resto}"
+    elif origen == "encontrada":                       # halladas por buscar_raw.py
+        local = os.path.join("/home/panel-control/imagenes_km/raw_encontradas", resto)
+        nas = f"{ip.NAS_IMAGENES}/RAW encontradas/{resto}"
     else:
         local, nas = os.path.join(ip.LOCAL, resto), f"{ip.NAS_IMAGENES}/{resto}"
     if not os.path.exists(local):
