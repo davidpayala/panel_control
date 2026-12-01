@@ -56,6 +56,8 @@ import seo_woo
 
 CLAUDE = os.path.expanduser("~/.local/bin/claude")
 RAW_PROVEEDOR = "/home/panel-control/catalogo_proveedor"
+BIB_PRESENTACIONES = "/home/panel-control/biblioteca_presentaciones"   # importar_presentaciones.py
+BIBLIOTECAS = [("proveedor", RAW_PROVEEDOR), ("presentacion", BIB_PRESENTACIONES)]
 ENCONTRADAS = "/home/panel-control/imagenes_km/raw_encontradas"
 CACHE_ORB = "/home/panel-control/imagenes_km/cache_orb_proveedor.pkl"
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"}
@@ -226,7 +228,8 @@ def cache_local():
         except Exception:
             cache = {}
     cambios = False
-    for raiz, _, archivos in os.walk(RAW_PROVEEDOR):
+    for _, base in BIBLIOTECAS:
+      for raiz, _, archivos in os.walk(base):
         for a in archivos:
             if not a.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
                 continue
@@ -244,6 +247,14 @@ def cache_local():
     return cache
 
 
+def raw_rel(ruta):
+    """Ruta absoluta de la biblioteca → 'proveedor/...' o 'presentacion/...'."""
+    for prefijo, base in BIBLIOTECAS:
+        if ruta.startswith(base + os.sep):
+            return f"{prefijo}/{os.path.relpath(ruta, base)}"
+    raise ValueError(ruta)
+
+
 def buscar_local(obj, cache, im_web):
     """Mejor RAW local que coincide en forma Y en color (mismo color de ojos)."""
     coinciden = []
@@ -253,7 +264,7 @@ def buscar_local(obj, cache, im_web):
             coinciden.append((n, ruta, H))
     for n, ruta, H in sorted(coinciden, key=lambda x: -x[0]):
         ok, de_o, de_f, motivo = verificar_color(im_web, Image.open(ruta), H)
-        log(f"   biblioteca: {os.path.relpath(ruta, RAW_PROVEEDOR)} misma foto ({n} puntos) · "
+        log(f"   biblioteca: {raw_rel(ruta)} misma foto ({n} puntos) · "
             f"color ojos ΔE {de_o} · foto ΔE {de_f} → {'✅' if ok else '❌ ' + motivo}")
         if ok:
             return n, ruta, H
@@ -450,7 +461,7 @@ def main():
     sin_web, simular = "--sin-web" in args, "--simular" in args
     log(f"🔎 Búsqueda de RAW · {n} fotos{' (simulación)' if simular else ''}")
     cache = cache_local()
-    log(f"   biblioteca local: {len(cache)} RAW del proveedor")
+    log(f"   biblioteca local: {len(cache)} RAW (proveedor + presentaciones)")
     resumen, costo_total = {"local": 0, "web": 0, "no": 0}, 0.0
     for prod, pos, img in candidatas(n, solo):
         sku = ip.sku_base(prod["sku"])
@@ -490,13 +501,13 @@ def main():
             resumen["web"] += 1
         elif ruta_loc:
             cx, cy, z = encuadre(im_web.size, H_loc, tam_loc)
-            guardar(prod, pos, img, "proveedor/" + os.path.relpath(ruta_loc, RAW_PROVEEDOR), (cx, cy), z, n_loc,
+            guardar(prod, pos, img, raw_rel(ruta_loc), (cx, cy), z, n_loc,
                     tam_loc, "local", "", simular)
             resumen["local"] += 1
         else:
             log("   ❌ no se encontró la RAW")
             resumen["no"] += 1
-            if not simular:
+            if not simular and not sin_web:
                 with engine.begin() as c:
                     c.execute(text("INSERT INTO busqueda_raw (sku, wp_media_id, img_src, resultado) VALUES (:s, :m, :u, 'no')"),
                               {"s": sku, "m": img["id"], "u": img["src"]})
