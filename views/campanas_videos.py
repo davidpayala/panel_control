@@ -53,7 +53,7 @@ def _asegurar():
 
 def _videos_hoy(conn, fecha):
     vids = pd.read_sql(text("""SELECT id, caso, plantilla, musica, duracion, archivo, skus, grupo, creado
-        FROM videos_generados WHERE fecha = :f
+        FROM videos_generados WHERE fecha = :f AND caso IN ('naturales', 'grupo', 'mixto')
         ORDER BY CASE caso WHEN 'naturales' THEN 1 WHEN 'grupo' THEN 2 ELSE 3 END"""), conn, params={'f': fecha})
     est = pd.read_sql(text("""SELECT id, id_video, sesion, programado, publicado, intentos, resultado
         FROM videos_estados WHERE fecha = :f ORDER BY programado"""), conn, params={'f': fecha})

@@ -5,6 +5,8 @@ Casos:
   2. grupo      — todos los colores de un mismo modelo (NL018A, NL018B, …) con stock en tienda y/o
                   proveedor. La duración depende de cuántos colores tenga (mín. 3, máx. 12 por defecto).
   3. mixto      — 50 % naturales y 50 % fantasía aleatorios con stock en tienda, intercalados.
+  4. tiktok_naturales — 10 naturales con stock en tienda y/o proveedor (borrador TikTok de la mañana).
+  5. tiktok_fantasia  — 10 de fantasía con stock en tienda y/o proveedor (borrador TikTok de la tarde).
 
 Solo variantes sin medida (la foto es la misma) y con precio ≤ precio base de la promo, para que el
 precio del video coincida con los packs. Evita repetir los SKUs usados en los últimos días.
@@ -18,7 +20,7 @@ Uso:
     .venv/bin/python recurrente/videos_diarios.py --caso=2        # solo uno
     .venv/bin/python recurrente/videos_diarios.py --capturas      # además guarda JPG de revisión
     .venv/bin/python recurrente/videos_diarios.py --rehacer       # vuelve a generar aunque ya existan
-    .venv/bin/python recurrente/videos_diarios.py --sin-estados   # no programa estados (pruebas)
+    .venv/bin/python recurrente/videos_diarios.py --sin-estados   # no programa estados ni TikTok (pruebas)
 """
 import datetime
 import json
@@ -39,6 +41,7 @@ from videos import musica as musica_mod  # noqa: E402
 from videos.motor import descargar_imagen  # noqa: E402
 from videos.plantillas import PLANTILLAS, disponibles  # noqa: E402
 from videos import estados as estados_mod  # noqa: E402
+from videos import tiktok as tiktok_mod  # noqa: E402
 
 CLAVE = 'videos_auto'
 DEFECTO = {
@@ -56,7 +59,8 @@ DEFECTO = {
 }
 SALIDA = os.path.expanduser('~/videos_auto')
 LIMA = ZoneInfo('America/Lima')
-NOMBRES = {'1': 'naturales', '2': 'grupo', '3': 'mixto'}
+NOMBRES = {'1': 'naturales', '2': 'grupo', '3': 'mixto', '4': 'tiktok_naturales', '5': 'tiktok_fantasia'}
+CASOS_ESTADOS = ('naturales', 'grupo', 'mixto')
 
 
 def log(*a):
@@ -145,7 +149,8 @@ def usados_recientes(conn, dias):
 
 
 def a_producto(c, encabezado):
-    nombre = ' '.join(x for x in [c['marca'], c['modelo']] if x).strip() or c['sku']
+    marca = '' if c['marca'].strip().lower() in ('otros', 'otro', 'otras', 'generico', 'genérico', 'sin marca') else c['marca']
+    nombre = ' '.join(x for x in [marca, c['modelo']] if x).strip() or c['sku']
     color = c['color'][:1].upper() + c['color'][1:]
     return {'sku': c['sku'], 'nombre': nombre, 'color': color, 'precio': float(c['precio']),
             'encabezado': encabezado, 'url': c['img']}
@@ -181,6 +186,13 @@ def elegir(caso, cands, cfg, rnd, usados, grupos_usados):
         el = con_imagen([c for c in nat if c['st_int'] > 0], cfg['fotos_naturales'], rnd, usados)
         return [dict(a_producto(c, 'Lentes naturales'), imagen=c['imagen']) for c in el], None, \
             'Tenemos cientos de modelos naturales'
+    if caso in ('4', '5'):  # TikTok: 10 naturales o 10 de fantasía, con stock en tienda y/o proveedor
+        nat_tt = caso == '4'
+        lista = [c for c in (nat if nat_tt else fan) if c['st_int'] > 0 or c['st_ext'] > 0]
+        el = con_imagen(lista, int(cfg.get('fotos_tiktok', 10)), rnd, usados)
+        enc = 'Lentes naturales' if nat_tt else 'Lentes de fantasía'
+        return [dict(a_producto(c, enc), imagen=c['imagen']) for c in el], None, \
+            ('Tenemos cientos de modelos naturales' if nat_tt else 'Tenemos cientos de modelos de fantasía')
     if caso == '3':
         mitad = cfg['fotos_mixto'] // 2
         a = con_imagen([c for c in nat if c['st_int'] > 0], mitad, rnd, usados)
@@ -226,7 +238,7 @@ def limpiar_viejos(dias):
 
 def main():
     args = sys.argv[1:]
-    casos = ['1', '2', '3']
+    casos = None
     for a in args:
         if a.startswith('--caso='):
             casos = a.split('=', 1)[1].split(',')
@@ -240,6 +252,8 @@ def main():
     if not cfg.get('activo'):
         log('videos_auto desactivado; nada que hacer')
         return
+    if casos is None:
+        casos = ['1', '2', '3'] + (['4', '5'] if tiktok_mod.config_desde(cfg).get('tiktok_activo') else [])
     hoy = datetime.datetime.now(LIMA).date()
     activas = cfg.get('plantillas') or ([cfg['plantilla']] if cfg.get('plantilla') else [])
     claves_ok = disponibles(activas, hoy)
@@ -313,7 +327,8 @@ def main():
             ya = conn.execute(text("SELECT COUNT(*) FROM videos_estados WHERE fecha = :h"), {'h': hoy}).scalar()
             if not ya:
                 ids = [r[0] for r in conn.execute(text(
-                    "SELECT id FROM videos_generados WHERE fecha = :h AND formato = :fo ORDER BY caso"), {'h': hoy, 'fo': cfg['formato']})]
+                    "SELECT id FROM videos_generados WHERE fecha = :h AND formato = :fo AND caso = ANY(:cs) ORDER BY caso"),
+                    {'h': hoy, 'fo': cfg['formato'], 'cs': list(CASOS_ESTADOS)})]
                 plan = estados_mod.planificar(conn, hoy, ids, rnd=random.Random(f'plan-{hoy}'))
                 for vid, ses, hora in sorted(plan, key=lambda x: x[2]):
                     log(f'📱 estado programado: video {vid} → {ses} a las {hora:%H:%M}')
@@ -322,6 +337,24 @@ def main():
     except Exception as e:
         errores.append(f'plan de estados: {e}')
         log('❌ plan de estados:', e)
+
+    # 🎵 TikTok: borrador de naturales en la mañana y de fantasía en la tarde
+    try:
+        if '--sin-estados' in args:
+            raise StopIteration
+        with engine.begin() as conn:
+            tiktok_mod.asegurar_tabla(conn)
+            vids = {r[0]: r[1] for r in conn.execute(text(
+                "SELECT caso, id FROM videos_generados WHERE fecha = :h AND caso IN ('tiktok_naturales', 'tiktok_fantasia')"), {'h': hoy})}
+            ya = {r[0] for r in conn.execute(text("SELECT id_video FROM tiktok_publicaciones WHERE fecha = :h"), {'h': hoy})}
+            nuevos = {c: v for c, v in vids.items() if v not in ya}
+            for caso_tt, vid, hora in tiktok_mod.planificar(conn, hoy, nuevos):
+                log(f'🎵 TikTok programado: {caso_tt} (video {vid}) a las {hora:%H:%M}')
+    except StopIteration:
+        pass
+    except Exception as e:
+        errores.append(f'plan de TikTok: {e}')
+        log('❌ plan de TikTok:', e)
 
     limpiar_viejos(int(cfg['conservar_dias']))
     if errores:

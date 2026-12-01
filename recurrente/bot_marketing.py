@@ -656,6 +656,19 @@ def ejecutar_francotirador():
                 log_mkt(f"🔥 TAREA 2B: error publicando videos en estados: {e}")
 
         # ==================================================================
+        # 🎵 TAREA 2C: TIKTOK (borradores a la bandeja de @km.lentes, ver videos/tiktok.py)
+        # No depende de WAHA; el aviso con el texto sugerido sale por WhatsApp si WAHA responde.
+        # ==================================================================
+        if tarea_objetivo and tarea_objetivo not in ['2c', 'tiktok']:
+            log_mkt("⏭️ TAREA 2C OMITIDA: Filtrada por parámetro de prueba (--solo).")
+        else:
+            try:
+                from videos.tiktok import enviar_pendientes as tiktok_pendientes
+                tiktok_pendientes(engine, log=log_mkt)
+            except Exception as e:
+                log_mkt(f"🔥 TAREA 2C: error enviando videos a TikTok: {e}")
+
+        # ==================================================================
         # 📘 TAREA 3: FACEBOOK / INSTAGRAM (Vía Make.com Unificado)
         # ==================================================================
         if tarea_objetivo and tarea_objetivo not in ['3', 'fb', 'facebook']:

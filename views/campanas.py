@@ -857,13 +857,14 @@ def render_campanas():
         config = conn.execute(text("SELECT * FROM Configuracion_Campanas LIMIT 1")).fetchone()
 
     # 2. RENDERIZADO MODULAR DE PESTAÑAS
-    tab_general, tab_mensajes, tab_estados, tab_fb, tab_zombies, tab_promos = st.tabs([
+    tab_general, tab_mensajes, tab_estados, tab_fb, tab_zombies, tab_promos, tab_tiktok = st.tabs([
         "📊 1. General", 
         "💬 2. Mensajes", 
         "📱 3. Estados",
         "📘 4. Facebook",
         "🧟 5. Zombies",
-        "🎁 6. Promociones"
+        "🎁 6. Promociones",
+        "🎵 7. TikTok"
     ])
 
     with tab_general:
@@ -883,3 +884,10 @@ def render_campanas():
 
     with tab_promos:
         render_tab_promociones()
+
+    with tab_tiktok:
+        try:
+            from views.campanas_tiktok import render_tab_tiktok
+            render_tab_tiktok()
+        except Exception as e:
+            st.error(f"🎵 No se pudo cargar TikTok: {e}")
