@@ -1,5 +1,5 @@
 """
-📑 Extrae las fotos de los PowerPoint (.pptx) que el usuario deja en el Synology
+📑 Extrae las fotos de los PowerPoint (.pptx, y .prdx que es el mismo formato) que el usuario deja en el Synology
    (Neko/Panel-Control/Presentaciones/) y las suma a la biblioteca de RAW.
 
 Un .pptx es un zip: cada imagen insertada está tal cual en ppt/media/ (con la resolución con que se pegó).
@@ -42,7 +42,7 @@ def ssh(cmd, **kw):
 
 
 def listar():
-    r = ssh(f"find {shlex.quote(NAS_PRES)} -type f -iname '*.pptx' -printf '%s\\t%p\\n'", timeout=120)
+    r = ssh(f"find {shlex.quote(NAS_PRES)} -type f \\( -iname '*.pptx' -o -iname '*.prdx' -o -iname '*.potx' \\) -printf '%s\\t%p\\n'", timeout=120)
     if r.returncode:
         raise RuntimeError(r.stderr[-300:])
     return [(int(t), p) for t, p in (l.split("\t", 1) for l in r.stdout.splitlines() if "\t" in l)]

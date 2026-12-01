@@ -255,11 +255,51 @@ def raw_rel(ruta):
     raise ValueError(ruta)
 
 
+_INDICE = {}
+
+
+def _indice(cache, por_imagen=400):
+    """Índice único con una muestra de puntos de cada RAW, para preseleccionar rápido."""
+    if _INDICE.get("n") == len(cache):
+        return _INDICE
+    des, dueno, rutas = [], [], []
+    for i, (ruta, c) in enumerate(cache.items()):
+        rutas.append(ruta)
+        if c["des"] is not None and len(c["des"]):
+            d = c["des"][:por_imagen]
+            des.append(d)
+            dueno.append(np.full(len(d), i, np.int32))
+    _INDICE.update(n=len(cache), des=np.vstack(des), dueno=np.concatenate(dueno), rutas=rutas)
+    return _INDICE
+
+
+def preseleccion(obj, cache, cuantos=15):
+    """Las RAW con más puntos parecidos a la foto (votación en el índice único)."""
+    idx = _indice(cache)
+    if obj["des"] is None:
+        return []
+    votos = np.zeros(len(idx["rutas"]), np.int32)
+    bf = cv2.BFMatcher(cv2.NORM_HAMMING)
+    bloque = 250000                                 # OpenCV no acepta más de 2^18 filas por vez
+    for ini in range(0, len(idx["des"]), bloque):
+        for ms in bf.knnMatch(obj["des"], idx["des"][ini:ini + bloque], k=3):
+            vistos = set()
+            for m in ms:
+                if m.distance < 48:
+                    d = idx["dueno"][ini + m.trainIdx]
+                    if d not in vistos:
+                        votos[d] += 1
+                        vistos.add(d)
+    mejores = np.argsort(-votos)[:cuantos]
+    return [idx["rutas"][i] for i in mejores if votos[i] >= 4]
+
+
 def buscar_local(obj, cache, im_web):
     """Mejor RAW local que coincide en forma Y en color (mismo color de ojos)."""
     coinciden = []
-    for ruta, cand in cache.items():
-        n, H = comparar(obj, cand)
+    rutas = preseleccion(obj, cache) if len(cache) > 1500 else list(cache)
+    for ruta in rutas:
+        n, H = comparar(obj, cache[ruta])
         if n:
             coinciden.append((n, ruta, H))
     for n, ruta, H in sorted(coinciden, key=lambda x: -x[0]):
