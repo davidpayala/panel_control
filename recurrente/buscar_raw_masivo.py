@@ -89,6 +89,8 @@ def main():
                 rest = (time.time() - t0) / hechos * (len(trabajos) - hechos)
                 br.log(f"   … {hechos}/{len(trabajos)} revisadas · {encontradas} encontradas · faltan ~{rest / 60:.0f} min")
     br.log(f"🏁 {encontradas} de {len(trabajos)} fotos con RAW encontrada en la biblioteca ({errores} con error al bajar)")
+    if not simular:
+        br.actualizar_estado_fotos()
 
 
 if __name__ == "__main__":

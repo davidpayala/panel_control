@@ -494,6 +494,32 @@ def guardar(prod, pos, img, raw_rel, centro, zoom, n_inl, tam, resultado, detall
                    "w": tam[0], "h": tam[1], "i": n_inl, "d": detalle})
 
 
+SQL_ESTADO = """CREATE TABLE IF NOT EXISTS fotos_web_estado (
+    wp_media_id INTEGER PRIMARY KEY, sku VARCHAR(50), producto TEXT, categoria VARCHAR(30),
+    posicion INTEGER, src TEXT, actualizado TIMESTAMP DEFAULT NOW())"""
+
+
+def actualizar_estado_fotos():
+    """Copia en el panel la lista de fotos publicadas de lentes (para ver qué falta sin consultar la web)."""
+    w = seo_woo.conectar_woo()
+    filas = []
+    for p in seo_woo.descargar_productos(w):
+        cats = " ".join(c["slug"] for c in p["categories"])
+        if p["status"] != "publish" or not ("natural" in cats or "fantasia" in cats) or not p.get("sku"):
+            continue
+        cat = "Fantasía" if "fantasia" in cats else "Natural"
+        for pos, img in enumerate(p["images"]):
+            filas.append({"m": img["id"], "s": ip.sku_base(p["sku"]), "n": html.unescape(p["name"]), "c": cat,
+                          "p": pos + 1, "u": img["src"]})
+    with engine.begin() as c:
+        c.execute(text(SQL_ESTADO))
+        c.execute(text("DELETE FROM fotos_web_estado"))
+        if filas:
+            c.execute(text("""INSERT INTO fotos_web_estado (wp_media_id, sku, producto, categoria, posicion, src)
+                              VALUES (:m, :s, :n, :c, :p, :u) ON CONFLICT (wp_media_id) DO NOTHING"""), filas)
+    return len(filas)
+
+
 def main():
     args = sys.argv[1:]
     n = int(args[args.index("--n") + 1]) if "--n" in args else 5
@@ -553,6 +579,10 @@ def main():
                               {"s": sku, "m": img["id"], "u": img["src"]})
     if not simular:
         log(ip.subir_pendientes_nas())
+    try:
+        actualizar_estado_fotos()
+    except Exception as e:
+        log(f"⚠️ no se pudo actualizar el estado de fotos del panel: {e}")
     with engine.connect() as c:
         total = c.execute(text("SELECT COUNT(*) FROM imagenes_raw WHERE wp_media_id IS NOT NULL")).scalar()
     log(f"🏁 Encontradas: {resumen['local']} en la biblioteca, {resumen['web']} en internet · sin encontrar: "

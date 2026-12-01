@@ -44,10 +44,14 @@ def render_catalogo():
     macros_disponibles = list(mapa_cat.keys())
 
     # TABS PARA ORGANIZAR MEJOR
-    tab_gestion, tab_marketing, tab_seo = st.tabs(["🛠️ Gestión de Inventario", "📢 Marketing & Feed Meta", "🌐 SEO Web"])
+    tab_gestion, tab_marketing, tab_seo, tab_raw = st.tabs(["🛠️ Gestión de Inventario", "📢 Marketing & Feed Meta", "🌐 SEO Web", "🖼️ Fotos RAW"])
 
     with tab_seo:
         render_seo_web()
+
+    with tab_raw:
+        from views.fotos_raw import render_fotos_raw
+        render_fotos_raw()
 
     # ==============================================================================
     # TAB 1: GESTIÓN DE INVENTARIO
