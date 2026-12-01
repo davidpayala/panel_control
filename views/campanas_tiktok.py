@@ -85,7 +85,7 @@ def render_tab_tiktok():
     hoy = datetime.datetime.now(LIMA).date()
     with engine.connect() as conn:
         df = pd.read_sql(text("""SELECT t.id, v.caso, v.archivo, v.skus, v.musica, v.duracion, t.programado, t.enviado,
-                                        t.estado, t.intentos, t.resultado
+                                        t.estado, t.intentos, t.resultado, t.avisado
                                  FROM tiktok_publicaciones t JOIN videos_generados v ON v.id = t.id_video
                                  WHERE t.fecha = :f ORDER BY t.programado"""), conn, params={'f': hoy})
     with st.container(border=True):
@@ -93,8 +93,10 @@ def render_tab_tiktok():
         if df.empty:
             st.info("Todavía no hay videos de TikTok para hoy (se generan a las 5:35 am).")
         for r in df.itertuples():
-            if pd.notna(r.enviado):
-                est = f"✅ en la bandeja desde las {pd.Timestamp(r.enviado):%H:%M}"
+            if pd.notna(r.avisado):
+                est = f"✅ en la bandeja y avisado por WhatsApp a las {pd.Timestamp(r.avisado):%H:%M}"
+            elif pd.notna(r.enviado):
+                est = f"⏳ subido a las {pd.Timestamp(r.enviado):%H:%M}, TikTok lo está procesando (el aviso sale al llegar a la bandeja)"
             elif (r.intentos or 0) >= 3:
                 est = "❌ falló"
             else:

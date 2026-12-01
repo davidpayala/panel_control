@@ -72,6 +72,7 @@ def asegurar_tabla(conn):
         estado TEXT,
         intentos INTEGER DEFAULT 0,
         resultado TEXT)"""))
+    conn.execute(text("ALTER TABLE tiktok_publicaciones ADD COLUMN IF NOT EXISTS avisado TIMESTAMP"))
 
 
 # ---------------------------------------------------------------- OAuth / tokens
@@ -267,6 +268,9 @@ def enviar_pendientes(engine, log=print, max_intentos=3):
         if not cfg.get('tiktok_activo'):
             log('🎵 TikTok: desactivado en el panel.')
             return 0
+    if conectado():
+        revisar_en_proceso(engine, log)
+    with engine.connect() as conn:
         filas = conn.execute(text("""
             SELECT t.id, t.programado, v.archivo, v.caso FROM tiktok_publicaciones t
             JOIN videos_generados v ON v.id = t.id_video
@@ -283,7 +287,7 @@ def enviar_pendientes(engine, log=print, max_intentos=3):
         try:
             pid = subir_borrador(f.archivo)
             st, fr = esperar_estado(pid)
-            ok = st != 'FAILED'
+            ok = st not in ('FAILED', None)
             res = f'{st} {fr}'.strip()
         except Exception as e:
             ok, pid, st, res = False, None, None, str(e)[:300]
@@ -297,8 +301,44 @@ def enviar_pendientes(engine, log=print, max_intentos=3):
                              {'r': res, 'i': f.id})
         if ok:
             hechos += 1
-            log(f'🎵 ✅ TikTok: video «{f.caso}» enviado a la bandeja ({st}).')
-            avisar(cfg, f.caso, texto_sugerido(cfg, f.caso))
+            if st == 'SEND_TO_USER_INBOX':
+                log(f'🎵 ✅ TikTok: video «{f.caso}» ya está en la bandeja de borradores.')
+                _avisar_y_marcar(engine, cfg, f.id, f.caso)
+            else:
+                log(f'🎵 ⏳ TikTok: video «{f.caso}» subido, TikTok aún lo procesa ({st}); se avisará cuando llegue a la bandeja.')
         else:
             log(f'🎵 ❌ TikTok: no se pudo enviar «{f.caso}»: {res}')
     return hechos
+
+
+def _avisar_y_marcar(engine, cfg, id_pub, caso):
+    """El WhatsApp sale SOLO cuando TikTok confirma que el video llegó a la bandeja de borradores."""
+    avisar(cfg, caso, texto_sugerido(cfg, caso))
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE tiktok_publicaciones SET avisado = :t, estado = 'SEND_TO_USER_INBOX' WHERE id = :i"),
+                     {'t': datetime.datetime.now(LIMA).replace(tzinfo=None), 'i': id_pub})
+
+
+def revisar_en_proceso(engine, log=print):
+    """Videos ya subidos que TikTok seguía procesando: avisa cuando llegan a la bandeja o los reintenta si fallaron."""
+    hoy = datetime.datetime.now(LIMA).date()
+    with engine.connect() as conn:
+        cfg = config(conn)
+        filas = conn.execute(text("""SELECT t.id, t.publish_id, v.caso FROM tiktok_publicaciones t
+            JOIN videos_generados v ON v.id = t.id_video
+            WHERE t.fecha = :h AND t.enviado IS NOT NULL AND t.avisado IS NULL AND t.publish_id IS NOT NULL"""),
+                             {'h': hoy}).fetchall()
+    for f in filas:
+        try:
+            st, fr = estado_publicacion(f.publish_id)
+        except Exception as e:
+            log(f'🎵 TikTok: no se pudo consultar «{f.caso}»: {e}')
+            continue
+        if st == 'SEND_TO_USER_INBOX':
+            log(f'🎵 ✅ TikTok: «{f.caso}» ya llegó a la bandeja; enviando aviso por WhatsApp.')
+            _avisar_y_marcar(engine, cfg, f.id, f.caso)
+        elif st == 'FAILED':
+            log(f'🎵 ❌ TikTok: «{f.caso}» falló al procesarse ({fr}); se reintentará.')
+            with engine.begin() as conn:
+                conn.execute(text("UPDATE tiktok_publicaciones SET enviado = NULL, publish_id = NULL, estado = 'FAILED', "
+                                  "resultado = :r WHERE id = :i"), {'r': f'FAILED {fr}', 'i': f.id})
