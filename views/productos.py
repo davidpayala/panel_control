@@ -139,6 +139,18 @@ def vista_productos():
 
         df_calc['detalles_info'] = df_calc.apply(formatear_detalles, axis=1)
 
+        # --- Memoria de filtros: "Recargar BD" vuelve a leer la base pero NO borra la última búsqueda ---
+        mem = st.session_state.setdefault("inv_filtros_mem", {})
+
+        def _sel(contenedor, etiqueta, opciones, clave, **kw):
+            previo = mem.get(clave)
+            idx = opciones.index(previo) if previo in opciones else 0
+            if clave in st.session_state and st.session_state[clave] not in opciones:
+                del st.session_state[clave]
+            v = contenedor.selectbox(etiqueta, opciones, index=idx, key=clave, **kw)
+            mem[clave] = v
+            return v
+
         # --- SECCIÓN VISUAL DE BÚSQUEDA Y FILTROS ---
         with st.container(border=True):
             st.markdown("##### 🔍 Búsqueda Rápida")
@@ -153,16 +165,18 @@ def vista_productos():
                     st.rerun()
 
             lineas_disp = ["Todas"] + sorted(df_calc['macro_categoria'].dropna().unique().tolist())
-            filtro_macro = c_mac.selectbox("📂 Línea Mayor:", lineas_disp)
+            filtro_macro = _sel(c_mac, "📂 Línea Mayor:", lineas_disp, "inv_f_macro")
             if filtro_macro != "Todas":
                 df_calc = df_calc[df_calc['macro_categoria'] == filtro_macro]
 
             cats_disp = ["Todas"] + sorted(df_calc['categoria'].dropna().unique().tolist())
-            filtro_cat = c_cat.selectbox("📑 Subcategoría:", cats_disp)
+            filtro_cat = _sel(c_cat, "📑 Subcategoría:", cats_disp, "inv_f_cat")
             if filtro_cat != "Todas":
                 df_calc = df_calc[df_calc['categoria'] == filtro_cat]
 
-            filtro_txt = c_txt.text_input("🔎 Búsqueda Libre:", placeholder="SKU, Marca, Modelo o Color...")
+            filtro_txt = c_txt.text_input("🔎 Búsqueda Libre:", value=mem.get("inv_f_txt", ""), key="inv_f_txt",
+                                          placeholder="SKU, Marca, Modelo o Color...")
+            mem["inv_f_txt"] = filtro_txt
 
             # FILTROS SECUNDARIOS (Ocultos en desplegable)
             with st.expander("🛠️ Filtros Adicionales / Búsqueda Avanzada"):
@@ -171,13 +185,13 @@ def vista_productos():
                 
                 # Filtro por Color
                 colores_disp = ["Todos"] + sorted(df_calc['color_principal'].dropna().astype(str).unique().tolist())
-                filtro_color = cf_col.selectbox("🎨 Color:", colores_disp)
+                filtro_color = _sel(cf_col, "🎨 Color:", colores_disp, "inv_f_color")
                 if filtro_color != "Todos":
                     df_calc = df_calc[df_calc['color_principal'] == filtro_color]
                 
                 # Filtro por Diámetro
                 diametros_disp = ["Todos"] + sorted(df_calc['diametro'].dropna().astype(str).unique().tolist())
-                filtro_dia = cf_dia.selectbox("📏 Diámetro:", diametros_disp)
+                filtro_dia = _sel(cf_dia, "📏 Diámetro:", diametros_disp, "inv_f_dia")
                 if filtro_dia != "Todos":
                     df_calc = df_calc[df_calc['diametro'].astype(str) == filtro_dia]
 
@@ -186,7 +200,7 @@ def vista_productos():
                 medidas_disp = sorted([m for m in medidas_crudas if m.strip().lower() not in ['nan', 'none', '']])
                 
                 opciones_medida = ["Todas", "Medida Cero (0.00)", "Con Medida (≠ 0)"] + medidas_disp
-                filtro_med = cf_med.selectbox("👁️ Medida:", opciones_medida)
+                filtro_med = _sel(cf_med, "👁️ Medida:", opciones_medida, "inv_f_med")
                 
                 valores_cero = ['0', '0.0', '0.00', 'nan', 'none', '']
                 if filtro_med == "Medida Cero (0.00)":
@@ -197,9 +211,9 @@ def vista_productos():
                     df_calc = df_calc[df_calc['medida'].astype(str) == filtro_med]
 
                 # Filtro: Stock Interno
-                filtro_stk = cf_stk_int.selectbox("📦 Almacén Local:", [
+                filtro_stk = _sel(cf_stk_int, "📦 Almacén Local:", [
                     "Todos", "Con Stock (>0)", "Sin Stock (0)", "En Camino (>0)", "⚠️ Stock Sobrante"
-                ])
+                ], "inv_f_stk")
                 if filtro_stk == "Con Stock (>0)": df_calc = df_calc[df_calc['stock_interno'] > 0]
                 elif filtro_stk == "Sin Stock (0)": df_calc = df_calc[df_calc['stock_interno'] <= 0]
                 elif filtro_stk == "En Camino (>0)": df_calc = df_calc[df_calc['stock_transito'] > 0]
@@ -207,21 +221,21 @@ def vista_productos():
                     df_calc = df_calc[(df_calc['stock_interno'] > 0) & (df_calc['stock_interno'] > df_calc['stock_asignado'])]
                 
                 # Filtro: Stock Externo
-                filtro_stk_ext = cf_stk_ext.selectbox("🏢 Stock Externo:", [
+                filtro_stk_ext = _sel(cf_stk_ext, "🏢 Stock Externo:", [
                     "Todos", "Con Stock (>0)", "Sin Stock (0)"
-                ])
+                ], "inv_f_stk_ext")
                 if filtro_stk_ext == "Con Stock (>0)": df_calc = df_calc[df_calc['stock_externo'] > 0]
                 elif filtro_stk_ext == "Sin Stock (0)": df_calc = df_calc[df_calc['stock_externo'] <= 0]
 
                 # Filtro: Publicado en la web (no es lo mismo que oculto por no tener stock)
-                filtro_pub = cf_pub.selectbox("🌐 Publicado en web:", ["Todos", "✅ Sí", "❌ No"],
+                filtro_pub = _sel(cf_pub, "🌐 Publicado en web:", ["Todos", "✅ Sí", "❌ No"], "inv_f_pub",
                                               help="❌ No = aún no publicado en kmlentes.pe (borrador, p. ej. por falta de foto). "
                                                    "Un lente oculto por no tener stock sigue contando como publicado. Se actualiza con cada sync_woo.")
                 if filtro_pub != "Todos": df_calc = df_calc[df_calc['publicado'] == filtro_pub]
 
                 # Filtro: ¿el proveedor lo tiene en su lista? (aunque esté agotado)
-                filtro_prov = cf_prov.selectbox("🏭 Proveedor:", ["Todos", "✅ Lo trae (disponible)", "⏳ Lo trae (agotado)",
-                                                                  "✅+⏳ Lo trae (cualquiera)", "❌ No lo trae"],
+                filtro_prov = _sel(cf_prov, "🏭 Proveedor:", ["Todos", "✅ Lo trae (disponible)", "⏳ Lo trae (agotado)",
+                                                             "✅+⏳ Lo trae (cualquiera)", "❌ No lo trae"], "inv_f_prov",
                                                 help="Si figura en la hoja del proveedor (aunque esté agotado) podrás pedírselo cuando lo traiga. "
                                                      "❌ No lo trae = no está en su hoja: hay que importarlo. Se actualiza cada día a las 07:40.")
                 if filtro_prov == "✅+⏳ Lo trae (cualquiera)": df_calc = df_calc[df_calc['proveedor'].str.startswith(('✅', '⏳'))]
