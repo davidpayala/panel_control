@@ -73,6 +73,10 @@ def vista_productos():
                         p.categoria, p.marca, p.modelo, p.nombre,
                         p.color_principal, p.diametro, v.medida, v.stock_interno,
                         CASE WHEN p.publicado IS TRUE THEN '✅ Sí' WHEN p.publicado IS FALSE THEN '❌ No' ELSE '—' END AS publicado,
+                        CASE WHEN pp.disponible IS TRUE THEN '✅ Lo trae (disponible)'
+                             WHEN pp.disponible IS FALSE THEN '⏳ Lo trae (agotado)'
+                             WHEN p.macro_categoria ILIKE 'peluca%' OR p.categoria NOT IN ('Estilo Natural', 'Estilo Fantasía') THEN '—'
+                             ELSE '❌ No lo trae' END AS proveedor,
                         
                         COALESCE(ru.stock_asignado, 0) AS stock_asignado,
                         ru.ubicacion_nueva,
@@ -91,6 +95,8 @@ def vista_productos():
                     JOIN Productos p ON v.id_producto = p.id_producto
                     LEFT JOIN ResumenUbicaciones ru ON v.sku = ru.sku
                     LEFT JOIN ResumenCostos rc ON v.sku = rc.sku
+                    LEFT JOIN proveedor_presencia pp ON pp.sku = v.sku
+                         OR (v.sku LIKE '%-0000' AND pp.sku = regexp_replace(v.sku, '-0000$', ''))
                     ORDER BY macro_categoria DESC, p.marca, p.modelo, v.sku ASC
                 """
                 st.session_state.df_inventario = pd.read_sql(text(q_inv), conn)
@@ -161,7 +167,7 @@ def vista_productos():
             # FILTROS SECUNDARIOS (Ocultos en desplegable)
             with st.expander("🛠️ Filtros Adicionales / Búsqueda Avanzada"):
                 # 🆕 Cambiamos a 5 columnas para dar espacio a la Medida
-                cf_col, cf_dia, cf_med, cf_stk_int, cf_stk_ext, cf_pub = st.columns(6)
+                cf_col, cf_dia, cf_med, cf_stk_int, cf_stk_ext, cf_pub, cf_prov = st.columns(7)
                 
                 # Filtro por Color
                 colores_disp = ["Todos"] + sorted(df_calc['color_principal'].dropna().astype(str).unique().tolist())
@@ -213,6 +219,14 @@ def vista_productos():
                                                    "Un lente oculto por no tener stock sigue contando como publicado. Se actualiza con cada sync_woo.")
                 if filtro_pub != "Todos": df_calc = df_calc[df_calc['publicado'] == filtro_pub]
 
+                # Filtro: ¿el proveedor lo tiene en su lista? (aunque esté agotado)
+                filtro_prov = cf_prov.selectbox("🏭 Proveedor:", ["Todos", "✅ Lo trae (disponible)", "⏳ Lo trae (agotado)",
+                                                                  "✅+⏳ Lo trae (cualquiera)", "❌ No lo trae"],
+                                                help="Si figura en la hoja del proveedor (aunque esté agotado) podrás pedírselo cuando lo traiga. "
+                                                     "❌ No lo trae = no está en su hoja: hay que importarlo. Se actualiza cada día a las 07:40.")
+                if filtro_prov == "✅+⏳ Lo trae (cualquiera)": df_calc = df_calc[df_calc['proveedor'].str.startswith(('✅', '⏳'))]
+                elif filtro_prov != "Todos": df_calc = df_calc[df_calc['proveedor'] == filtro_prov]
+
             # Aplicar búsqueda libre por texto
             if filtro_txt:
                 f = filtro_txt.lower()
@@ -228,7 +242,7 @@ def vista_productos():
         # --- PREPARACIÓN DEL DATAFRAME FINAL PARA EL EDITOR ---
         df_final = df_calc[[
             'url_imagen', 'sku', 'id_producto', 'linea_corta', 'categoria', 'nombre_completo', 
-            'detalles_info', 'publicado', 'stock_interno', 'stock_externo', 'stock_transito',
+            'detalles_info', 'publicado', 'proveedor', 'stock_interno', 'stock_externo', 'stock_transito',
             'ubicacion_antigua', 'ubicacion_nueva', 'importacion', 'url_compra',
             'costo_promedio_anual', 'ultimo_precio_compra' # <--- COLUMNAS AÑADIDAS
         ]]
@@ -255,6 +269,8 @@ def vista_productos():
                 "categoria": st.column_config.SelectboxColumn("Subcat.", options=opciones_subcategorias, width="medium", required=True),
                 "nombre_completo": st.column_config.TextColumn("Producto", disabled=True, width="large"),
                 "detalles_info": st.column_config.TextColumn("Detalles", disabled=True, width="medium"),
+                "proveedor": st.column_config.TextColumn("Proveedor 🏭", disabled=True, width="small",
+                                                         help="¿Está en la hoja del proveedor? Aunque esté agotado, podrás pedírselo cuando lo traiga. ❌ = hay que importarlo."),
                 "publicado": st.column_config.TextColumn("Web 🌐", disabled=True, width="small", help="Publicado en kmlentes.pe (no confundir con oculto por falta de stock)"),
                 "stock_interno": st.column_config.NumberColumn("S. Int.", disabled=True, format="%d"),
                 "stock_externo": st.column_config.NumberColumn("S. Ext.", disabled=True, format="%d"),

@@ -251,6 +251,33 @@ def traducir(items, mapa):
     return stock, sin_mapeo, raros
 
 
+def guardar_presencia(items, mapa):
+    """Qué SKUs del panel figuran en la hoja del proveedor (aunque estén agotados), para el buscador de
+    productos: "lo trae el proveedor" vs "hay que importarlo". Se guarda siempre (también en simulación)."""
+    pres = {}
+    for it in items:
+        sku = mapa.get((it["tipo"], it["clave"]))
+        if not sku:
+            continue
+        if it["tipo"] == "medida":
+            sku = sku_medida(sku, it["medida"])
+        u = stock_de(it["estado"])
+        d = pres.setdefault(sku, {"disp": False, "estados": set(), "listas": set()})
+        d["disp"] |= bool(u)
+        d["estados"].add(txt(it["estado"]).upper())
+        d["listas"].add(it["tipo"])
+    with engine.begin() as conn:
+        conn.execute(text("""CREATE TABLE IF NOT EXISTS proveedor_presencia (
+            sku VARCHAR(50) PRIMARY KEY, disponible BOOLEAN, estados TEXT, listas TEXT, actualizado TIMESTAMP DEFAULT NOW())"""))
+        conn.execute(text("DELETE FROM proveedor_presencia"))
+        if pres:
+            conn.execute(text("""INSERT INTO proveedor_presencia (sku, disponible, estados, listas)
+                                 VALUES (:s, :d, :e, :l)"""),
+                         [{"s": k, "d": v["disp"], "e": ", ".join(sorted(v["estados"])),
+                           "l": ", ".join(sorted(v["listas"]))} for k, v in pres.items()])
+    return len(pres)
+
+
 def main():
     aplicar = "--aplicar" in sys.argv
     try:
@@ -277,6 +304,11 @@ def ejecutar(aplicar):
 
     items = leer_proveedor(descargar(archivo))
     stock, sin_mapeo, raros = traducir(items, mapa)
+    if len(items) >= MINIMO_SKUS:
+        try:
+            print(f"🔗 Presencia en la hoja guardada: {guardar_presencia(items, mapa)} SKUs")
+        except Exception as e:
+            print(f"⚠️ no se pudo guardar la presencia: {e}")
     print(f"📄 Filas leídas del proveedor: {len(items)} · SKUs KM resultantes: {len(stock)}")
 
     # ---- ¿la hoja sigue teniendo la forma que conocemos? ----
