@@ -121,6 +121,22 @@ def render_tab_tiktok():
                             tk.enviar_pendientes(engine, log=logs.append)
                         for l in logs:
                             st.write(l)
+                    if pd.notna(r.enviado) and r.archivo and os.path.exists(r.archivo) and \
+                            st.button("🔁 No lo veo en TikTok: volver a enviarlo", key=f"tt_re_{r.id}",
+                                      help="Lo sube otra vez a la bandeja (te llega una notificación nueva de TikTok)."):
+                        with st.spinner("Subiendo a TikTok…"):
+                            try:
+                                pid = tk.subir_borrador(r.archivo)
+                                est_r, fr = tk.esperar_estado(pid)
+                                with engine.begin() as conn:
+                                    conn.execute(text("UPDATE tiktok_publicaciones SET publish_id = :p, resultado = :r WHERE id = :i"),
+                                                 {'p': pid, 'r': f'reenviado {est_r} {fr}'.strip(), 'i': r.id})
+                                if est_r == 'SEND_TO_USER_INBOX':
+                                    st.success("✅ Reenviado: ya está en la bandeja de TikTok.")
+                                else:
+                                    st.warning(f"Subido; TikTok responde: {est_r} {fr}")
+                            except Exception as e:
+                                st.error(f"No se pudo reenviar: {e}")
 
     # ---------- configuración
     with st.form("form_tiktok"):
