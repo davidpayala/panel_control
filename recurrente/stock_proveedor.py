@@ -241,7 +241,9 @@ def traducir(items, mapa):
         if u is None:
             raros.append(f"{it['modelo']} {it['color']} → '{it['estado']}'")
             continue
-        stock.setdefault(sku, u)   # como BUSCARV: gana la primera fila
+        # Varias filas del proveedor pueden ser el mismo SKU (mismo lente en dos listas o con dos nombres):
+        # basta con que UNA esté disponible para que el SKU quede activo (decisión del usuario 1-dic-2026)
+        stock[sku] = max(stock.get(sku, 0), u)
     for base in bases_medida:      # sin medida = stock de la lista de colores
         stock[f"{base}-0000"] = stock.pop(base, 0)
     for sku, u in FIJOS.items():
