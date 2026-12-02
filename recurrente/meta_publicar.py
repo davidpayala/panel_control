@@ -15,6 +15,7 @@ import os
 import time
 
 import requests
+from sqlalchemy import text
 
 GRAPH = 'https://graph.facebook.com'
 TIMEOUT = 60
@@ -82,6 +83,92 @@ def publicar_foto_instagram(cuenta, url_jpg, caption):
     p = _resp(requests.post(f"{GRAPH}/{cuenta['ig_id']}/media_publish",
                             data={'creation_id': cid, 'access_token': tok}, timeout=TIMEOUT))
     return p['id']
+
+
+def _esperar_video_facebook(cuenta, video_id, max_seg=300):
+    fin = time.time() + max_seg
+    while time.time() < fin:
+        try:
+            st = _resp(requests.get(f'{GRAPH}/{video_id}', params={'fields': 'status', 'access_token': cuenta['token']},
+                                    timeout=TIMEOUT)).get('status', {})
+        except MetaError as e:
+            if 'does not exist' not in str(e):  # recién subido, Facebook tarda unos segundos en mostrarlo
+                raise
+            time.sleep(10)
+            continue
+        if st.get('video_status') == 'error' or (st.get('processing_phase') or {}).get('status') == 'error':
+            raise MetaError(f'Facebook no procesó el video: {st}')
+        if (st.get('publishing_phase') or {}).get('status') == 'complete' or st.get('video_status') == 'ready':
+            return
+        time.sleep(10)
+    raise MetaError('Facebook tardó demasiado en procesar el Reel (quedó subido; revisar en la página)')
+
+
+def publicar_reel_facebook(cuenta, ruta, descripcion):
+    """Sube un MP4 vertical como Reel de la página. Devuelve el video_id."""
+    tok = cuenta['token']
+    ini = _resp(requests.post(f"{GRAPH}/{cuenta['page_id']}/video_reels",
+                              data={'upload_phase': 'start', 'access_token': tok}, timeout=TIMEOUT))
+    vid = ini['video_id']
+    size = os.path.getsize(ruta)
+    with open(ruta, 'rb') as f:
+        _resp(requests.post(ini['upload_url'], data=f.read(), timeout=600,
+                            headers={'Authorization': f'OAuth {tok}', 'offset': '0', 'file_size': str(size)}))
+    _resp(requests.post(f"{GRAPH}/{cuenta['page_id']}/video_reels", timeout=TIMEOUT,
+                        data={'upload_phase': 'finish', 'video_id': vid, 'video_state': 'PUBLISHED',
+                              'description': descripcion, 'access_token': tok}))
+    _esperar_video_facebook(cuenta, vid)
+    return vid
+
+
+def publicar_reel_instagram(cuenta, ruta, caption, max_seg=600):
+    """Sube un MP4 vertical como Reel (también en el feed). Devuelve el id del post."""
+    tok = cuenta['token']
+    c = _resp(requests.post(f"{GRAPH}/{cuenta['ig_id']}/media", timeout=TIMEOUT,
+                            data={'media_type': 'REELS', 'upload_type': 'resumable', 'caption': caption,
+                                  'share_to_feed': 'true', 'access_token': tok}))
+    cid = c['id']
+    size = os.path.getsize(ruta)
+    with open(ruta, 'rb') as f:
+        _resp(requests.post(c['uri'], data=f.read(), timeout=600,
+                            headers={'Authorization': f'OAuth {tok}', 'offset': '0', 'file_size': str(size)}))
+    fin = time.time() + max_seg
+    while True:
+        st = _resp(requests.get(f'{GRAPH}/{cid}', params={'fields': 'status_code,status', 'access_token': tok},
+                                timeout=TIMEOUT))
+        if st.get('status_code') == 'FINISHED':
+            break
+        if st.get('status_code') in ('ERROR', 'EXPIRED'):
+            raise MetaError(f"Instagram no procesó el video: {st.get('status')}")
+        if time.time() > fin:
+            raise MetaError('Instagram tardó demasiado en procesar el Reel')
+        time.sleep(10)
+    return _resp(requests.post(f"{GRAPH}/{cuenta['ig_id']}/media_publish",
+                               data={'creation_id': cid, 'access_token': tok}, timeout=TIMEOUT))['id']
+
+
+# ---------------------------------------------------------------- registro de posts (para métricas y comentarios)
+def asegurar_tablas(conn):
+    conn.execute(text("""CREATE TABLE IF NOT EXISTS meta_posts (
+        id SERIAL PRIMARY KEY,
+        fecha TIMESTAMP NOT NULL DEFAULT NOW(),
+        red TEXT NOT NULL,              -- facebook | instagram
+        cuenta TEXT NOT NULL,           -- lentes | pelucas | general
+        tipo TEXT NOT NULL,             -- foto | reel
+        post_id TEXT NOT NULL UNIQUE,
+        sku TEXT,                       -- foto: el SKU; reel: lista separada por comas
+        macro TEXT,
+        subcategoria TEXT,
+        id_video INTEGER,
+        metricas JSONB,
+        metricas_fecha TIMESTAMP)"""))
+
+
+def registrar_post(conn, red, cuenta, tipo, post_id, sku=None, macro=None, subcategoria=None, id_video=None):
+    asegurar_tablas(conn)
+    conn.execute(text("""INSERT INTO meta_posts (red, cuenta, tipo, post_id, sku, macro, subcategoria, id_video)
+        VALUES (:r, :c, :t, :p, :s, :m, :sc, :v) ON CONFLICT (post_id) DO NOTHING"""),
+                 {'r': red, 'c': cuenta, 't': tipo, 'p': str(post_id), 's': sku, 'm': macro, 'sc': subcategoria, 'v': id_video})
 
 
 def publicar_producto(categoria, mensaje, imagen_jpg_b64, log=print):

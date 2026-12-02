@@ -7,6 +7,7 @@ Casos:
   3. mixto      — 50 % naturales y 50 % fantasía aleatorios con stock en tienda, intercalados.
   4. tiktok_naturales — 10 naturales con stock en tienda y/o proveedor (borrador TikTok de la mañana).
   5. tiktok_fantasia  — 10 de fantasía con stock en tienda y/o proveedor (borrador TikTok de la tarde).
+  Los casos 4 y 5 también salen como Reels de Facebook/Instagram (videos/reels.py).
 
 Solo variantes sin medida (la foto es la misma) y con precio ≤ precio base de la promo, para que el
 precio del video coincida con los packs. Evita repetir los SKUs usados en los últimos días.
@@ -42,6 +43,7 @@ from videos.motor import descargar_imagen  # noqa: E402
 from videos.plantillas import PLANTILLAS, disponibles  # noqa: E402
 from videos import estados as estados_mod  # noqa: E402
 from videos import tiktok as tiktok_mod  # noqa: E402
+from videos import reels as reels_mod  # noqa: E402
 
 CLAVE = 'videos_auto'
 DEFECTO = {
@@ -355,6 +357,21 @@ def main():
     except Exception as e:
         errores.append(f'plan de TikTok: {e}')
         log('❌ plan de TikTok:', e)
+
+    # 🎞️ Reels de Facebook/Instagram con los mismos videos de TikTok
+    try:
+        if '--sin-estados' in args:
+            raise StopIteration
+        with engine.begin() as conn:
+            vids = {r[0]: r[1] for r in conn.execute(text(
+                "SELECT caso, id FROM videos_generados WHERE fecha = :h AND caso = ANY(:cs)"), {'h': hoy, 'cs': list(reels_mod.CASOS_REELS)})}
+            for caso_r, vid, destino, hora in reels_mod.planificar(conn, hoy, vids):
+                log(f'🎞️ Reel programado: {caso_r} (video {vid}) → {destino} a las {hora:%H:%M}')
+    except StopIteration:
+        pass
+    except Exception as e:
+        errores.append(f'plan de Reels: {e}')
+        log('❌ plan de Reels:', e)
 
     limpiar_viejos(int(cfg['conservar_dias']))
     if errores:

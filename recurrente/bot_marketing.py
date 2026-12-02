@@ -218,13 +218,25 @@ def buscar_producto_dinamico(conn, col_probabilidad, excluir_macro=None):
         
     opciones = [(row.macro, row.subcat) for row in categorias_validas]
     pesos = [row.prob for row in categorias_validas]
+    if col_probabilidad.startswith('prob_fb_'):
+        # Ajuste por rendimiento en FB/IG (recurrente/meta_metricas.py → ajustes 'meta_pesos'); 1.0 sin datos.
+        from recurrente.meta_metricas import multiplicador
+        pesos = [float(p) * multiplicador(conn, m, sc) for p, (m, sc) in zip(pesos, opciones)]
     
     eleccion = random.choices(opciones, weights=pesos, k=1)[0]
     macro_elegida, cat_elegida = eleccion
     
     # 🛠️ OPTIMIZACIÓN RAM: NOT EXISTS en lugar de NOT IN
     condicion_historial = ""
-    if 'est_' in col_probabilidad:
+    if col_probabilidad.startswith('prob_fb_'):
+        # No repetir en Facebook/Instagram un SKU publicado en los últimos 21 días (si no queda ninguno, se rescata abajo).
+        condicion_historial = """
+            AND NOT EXISTS (
+                SELECT 1 FROM Historial_Facebook hf
+                WHERE hf.sku = v.sku AND hf.fecha > NOW() - INTERVAL '21 days'
+            )
+        """
+    elif 'est_' in col_probabilidad:
         condicion_historial = """
             AND NOT EXISTS (
                 SELECT 1 FROM Historial_Estados he 
@@ -251,7 +263,7 @@ def buscar_producto_dinamico(conn, col_probabilidad, excluir_macro=None):
     """)
     
     prod = conn.execute(query_prod, {"cat": cat_elegida, "macro": macro_elegida}).fetchone()
-    if not prod and 'est_' in col_probabilidad:
+    if not prod and condicion_historial:
         query_rescate = query_prod.text.replace(condicion_historial, "")
         prod = conn.execute(text(query_rescate), {"cat": cat_elegida, "macro": macro_elegida}).fetchone()
         
@@ -702,6 +714,18 @@ def ejecutar_francotirador():
                 log_mkt(f"🔥 TAREA 2C: error enviando videos a TikTok: {e}")
 
         # ==================================================================
+        # 🎞️ TAREA 2D: REELS EN FACEBOOK / INSTAGRAM (videos de TikTok, ver videos/reels.py)
+        # ==================================================================
+        if tarea_objetivo and tarea_objetivo not in ['2d', 'reels']:
+            log_mkt("⏭️ TAREA 2D OMITIDA: Filtrada por parámetro de prueba (--solo).")
+        else:
+            try:
+                from videos.reels import publicar_pendientes as reels_pendientes
+                reels_pendientes(engine, log=log_mkt, avisar=avisar_meta)
+            except Exception as e:
+                log_mkt(f"🔥 TAREA 2D: error publicando Reels: {e}")
+
+        # ==================================================================
         # 📘 TAREA 3: FACEBOOK / INSTAGRAM (Graph API directa; Make solo si faltan credenciales META_*)
         # ==================================================================
         if tarea_objetivo and tarea_objetivo not in ['3', 'fb', 'facebook']:
@@ -738,9 +762,14 @@ def ejecutar_francotirador():
                         # Publicación directa por Graph API (app Bot_KMLentes); Make queda solo de respaldo.
                         resultados = meta_publicar.publicar_producto(pagina_elegida['nombre'], texto_fb, imagen_jpg_b64, log=log_mkt)
                         principal_ok = any(r['ok'] for r in resultados if r['destino'] == f"Facebook {pagina_elegida['nombre']}")
-                        if principal_ok:
-                            with engine.begin() as conn_hist:
+                        with engine.begin() as conn_hist:
+                            if principal_ok:
                                 conn_hist.execute(text("INSERT INTO Historial_Facebook (pagina, sku) VALUES (:pag, :sku)"), {"pag": pagina_elegida['nombre'], "sku": prod_fb.get('sku', '')})
+                            for r in resultados:
+                                if r['ok']:
+                                    red, cuenta_m = r['destino'].lower().split(' ', 1)
+                                    meta_publicar.registrar_post(conn_hist, red, cuenta_m, 'foto', r['id'], sku=prod_fb.get('sku'),
+                                                                 macro=prod_fb.get('macro_categoria'), subcategoria=prod_fb.get('categoria'))
                         fallos = [r for r in resultados if not r['ok']]
                         if fallos:
                             avisar_meta(
@@ -773,6 +802,18 @@ def ejecutar_francotirador():
             with engine.begin() as conn_up:
                 conn_up.execute(text("UPDATE Configuracion_Campanas SET ultimo_envio_fb = NOW() WHERE id = :id"), {"id": config.id})
                 
+        # ==================================================================
+        # 💬 TAREA 3B: COMENTARIOS FB/IG (responde precio/info, oculta spam, avisa el resto)
+        # ==================================================================
+        if tarea_objetivo and tarea_objetivo not in ['3b', 'comentarios']:
+            log_mkt("⏭️ TAREA 3B OMITIDA: Filtrada por parámetro de prueba (--solo).")
+        elif meta_publicar.configurado():
+            try:
+                from recurrente.meta_comentarios import revisar as revisar_comentarios
+                revisar_comentarios(engine, log=log_mkt, avisar=avisar_meta)
+            except Exception as e:
+                log_mkt(f"🔥 TAREA 3B: error revisando comentarios: {e}")
+
         # ⏰ Alarma: si la auto-publicación está encendida y no sale nada en FB/IG hace muchas horas.
         if getattr(config, 'fb_activo', False) and dentro_de_horario and not tarea_objetivo:
             try:
