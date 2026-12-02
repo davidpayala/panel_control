@@ -7,6 +7,47 @@ from sqlalchemy import text
 from database import engine
 import utils
 
+@st.cache_data(ttl=300)
+def _marcas_conocidas():
+    """Marcas ya usadas en el panel (una por una, aunque un producto tenga varias separadas por coma)."""
+    with engine.connect() as conn:
+        filas = conn.execute(text("SELECT marca, COUNT(*) FROM Productos WHERE COALESCE(TRIM(marca), '') <> '' GROUP BY marca")).fetchall()
+    from collections import Counter
+    usos = Counter()
+    for m, n in filas:
+        for x in str(m).split(","):
+            if x.strip():
+                usos[x.strip()] += n
+    vistas = {}                                      # misma marca con otra escritura: gana la más usada
+    for x, _ in usos.most_common():
+        vistas.setdefault(x.lower(), x)
+    return sorted(vistas.values(), key=str.lower)
+
+
+def selector_marcas(contenedor, actual, key, etiqueta="Marca(s):"):
+    """Lista para elegir una o VARIAS marcas (o escribir una nueva). Devuelve el texto "Marca1, Marca2"
+    como se guarda en Productos.marca (la web lo entiende: sync_lentes_web crea las marcas que falten)."""
+    conocidas = _marcas_conocidas()
+    por_minus = {m.lower(): m for m in conocidas}
+    actuales = []
+    for x in str(actual or "").split(","):
+        x = x.strip()
+        if x:
+            actuales.append(por_minus.get(x.lower(), x))
+    opciones = sorted(set(conocidas) | set(actuales), key=str.lower)
+    elegidas = contenedor.multiselect(
+        etiqueta, opciones, default=actuales, key=key, accept_new_options=True,
+        placeholder="Elige una o varias, o escribe una nueva",
+        help="Un lente puede venir de varias marcas (ej. Meetone y FreshLady). Si escribes una marca nueva, "
+             "se crea sola en la web en la siguiente sincronización.")
+    final = []
+    for m in elegidas:
+        m = por_minus.get(m.strip().lower(), m.strip())        # "freshlady" → "FreshLady" si ya existe
+        if m and m.lower() not in {f.lower() for f in final}:
+            final.append(m)
+    return ", ".join(final)
+
+
 def render_catalogo():
     st.subheader("🔧 Administración de Productos y Variantes")
 
@@ -144,7 +185,7 @@ def render_catalogo():
                         col_col, c1, c2 = st.columns(3)
                         idx_col = COLORES_OFICIALES.index(src_prod['color_principal']) if src_prod['color_principal'] in COLORES_OFICIALES else 0
                         n_color = col_col.selectbox("Color Filtro (Base):", COLORES_OFICIALES, index=idx_col)
-                        n_marca = c1.text_input("Marca:", value=src_prod['marca'])
+                        n_marca = selector_marcas(c1, src_prod['marca'], "marcas_dup")
                         n_modelo = c2.text_input("Modelo:", value=src_prod['modelo'])
                         
                         n_nombre = st.text_input("Nuevo Nombre/Tono (¡Es lo principal a cambiar!):", value=f"{src_prod['nombre']} (Copia)")
@@ -227,7 +268,7 @@ def render_catalogo():
                     st.markdown("**2. Datos del Producto**")
                     col_col, c1, c2 = st.columns(3)
                     color_prin = col_col.selectbox("Color Filtro (Base):", COLORES_OFICIALES)
-                    marca = c1.text_input("Marca:", placeholder="Ej: Freshlady, Pelucat")
+                    marca = selector_marcas(c1, "", "marcas_nuevo")
                     modelo = c2.text_input("Modelo:", placeholder="Ej: Sharingan, Bob")
                     
                     nombre_prod = st.text_input("Nombre Tono/Estilo:", placeholder="Ej: Gris Intenso")
@@ -326,7 +367,7 @@ def render_catalogo():
 
                         with st.form("form_edit_sku"):
                             c_p1, c_p2, c_p3 = st.columns(3)
-                            new_marca = c_p1.text_input("Marca:", value=curr['marca'])
+                            new_marca = selector_marcas(c_p1, curr['marca'], f"marcas_edit_{curr['sku']}")
                             new_modelo = c_p2.text_input("Modelo:", value=curr['modelo'])
                             new_nombre_prod = c_p3.text_input("Nombre (Color):", value=curr['nombre_prod'])
                             
@@ -459,7 +500,7 @@ def render_catalogo():
                         with st.form("form_split_product"):
                             st.write("Define los datos del **NUEVO** producto contenedor:")
                             c1, c2, c3 = st.columns(3)
-                            n_marca = c1.text_input("Nueva Marca", value=curr['marca'])
+                            n_marca = selector_marcas(c1, curr['marca'], f"marcas_split_{curr['sku']}", "Nueva(s) Marca(s)")
                             n_modelo = c2.text_input("Nuevo Modelo", value=curr['modelo'])
                             n_nombre = c3.text_input("Nuevo Nombre (Color)", value=curr['nombre']) 
                             
