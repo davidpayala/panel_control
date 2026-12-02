@@ -20,6 +20,7 @@ import subprocess
 from datetime import datetime
 from sqlalchemy import text
 from database import engine
+from recurrente import meta_publicar
 
 from utils import (
     normalizar_telefono_maestro, 
@@ -45,6 +46,38 @@ from marketing_grupos import (
 # ==============================================================================
 # 🗄️ INICIALIZADOR DEL SISTEMA DE LOGS SQL
 # ==============================================================================
+HORAS_ALARMA_FB = 24
+
+
+def avisar_meta(mensaje):
+    """Aviso por WhatsApp al mismo teléfono de los avisos de TikTok (Campañas → Estados)."""
+    log_mkt(mensaje)
+    try:
+        from videos.estados import config as cfg_videos
+        with engine.connect() as conn:
+            tel = (cfg_videos(conn).get('tiktok_aviso_tel') or '').strip()
+        if tel:
+            from utils import enviar_mensaje_whatsapp
+            enviar_mensaje_whatsapp(tel, mensaje, session='default')
+    except Exception as e:
+        log_mkt(f"⚠️ No se pudo enviar el aviso por WhatsApp: {e}")
+
+
+def revisar_sin_publicar_fb():
+    """Avisa (una vez al día como máximo) si pasan HORAS_ALARMA_FB sin publicación registrada."""
+    with engine.connect() as conn:
+        horas = conn.execute(text("SELECT EXTRACT(EPOCH FROM (NOW() - MAX(fecha)))/3600 FROM Historial_Facebook")).scalar()
+        ultimo_aviso = conn.execute(text("SELECT valor FROM ajustes WHERE clave = 'alarma_fb_ultimo_aviso'")).scalar()
+    hoy = datetime.now().strftime('%Y-%m-%d')
+    if horas is None or horas < HORAS_ALARMA_FB or ultimo_aviso == hoy:
+        return
+    avisar_meta(f"⏰ *Facebook/Instagram:* no se publica nada hace {int(horas)} horas. "
+                "Revisa en el panel que la auto-publicación esté encendida y el log del bot de marketing.")
+    with engine.begin() as conn:
+        conn.execute(text("""INSERT INTO ajustes (clave, valor) VALUES ('alarma_fb_ultimo_aviso', :v)
+                             ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor"""), {"v": hoy})
+
+
 def log_mkt(mensaje):
     """Guarda el log en la Base de Datos e imprime en SSH"""
     mensaje_limpio = str(mensaje).lstrip('\n')
@@ -669,7 +702,7 @@ def ejecutar_francotirador():
                 log_mkt(f"🔥 TAREA 2C: error enviando videos a TikTok: {e}")
 
         # ==================================================================
-        # 📘 TAREA 3: FACEBOOK / INSTAGRAM (Vía Make.com Unificado)
+        # 📘 TAREA 3: FACEBOOK / INSTAGRAM (Graph API directa; Make solo si faltan credenciales META_*)
         # ==================================================================
         if tarea_objetivo and tarea_objetivo not in ['3', 'fb', 'facebook']:
             log_mkt("⏭️ TAREA 3 OMITIDA: Filtrada por parámetro de prueba (--solo).")
@@ -701,33 +734,52 @@ def ejecutar_francotirador():
                     
                     imagen_jpg_b64 = obtener_imagen_jpg_b64(prod_fb.get('url_imagen', ''))
 
-                    payload_make = {
-                        "codigo_acceso": os.getenv("MAKE_ACCESS_CODE"),
-                        "categoria": pagina_elegida["nombre"],
-                        "mensaje": texto_fb,
-                        "imagen_b64_jpg": imagen_jpg_b64,
-                        "url_imagen": prod_fb.get('url_imagen', '')
-                    }
-                    
-                    webhook_url = os.getenv("MAKE_WEBHOOK_FB")
-                    try:
-                        # 🛠️ CORRECCIÓN: Se usa 'requests' global (sin re-importar aquí adentro)
-                        response = requests.post(webhook_url, json=payload_make, timeout=20)
-                        
-                        if response.status_code == 200:
-                            log_mkt(f" ✅ ¡Datos enviados exitosamente a Make.com (Categoría: {pagina_elegida['nombre']})!")
+                    if meta_publicar.configurado():
+                        # Publicación directa por Graph API (app Bot_KMLentes); Make queda solo de respaldo.
+                        resultados = meta_publicar.publicar_producto(pagina_elegida['nombre'], texto_fb, imagen_jpg_b64, log=log_mkt)
+                        principal_ok = any(r['ok'] for r in resultados if r['destino'] == f"Facebook {pagina_elegida['nombre']}")
+                        if principal_ok:
                             with engine.begin() as conn_hist:
                                 conn_hist.execute(text("INSERT INTO Historial_Facebook (pagina, sku) VALUES (:pag, :sku)"), {"pag": pagina_elegida['nombre'], "sku": prod_fb.get('sku', '')})
-                        else:
-                            log_mkt(f" ❌ Make.com rechazó el webhook. Código HTTP {response.status_code}: {response.text}")
-                    except Exception as e:
-                        log_mkt(f" ❌ Error de conexión con el Webhook de Make: {e}")
+                        fallos = [r for r in resultados if not r['ok']]
+                        if fallos:
+                            avisar_meta(
+                                f"⚠️ *Facebook/Instagram:* falló parte de la publicación de {prod_fb.get('sku', '')} ({pagina_elegida['nombre']}).\n"
+                                + "\n".join(f"• {r['destino']}: {r['error']}" for r in fallos)
+                                + ("\n✅ Salió en: " + ", ".join(r['destino'] for r in resultados if r['ok']) if len(fallos) < len(resultados) else "")
+                            )
+                    else:
+                        payload_make = {
+                            "codigo_acceso": os.getenv("MAKE_ACCESS_CODE"),
+                            "categoria": pagina_elegida["nombre"],
+                            "mensaje": texto_fb,
+                            "imagen_b64_jpg": imagen_jpg_b64,
+                            "url_imagen": prod_fb.get('url_imagen', '')
+                        }
+                        webhook_url = os.getenv("MAKE_WEBHOOK_FB")
+                        try:
+                            response = requests.post(webhook_url, json=payload_make, timeout=20)
+                            if response.status_code == 200:
+                                log_mkt(f" ✅ ¡Datos enviados exitosamente a Make.com (Categoría: {pagina_elegida['nombre']})!")
+                                with engine.begin() as conn_hist:
+                                    conn_hist.execute(text("INSERT INTO Historial_Facebook (pagina, sku) VALUES (:pag, :sku)"), {"pag": pagina_elegida['nombre'], "sku": prod_fb.get('sku', '')})
+                            else:
+                                log_mkt(f" ❌ Make.com rechazó el webhook. Código HTTP {response.status_code}: {response.text}")
+                        except Exception as e:
+                            log_mkt(f" ❌ Error de conexión con el Webhook de Make: {e}")
             else:
                 log_mkt(f"🎲 TAREA 3 SALTADA: El dado cayó en {dado_fb} (Requerido: <= {prob_fb}%).")
             
             with engine.begin() as conn_up:
                 conn_up.execute(text("UPDATE Configuracion_Campanas SET ultimo_envio_fb = NOW() WHERE id = :id"), {"id": config.id})
                 
+        # ⏰ Alarma: si la auto-publicación está encendida y no sale nada en FB/IG hace muchas horas.
+        if getattr(config, 'fb_activo', False) and dentro_de_horario and not tarea_objetivo:
+            try:
+                revisar_sin_publicar_fb()
+            except Exception as e:
+                log_mkt(f"⚠️ Alarma FB: no se pudo revisar: {e}")
+
         # ==================================================================
         # 🧟 TAREA 4: REACTIVACIÓN DE CLIENTES ZOMBIES (Optimizado en RAM)
         # ==================================================================
