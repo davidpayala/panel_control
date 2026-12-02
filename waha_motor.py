@@ -132,3 +132,89 @@ def url_media(media_url, motor=None):
     if "/api/" in media_url and ("localhost" in media_url or "127.0.0.1" in media_url or "waha" in media_url):
         return f"{base}/api/{media_url.split('/api/', 1)[1]}"
     return media_url
+
+
+# ---------------------------------------------------------------------------
+# Actualización de WAHA (Opciones → Motor WhatsApp)
+# ---------------------------------------------------------------------------
+# Servicio de docker-compose.yaml de cada motor (no siempre coincide con el nombre del contenedor)
+SERVICIOS_COMPOSE = {"GOWS": "waha-gows", "NOWEB": "waha-noweb", "WEBJS": "waha"}
+IMAGEN_WAHA = "devlikeapro/waha:latest"
+_DIR_PROYECTO = os.path.dirname(os.path.abspath(__file__))
+_CACHE_GITHUB_SEG = 6 * 3600
+_cache_github = {"t": 0.0, "version": None}
+
+
+def _a_tupla(version):
+    import re
+    return tuple(int(x) for x in re.findall(r"\d+", version or ""))
+
+
+def ultima_version_waha(forzar=False):
+    """Última versión publicada de WAHA en GitHub (se consulta como máximo cada 6 horas)."""
+    import requests
+    if not forzar and _cache_github["version"] and time.time() - _cache_github["t"] < _CACHE_GITHUB_SEG:
+        return _cache_github["version"]
+    try:
+        r = requests.get("https://api.github.com/repos/devlikeapro/waha/releases/latest", timeout=5)
+        if r.status_code == 200:
+            v = (r.json().get("tag_name") or "").lstrip("vV")
+            if v:
+                _cache_github.update(t=time.time(), version=v)
+    except Exception:
+        pass
+    return _cache_github["version"]
+
+
+def version_instalada(motor):
+    """Versión de WAHA que corre en el contenedor del motor (None si está apagado o no responde)."""
+    import requests
+    try:
+        r = requests.get(f"{url_motor(motor)}/api/server/version", headers=headers_waha(json=False), timeout=3)
+        if r.status_code == 200:
+            return (r.json().get("version") or "").lstrip("vV") or None
+    except Exception:
+        pass
+    return None
+
+
+def estado_actualizacion(forzar=False):
+    """{'ultima': '2026.11.1', 'instaladas': {motor: versión}, 'pendientes': [motores desactualizados]}.
+    Solo revisa los motores en uso. 'pendientes' está vacío si no hay nada nuevo o no se pudo consultar GitHub."""
+    ultima = ultima_version_waha(forzar)
+    instaladas = {m: version_instalada(m) for m in motores_en_uso()}
+    pendientes = [m for m, v in instaladas.items()
+                  if ultima and v and _a_tupla(ultima) > _a_tupla(v)]
+    return {"ultima": ultima, "instaladas": instaladas, "pendientes": pendientes}
+
+
+def _id_imagen():
+    import subprocess
+    r = subprocess.run(["docker", "image", "inspect", IMAGEN_WAHA, "--format", "{{.Id}}"],
+                       capture_output=True, text=True, timeout=30)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def actualizar_waha(motores):
+    """Descarga la imagen nueva y recrea los contenedores de esos motores (las sesiones quedan en
+    los volúmenes datos-*, no se pierden). Devuelve (ok, mensaje, log)."""
+    import subprocess
+    servicios = [SERVICIOS_COMPOSE[m] for m in motores if m in SERVICIOS_COMPOSE]
+    if not servicios:
+        return False, "No hay motores para actualizar.", ""
+    log = []
+
+    def correr(cmd, timeout):
+        r = subprocess.run(cmd, cwd=_DIR_PROYECTO, capture_output=True, text=True, timeout=timeout)
+        log.append(f"$ {' '.join(cmd)}\n{r.stdout}{r.stderr}".strip())
+        return r.returncode == 0
+
+    antes = _id_imagen()
+    if not correr(["docker", "compose", "pull", *servicios], 900):
+        return False, "Falló la descarga de la imagen nueva (WAHA sigue funcionando con la versión anterior).", "\n\n".join(log)
+    if antes and _id_imagen() == antes:
+        return False, ("Docker Hub todavía no tiene la imagen nueva (GitHub la anuncia antes). "
+                       "No se tocó nada; inténtalo de nuevo en unas horas."), "\n\n".join(log)
+    if not correr(["docker", "compose", "up", "-d", *servicios], 300):
+        return False, "La imagen se descargó pero falló al recrear el contenedor. Revisa el log.", "\n\n".join(log)
+    return True, "WAHA actualizado.", "\n\n".join(log)

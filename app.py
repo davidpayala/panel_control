@@ -155,37 +155,16 @@ def main():
 # ==========================================
         # 🔄 RADAR DE ACTUALIZACIONES DE WAHA
         # ==========================================
-        @st.cache_data(ttl=43200) # Revisa silenciosamente solo 1 vez cada 12 horas
-        def verificar_actualizacion_waha(url, key):
-            import requests
-            try:
-                # 1. Consultar la última versión oficial en GitHub
-                gh_res = requests.get("https://api.github.com/repos/devlikeapro/waha/releases/latest", timeout=3)
-                if gh_res.status_code != 200:
-                    return None
-                ultima_version = gh_res.json().get("tag_name", "").replace("v", "")
-                
-                # 2. Consultar la versión instalada en tu servidor
-                headers = {"Accept": "application/json"}
-                if key: headers["X-Api-Key"] = key
-                
-                # /api/environment ya no existe en WAHA 2026.x: la versión está en /api/server/version
-                loc_res = requests.get(f"{url}/api/server/version", headers=headers, timeout=2)
-                if loc_res.status_code == 200:
-                    version_local = loc_res.json().get("version", "").replace("v", "")
-                    
-                    # 3. Comparar versiones
-                    if version_local and ultima_version and version_local != ultima_version:
-                        return f"⚠️ **Actualización Disponible**\n\nTienes WAHA `{version_local}` y la última es `{ultima_version}`.\n\nPara actualizar, lanza en tu terminal SSH:\n`docker compose pull waha-gows`\n`docker compose up -d waha-gows`"
-                
-                return None
-            except:
-                return None # Si no hay internet o falla, ignorar silenciosamente
-
-        # Versión del WAHA que está en uso (antes se consultaba siempre el 3000, que está apagado)
-        alerta_update = verificar_actualizacion_waha(instancias_waha[0]["url"], waha_key) if instancias_waha else None
-        if alerta_update:
-            st.warning(alerta_update)
+        # Misma revisión que Opciones → Motor WhatsApp (GitHub se consulta como máximo cada 6 horas)
+        try:
+            from waha_motor import estado_actualizacion
+            _upd = estado_actualizacion()
+            if _upd["pendientes"]:
+                _inst = ", ".join(f"{m} `{_upd['instaladas'][m]}`" for m in _upd["pendientes"])
+                st.warning(f"⚠️ **Actualización de WAHA disponible**\n\nTienes {_inst} y la última es `{_upd['ultima']}`.\n\n"
+                           "Actualízalo desde **Opciones → 📱 Motor WhatsApp**.")
+        except Exception:
+            pass
         # ==========================================
 
         st.title("Menú K&M")

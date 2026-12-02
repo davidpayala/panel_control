@@ -38,6 +38,55 @@ def render_motor_whatsapp():
         st.caption("Sin uso: " + ", ".join(f"{m} (contenedor `{CONTENEDORES[m]}`)" for m in sin_uso)
                    + ". Puedes apagarlo para liberar RAM: `docker stop " + " ".join(CONTENEDORES[m] for m in sin_uso) + "`")
 
+    render_actualizar_waha()
+
+
+def render_actualizar_waha():
+    """Botón para actualizar WAHA; solo se habilita cuando GitHub tiene una versión más nueva que la instalada."""
+    from waha_motor import estado_actualizacion, actualizar_waha, CONTENEDORES
+
+    st.divider()
+    st.markdown("### 🔄 Actualizar WAHA")
+
+    if "waha_update_resultado" in st.session_state:
+        ok, mensaje, log = st.session_state.pop("waha_update_resultado")
+        (st.success if ok else st.error)(("✅ " if ok else "❌ ") + mensaje)
+        if log:
+            with st.expander("Ver detalle"):
+                st.code(log)
+
+    col_info, col_buscar = st.columns([4, 1])
+    with col_buscar:
+        forzar = st.button("🔍 Buscar ahora", use_container_width=True)
+    estado = estado_actualizacion(forzar=forzar)
+    ultima, instaladas, pendientes = estado["ultima"], estado["instaladas"], estado["pendientes"]
+
+    with col_info:
+        versiones = ", ".join(f"{m}: `{v or 'sin respuesta'}`" for m, v in instaladas.items()) or "ningún motor en uso"
+        st.write(f"Instalada → {versiones}  ·  Última publicada → `{ultima or 'no se pudo consultar'}`")
+
+    if pendientes:
+        st.warning(f"Hay una actualización disponible para {', '.join(pendientes)} (`{ultima}`). "
+                   "Las sesiones se conservan, pero WhatsApp se desconecta ~1 minuto mientras se recrea el contenedor; "
+                   "los mensajes que lleguen en ese rato se reciben al reconectar.")
+    elif ultima:
+        st.success("✅ WAHA está al día.")
+
+    candado = st.checkbox("🔓 Confirmo que quiero actualizar", disabled=not pendientes, key="candado_update_waha")
+    if st.button("⬆️ Actualizar WAHA", type="primary", disabled=not (pendientes and candado)):
+        with st.spinner(f"⏳ Descargando WAHA {ultima} y recreando {', '.join(CONTENEDORES[m] for m in pendientes)}... "
+                        "(puede tardar unos minutos, no cierres la página)"):
+            try:
+                ok, mensaje, log = actualizar_waha(pendientes)
+                if ok:
+                    time.sleep(10)  # deja arrancar el contenedor antes de volver a preguntar la versión
+                    nuevo = estado_actualizacion(forzar=True)["instaladas"]
+                    mensaje += " Versión ahora: " + ", ".join(f"{m} `{v or 'arrancando…'}`" for m, v in nuevo.items())
+            except Exception as e:
+                ok, mensaje, log = False, f"Error inesperado: {e}", ""
+        st.session_state["waha_update_resultado"] = (ok, mensaje, log)
+        st.rerun()
+
 
 def render_opciones():
     # Estructura mejorada con nombres descriptivos para facilitar agregar nuevas pestañas
