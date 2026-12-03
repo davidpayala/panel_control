@@ -26,7 +26,7 @@ API = 'https://open.tiktokapis.com/v2'
 DIR = os.path.expanduser('~/tiktok')
 TOKENS = os.path.join(DIR, 'tokens.json')
 ESTADO_OAUTH = os.path.join(DIR, 'oauth_state.json')
-SCOPES = 'user.info.basic,video.upload,video.publish'
+SCOPES = 'user.info.basic,user.info.stats,video.list,video.upload,video.publish'
 CLAVE = 'videos_auto'
 
 CASOS_TIKTOK = {'tiktok_naturales': 'Naturales (mañana)', 'tiktok_fantasia': 'Fantasía (tarde)'}
