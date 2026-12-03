@@ -71,7 +71,7 @@ def vincular_borradores():
     log(f'🔗 Borradores vinculados a su video publicado: {n} (de {len(filas)} pendientes).')
 
 
-def traer_videos(dias=90):
+def traer_videos(dias=365):
     """video.list (máx. 20 por página), del más nuevo al más viejo, hasta `dias` atrás."""
     limite = datetime.datetime.now(LIMA).timestamp() - dias * 86400
     cursor, total = None, 0
