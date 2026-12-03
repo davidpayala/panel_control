@@ -87,6 +87,8 @@ def elegir_variante(rnd, usos=None, hoy=None, promo=None):
         v['texto'] = 'numerado'
     if v['foto'] == 'dupla' and v['ritmo'] == 'rapido':
         v['ritmo'] = 'medio'                  # dos fotos a la vez necesitan un poco más de tiempo
+    if v['foto'] == 'polaroid' and v['transicion'] == 'rebote':
+        v['ritmo'] = 'lento'                  # pedido del usuario (3-dic-2026)
     if v['foto'] == 'completa' and v['fondo'] == 'foto_desenfocada':
         v['fondo'] = rnd.choice(['negro', 'neon', 'bokeh'])
     return v
@@ -289,6 +291,10 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
     def lienzo():
         return Image.new('RGBA', (W, H), (0, 0, 0, 0))
 
+    completas = {}                        # escena de producto → foto H×H (estilo 'completa')
+    LADO_COMPLETA = int(W * 1.15)         # tamaño final: un poco más que el ancho → bandas arriba y abajo
+    CY_COMPLETA = int(H * .44)
+
     def escena_producto(k):
         g = grupos[k]
         fondo, img = fondo_de(g), lienzo()
@@ -315,22 +321,14 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
         p = g[0]
         i = productos.index(p)
         if v['foto'] == 'completa':
-            # pantalla completa: la foto cubre todo el alto (se recortan los costados)
-            f = p['imagen'].resize((H, H), Image.LANCZOS).crop(((H - W) // 2, 0, (H - W) // 2 + W, H))
-            y0 = int(180 * S)
-            img.alpha_composite(f.convert('RGBA'), (0, 0))
-            deg = Image.new('L', (1, 256))
-            for yy in range(256):
-                deg.putpixel((0, yy), int(230 * (yy / 255) ** 1.6))
-            sombra = Image.new('RGBA', (W, int(700 * S)), (0, 0, 0, 255))
-            sombra.putalpha(deg.resize((W, int(700 * S))))
-            img.alpha_composite(sombra, (0, H - int(700 * S)))
+            # Arranca a pantalla completa y se aleja hasta quedar un poco más chica, con bandas arriba y abajo
+            # (la foto se dibuja en vivo(); aquí solo van los textos en la banda inferior).
+            completas[k] = p['imagen'].resize((H, H), Image.LANCZOS).convert('RGBA')
             dd = ImageDraw.Draw(img)
-            y_txt = H - 430 * S
             if v['texto'] != 'sin_texto' or v['precio'] == 'cada_foto':
-                _tx(dd, p, i, y_txt)
+                textos_producto(dd, p, i, CY_COMPLETA + LADO_COMPLETA / 2 + 70 * S)
             if v['precio'] == 'etiqueta':
-                etiqueta(img, W - 190 * S, y0 + 150 * S, soles(p['precio']))
+                etiqueta(img, W - 150 * S, CY_COMPLETA - LADO_COMPLETA / 2 + 110 * S, soles(p['precio']))
             return fondo, img
         lado = int(800 * S) if v['foto'] != 'polaroid' else int(720 * S)
         capa = foto_estilizada(p, lado, rot=rnd_rot[i])
@@ -346,14 +344,6 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
         if v['precio'] == 'etiqueta':
             etiqueta(img, x + capa.width - 40 * S, y0 + 40 * S, soles(p['precio']))
         return fondo, img
-
-    def _tx(dd, p, i, y):
-        # en foto completa el texto va en blanco sobre la sombra inferior
-        nonlocal TXT, TXT2, sombra_txt
-        guard = (TXT, TXT2, sombra_txt)
-        TXT, TXT2, sombra_txt = (255, 255, 255), (230, 230, 230), True
-        textos_producto(dd, p, i, y)
-        TXT, TXT2, sombra_txt = guard
 
     rr = random.Random(len(productos))
     rnd_rot = [rr.uniform(-5, 5) for _ in productos]
@@ -462,8 +452,25 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
         im = fondo.copy()
         if part is not None:
             part.dibujar(im, inicios[idx] + lt)
+        tipo, dur, dato = escenas[idx]
+        if tipo == 'producto' and dato in completas:
+            # se aleja de pantalla completa (lado H) al tamaño final en el primer 60 % de la escena
+            e = ease(min(1, lt / (dur * .6)))
+            lado = int(H + (LADO_COMPLETA - H) * e)
+            cy = int(H / 2 + (CY_COMPLETA - H / 2) * e)
+            f = completas[dato].resize((lado, lado), Image.BILINEAR)
+            im.alpha_composite(f, ((W - lado) // 2, cy - lado // 2)) if lado <= W else \
+                im.alpha_composite(f.crop(((lado - W) // 2, 0, (lado - W) // 2 + W, lado)), (0, cy - lado // 2))
+            if e >= .999:
+                im.alpha_composite(capa)
+            elif e > .6:                       # el texto entra con fundido cuando la foto ya casi se acomodó
+                c = capa.copy()
+                k = (e - .6) / .4
+                c.putalpha(c.split()[3].point(lambda a: int(a * k)))
+                im.alpha_composite(c)
+            return im
         im.alpha_composite(capa)
-        return zoom(im, 1 + .035 * min(1, lt / escenas[idx][1]))
+        return zoom(im, 1 + .035 * min(1, lt / dur))
 
     def mezclar(a, b, x):
         tr = v['transicion']
