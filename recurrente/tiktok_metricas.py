@@ -6,7 +6,7 @@ Diario (cron 06:55):
   2. Trae con video.list las vistas, me gusta, comentarios y compartidos de los videos públicos
      de la cuenta (automáticos y los subidos a mano) → tabla tiktok_videos.
   3. Los lunes manda por WhatsApp un resumen: mejores videos y promedio de vistas por tipo de video,
-     música, plantilla, hora, día y cada dimensión de formato de la plantilla «Variable» (gancho,
+     plantilla, hora, día y cada dimensión de formato de la plantilla «Variable» (gancho,
      transición, fondo, precio, foto, texto, ritmo, cierre). Solo videos con ≥3 días y sin publicidad.
 
 Requiere los scopes video.list (y user.info.stats) en la app de TikTok y reconectar la cuenta.
@@ -144,7 +144,8 @@ def resumen():
             tipo = (f.caso or 'manual').replace('tiktok_', '')
             L.append(f'• {f.vistas} vistas, {f.me_gusta} ❤️, {f.compartidos} ↗️ — {tipo} {f.publicado:%d/%m} {f.url or ""}')
         grupos = [('Tipo', lambda f: (f.caso or 'manual').replace('tiktok_', '')),
-                  ('Música', lambda f: f.musica or '(manual o sonido de TikTok)'),
+                  # Sin «Música»: en TikTok se reemplaza el sonido por uno recomendado al publicar (3-dic-2026),
+                  # así que la música del video no es la que escucha la gente.
                   ('Plantilla', lambda f: f.plantilla or '(manual)'),
                   ('Hora', lambda f: f'{f.publicado.hour:02d}:00'),
                   ('Día', lambda f: DIAS_SEM[f.publicado.weekday()])]
