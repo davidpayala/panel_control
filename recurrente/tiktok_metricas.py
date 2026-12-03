@@ -26,6 +26,7 @@ from videos import tiktok as tk  # noqa: E402
 
 LIMA = ZoneInfo('America/Lima')
 CAMPOS = 'id,create_time,title,video_description,duration,view_count,like_count,comment_count,share_count,share_url'
+UMBRAL_PAGADO = 5000
 DIAS_SEM = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom']
 
 
@@ -47,6 +48,9 @@ def asegurar_tablas(conn):
         compartidos INTEGER,
         url TEXT,
         actualizado TIMESTAMP)"""))
+    # Videos con publicidad pagada: la API no separa vistas pagadas de orgánicas, así que se excluyen del análisis.
+    # NULL = no se sabe → se trata como pagado si pasa de UMBRAL_PAGADO vistas.
+    conn.execute(text("ALTER TABLE tiktok_videos ADD COLUMN IF NOT EXISTS promocionado BOOLEAN"))
 
 
 def vincular_borradores():
@@ -111,8 +115,9 @@ def _filas_analisis(conn, min_dias=3):
         FROM tiktok_videos tv
         LEFT JOIN tiktok_publicaciones tp ON tp.post_id = tv.video_id
         LEFT JOIN videos_generados vg ON vg.id = tp.id_video
-        WHERE tv.publicado <= NOW() - :d * INTERVAL '1 day' AND tv.publicado >= NOW() - INTERVAL '60 days'"""),
-                        {'d': min_dias}).fetchall()
+        WHERE tv.publicado <= NOW() - :d * INTERVAL '1 day' AND tv.publicado >= NOW() - INTERVAL '60 days'
+          AND NOT COALESCE(tv.promocionado, tv.vistas > :u)"""),
+                        {'d': min_dias, 'u': UMBRAL_PAGADO}).fetchall()
 
 
 def _promedios(filas, clave):
@@ -126,10 +131,11 @@ def resumen():
     with engine.connect() as conn:
         filas = _filas_analisis(conn)
         semana = conn.execute(text("""SELECT COUNT(*), COALESCE(SUM(vistas), 0), COALESCE(SUM(me_gusta), 0),
-            COALESCE(SUM(compartidos), 0) FROM tiktok_videos WHERE publicado >= NOW() - INTERVAL '7 days'""")).fetchone()
+            COALESCE(SUM(compartidos), 0) FROM tiktok_videos WHERE publicado >= NOW() - INTERVAL '7 days'
+            AND NOT COALESCE(promocionado, vistas > :u)"""), {'u': UMBRAL_PAGADO}).fetchone()
     if not filas and not semana[0]:
         return None
-    L = ['🎵 *TikTok @km.lentes — resumen*', '',
+    L = ['🎵 *TikTok @km.lentes — resumen* (sin videos con publicidad)', '',
          f'Últimos 7 días: {semana[0]} videos, {semana[1]} vistas, {semana[2]} me gusta, {semana[3]} compartidos.']
     if filas:
         L += ['', f'🏆 *Mejores videos* (con ≥3 días, últimos 60 días: {len(filas)})']
