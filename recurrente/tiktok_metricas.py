@@ -6,7 +6,8 @@ Diario (cron 06:55):
   2. Trae con video.list las vistas, me gusta, comentarios y compartidos de los videos públicos
      de la cuenta (automáticos y los subidos a mano) → tabla tiktok_videos.
   3. Los lunes manda por WhatsApp un resumen: mejores videos y promedio de vistas por tipo de video,
-     música, plantilla, hora y día de publicación (solo videos con ≥3 días, para comparar parejo).
+     música, plantilla, hora, día y cada dimensión de formato de la plantilla «Variable» (gancho,
+     transición, fondo, precio, foto, texto, ritmo, cierre). Solo videos con ≥3 días y sin publicidad.
 
 Requiere los scopes video.list (y user.info.stats) en la app de TikTok y reconectar la cuenta.
 Uso: .venv/bin/python recurrente/tiktok_metricas.py [--resumen]
@@ -111,7 +112,7 @@ def traer_videos(dias=365):
 def _filas_analisis(conn, min_dias=3):
     return conn.execute(text("""
         SELECT tv.video_id, tv.publicado, tv.titulo, tv.vistas, tv.me_gusta, tv.comentarios, tv.compartidos, tv.url,
-               vg.caso, vg.plantilla, vg.musica
+               vg.caso, vg.plantilla, vg.musica, vg.variante
         FROM tiktok_videos tv
         LEFT JOIN tiktok_publicaciones tp ON tp.post_id = tv.video_id
         LEFT JOIN videos_generados vg ON vg.id = tp.id_video
@@ -147,10 +148,15 @@ def resumen():
                   ('Plantilla', lambda f: f.plantilla or '(manual)'),
                   ('Hora', lambda f: f'{f.publicado.hour:02d}:00'),
                   ('Día', lambda f: DIAS_SEM[f.publicado.weekday()])]
+        from videos.plantillas.variable import DIMENSIONES
+        con_var = [f for f in filas if f.variante]
+        for dim in DIMENSIONES:
+            grupos.append((f'Formato · {dim}', lambda f, d=dim: (f.variante or {}).get(d, '—')))
         for nombre, clave in grupos:
-            prom = _promedios(filas, clave)
+            base = con_var if nombre.startswith('Formato') else filas
+            prom = _promedios(base, clave)
             if len(prom) > 1:
-                L.append(f'\n*{nombre}* (promedio de vistas): ' + ', '.join(f'{k} {p:.0f} ({n})' for k, p, n in prom[:6]))
+                L.append(f'\n*{nombre}* (promedio de vistas): ' + ', '.join(f'{k} {p:.0f} ({n})' for k, p, n in prom[:8]))
     return '\n'.join(L)
 
 

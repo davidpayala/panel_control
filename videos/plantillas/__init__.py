@@ -2,10 +2,11 @@
 NOMBRE, DESCRIPCION, vigente(fecha) y generar(productos, salida, formato, segundos_foto, texto_modelos,
 promo, capturas, musica) y sumarla a PLANTILLAS."""
 import datetime
-from videos.plantillas import navidad
+from videos.plantillas import navidad, variable
 
 PLANTILLAS = {
     'navidad': navidad,
+    'variable': variable,
 }
 
 

@@ -58,6 +58,7 @@ DEFECTO = {
     'dias_sin_repetir': 7,
     'conservar_dias': 14,
     'precio_max_sin_promo': 60,
+    'plantilla_tiktok': 'variable',   # TikTok/Reels: combina formatos al azar para medir cuál rinde más
 }
 SALIDA = os.path.expanduser('~/videos_auto')
 LIMA = ZoneInfo('America/Lima')
@@ -98,6 +99,7 @@ def asegurar_tablas(conn):
         creado TIMESTAMP DEFAULT NOW(),
         UNIQUE (fecha, caso, formato))"""))
     conn.execute(text("ALTER TABLE videos_generados ADD COLUMN IF NOT EXISTS musica TEXT"))
+    conn.execute(text("ALTER TABLE videos_generados ADD COLUMN IF NOT EXISTS variante JSONB"))
 
 
 def alertar_panel(mensaje):
@@ -228,6 +230,16 @@ def elegir(caso, cands, cfg, rnd, usados, grupos_usados):
     return [], None, ''
 
 
+def usos_variantes(conn, dias=30):
+    """{dimension: {valor: veces}} de las variantes generadas en los últimos días (para repartir parejo)."""
+    usos = defaultdict(lambda: defaultdict(int))
+    for (v,) in conn.execute(text("SELECT variante FROM videos_generados WHERE variante IS NOT NULL AND fecha >= CURRENT_DATE - :d"),
+                             {'d': dias}):
+        for dim, val in (v or {}).items():
+            usos[dim][val] += 1
+    return usos
+
+
 def limpiar_viejos(dias):
     if not os.path.isdir(SALIDA):
         return
@@ -291,6 +303,14 @@ def main():
             continue
         try:
             clave_pl = rnd.choice(claves_ok)
+            extra = {}
+            if caso in ('4', '5') and cfg.get('plantilla_tiktok') in PLANTILLAS:
+                clave_pl = cfg['plantilla_tiktok']
+                pl = PLANTILLAS[clave_pl]
+                if hasattr(pl, 'elegir_variante'):
+                    with engine.connect() as conn:
+                        extra = {'variante': pl.elegir_variante(rnd, usos_variantes(conn), hoy, promo),
+                                 'caso': nombre, 'rnd': rnd}
             plantilla = PLANTILLAS[clave_pl]
             prods, grupo, texto_modelos = elegir(caso, cands, cfg, rnd, usados, grupos_usados)
             if len(prods) < 2:
@@ -300,19 +320,22 @@ def main():
             musicas_recientes.add(cancion)
             res = plantilla.generar(prods, salida, formato=cfg['formato'], segundos_foto=float(cfg['segundos_foto']),
                                     texto_modelos=texto_modelos, promo=promo, musica=cancion,
-                                    capturas=[1, 4, int(dur_est(prods, cfg, promo_ok)) - 2] if capturas else None)
+                                    capturas=[1, 4, int(dur_est(prods, cfg, promo_ok)) - 2] if capturas else None, **extra)
             dur = res['duracion']
             skus = [p['sku'] for p in prods]
             usados.update(skus)
             with engine.begin() as conn:
-                conn.execute(text("""INSERT INTO videos_generados (fecha, caso, plantilla, formato, archivo, skus, grupo, duracion, musica)
-                    VALUES (:f, :c, :p, :fo, :a, :s, :g, :d, :m)
+                conn.execute(text("""INSERT INTO videos_generados (fecha, caso, plantilla, formato, archivo, skus, grupo, duracion, musica, variante)
+                    VALUES (:f, :c, :p, :fo, :a, :s, :g, :d, :m, :v)
                     ON CONFLICT (fecha, caso, formato) DO UPDATE SET plantilla = EXCLUDED.plantilla, archivo = EXCLUDED.archivo,
                       skus = EXCLUDED.skus, grupo = EXCLUDED.grupo, duracion = EXCLUDED.duracion, musica = EXCLUDED.musica,
-                      creado = NOW()"""),
+                      variante = EXCLUDED.variante, creado = NOW()"""),
                              {'f': hoy, 'c': nombre, 'p': clave_pl, 'fo': cfg['formato'], 'a': salida,
-                              's': skus, 'g': grupo, 'd': dur, 'm': cancion})
+                              's': skus, 'g': grupo, 'd': dur, 'm': cancion,
+                              'v': json.dumps(res['variante'], ensure_ascii=False) if res.get('variante') else None})
             log(f'caso {caso} ({nombre}): {len(prods)} fotos, {dur:.0f} s, música {cancion}, {time.time() - t0:.0f} s de render → {salida}')
+            if res.get('variante'):
+                log('    variante:', json.dumps(res['variante'], ensure_ascii=False))
             log('   ', ', '.join(skus))
         except Exception as e:
             errores.append(f'caso {caso} ({nombre}): {e}')
