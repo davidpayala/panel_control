@@ -95,6 +95,7 @@ def esperando(cfg, c, conv):
     """Devuelve (cliente, texto, fecha, id_msg) del mensaje del cliente sin respuesta humana, o None."""
     propios = {c['page_id'], c['ig_id']}
     autos = [a.lower() for a in cfg.get('automaticos', [])]
+    sin_texto = None
     for m in conv.get('messages', {}).get('data', []):       # del más nuevo al más viejo
         de = m.get('from') or {}
         texto = (m.get('message') or '').strip()
@@ -102,8 +103,14 @@ def esperando(cfg, c, conv):
             if any(texto.lower().startswith(a) or a in texto.lower()[:80] for a in autos):
                 continue                                       # respuesta automática: sigue buscando
             return None                                        # respondió una persona
+        if not texto:
+            # Solo foto/adjunto sin texto: casi siempre spam que llega como respuesta a anuncios (2-dic-2026).
+            # Si el cliente escribió algo antes, se avisa por ese mensaje.
+            sin_texto = sin_texto or m
+            continue
         cliente = de.get('name') or de.get('username') or 'cliente'
-        return cliente, texto or '(foto, audio o adjunto)', _fecha(m['created_time']), m['id']
+        extra = ' (+ foto/adjunto)' if sin_texto else ''
+        return cliente, texto + extra, _fecha((sin_texto or m)['created_time']), (sin_texto or m)['id']
     return None
 
 
