@@ -143,18 +143,38 @@ def renderizar(cuadro, duracion, W, H, salida, audio=None, capturas=None):
     if audio:
         cmd += ['-c:a', 'aac', '-b:a', '160k', '-shortest']
     cmd += ['-movflags', '+faststart', salida]
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    capturas = set(capturas or [])
-    try:
-        for n in range(int(round(FPS * duracion))):
-            t = n / FPS
-            im = cuadro(t).convert('RGB')
-            if n % FPS == 0 and int(t) in capturas:
-                im.save(salida.rsplit('.', 1)[0] + f'_{int(t):02d}.jpg', quality=80)
-            p.stdin.write(im.tobytes())
-    finally:
-        p.stdin.close()
-        p.wait()
-    if p.returncode != 0:
-        raise RuntimeError(f'ffmpeg terminó con código {p.returncode}')
+    log_ff = salida + '.ffmpeg.log'
+    with open(log_ff, 'wb') as errf:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errf)
+        capturas = set(capturas or [])
+        n_total = int(round(FPS * duracion))
+        n = -1
+        ok = False
+        try:
+            for n in range(n_total):
+                t = n / FPS
+                im = cuadro(t).convert('RGB')
+                if im.size != (W, H):
+                    raise RuntimeError(f'cuadro de tamaño {im.size} (se esperaba {W}x{H}) en t={t:.2f}s')
+                if n % FPS == 0 and int(t) in capturas:
+                    im.save(salida.rsplit('.', 1)[0] + f'_{int(t):02d}.jpg', quality=80)
+                p.stdin.write(im.tobytes())
+            ok = True
+        except BrokenPipeError:
+            pass                                   # ffmpeg se cerró antes: el motivo está en su log
+        finally:
+            try:
+                p.stdin.close()
+            except BrokenPipeError:
+                pass
+            p.wait()
+            if not ok or p.returncode != 0:
+                try:
+                    os.remove(salida)              # un MP4 a medias haría creer que el video ya existe
+                except OSError:
+                    pass
+    msg = open(log_ff, errors='replace').read().strip()[-400:]
+    os.remove(log_ff)
+    if not ok or p.returncode != 0:
+        raise RuntimeError(f'ffmpeg se detuvo en el cuadro {n + 1}/{n_total} (código {p.returncode}): {msg or "sin mensaje"}')
     return salida

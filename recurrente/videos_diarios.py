@@ -315,12 +315,24 @@ def main():
             prods, grupo, texto_modelos = elegir(caso, cands, cfg, rnd, usados, grupos_usados)
             if len(prods) < 2:
                 raise RuntimeError('no hay suficientes lentes con stock y foto')
+            if extra.get('variante'):
+                log(f'caso {caso}: variante elegida', json.dumps(extra['variante'], ensure_ascii=False))
             t0 = time.time()
             cancion = musica_mod.aleatoria(rnd, evitar=musicas_recientes)
             musicas_recientes.add(cancion)
-            res = plantilla.generar(prods, salida, formato=cfg['formato'], segundos_foto=float(cfg['segundos_foto']),
-                                    texto_modelos=texto_modelos, promo=promo, musica=cancion,
-                                    capturas=[1, 4, int(dur_est(prods, cfg, promo_ok)) - 2] if capturas else None, **extra)
+            kw = dict(formato=cfg['formato'], segundos_foto=float(cfg['segundos_foto']), texto_modelos=texto_modelos,
+                      promo=promo, musica=cancion, capturas=[1, 4, int(dur_est(prods, cfg, promo_ok)) - 2] if capturas else None)
+            try:
+                res = plantilla.generar(prods, salida, **kw, **extra)
+            except Exception as e:
+                if not extra.get('variante'):
+                    raise
+                # un reintento con otra combinación, para no quedarse sin el video del día
+                log(f'⚠️ caso {caso}: falló la variante ({e}); se reintenta con otra')
+                alertar_panel(f'caso {caso}: falló la variante {json.dumps(extra["variante"], ensure_ascii=False)}: {e}')
+                with engine.connect() as conn:
+                    extra['variante'] = plantilla.elegir_variante(rnd, usos_variantes(conn), hoy, promo)
+                res = plantilla.generar(prods, salida, **kw, **extra)
             dur = res['duracion']
             skus = [p['sku'] for p in prods]
             usados.update(skus)
