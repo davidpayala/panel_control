@@ -35,7 +35,9 @@ def marcas_db():
         """)).fetchall()
     mapa = {}
     for sku, marca in filas:
-        m = (marca or "").strip()
+        # El panel admite varias marcas por producto ("FreshLady, Meetone"); Google espera una sola:
+        # se manda la primera (la misma que usa el schema de la web).
+        m = (marca or "").split(",")[0].strip()
         m = "KM Lentes" if m.lower() in MARCAS_GENERICAS else m
         m = {"eyeshare": "EyeShare", "freshlady": "FreshLady", "ovolook": "OvoLook", "freshgo": "FreshGo",
              "meetone": "Meetone", "fancylook": "Fancylook"}.get(m.lower(), m)
