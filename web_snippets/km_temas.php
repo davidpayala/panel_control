@@ -80,6 +80,27 @@ if ( ! function_exists( 'km_hero_imagen' ) ) {
 	}
 }
 
+// Imagen para compartir la portada (og:image, 1200x630) de cada temporada: ID de la biblioteca de medios.
+// Mientras el tema está activo, Rank Math la pone primero al compartir kmlentes.pe en WhatsApp/Facebook/X;
+// al terminar la promo vuelve sola la imagen normal de la portada.
+if ( ! function_exists( 'km_tema_og_imagen' ) ) {
+	function km_tema_og_imagen() {
+		$imagenes = array(
+			'navidad' => 6576, // og-navidad-kmlentes.jpg (5-dic-2026)
+		);
+		$t = km_tema_activo();
+		return isset( $imagenes[ $t ] ) ? (int) $imagenes[ $t ] : 0;
+	}
+}
+foreach ( array( 'facebook', 'twitter' ) as $km_red ) {
+	add_action( "rank_math/opengraph/{$km_red}/add_images", function ( $image ) {
+		$id = km_tema_og_imagen();
+		if ( $id && is_front_page() && method_exists( $image, 'add_image_by_id' ) ) {
+			$image->add_image_by_id( $id );
+		}
+	} );
+}
+
 // Portada: la imagen del hero (bloque con clase km-hero__img) pasa a ser el banner de la temporada.
 add_filter( 'render_block_core/image', function ( $html, $block ) {
 	if ( false === strpos( $block['attrs']['className'] ?? '', 'km-hero__img' ) || ! is_front_page() ) {
