@@ -47,6 +47,7 @@ from marketing_grupos import (
 # 🗄️ INICIALIZADOR DEL SISTEMA DE LOGS SQL
 # ==============================================================================
 HORAS_ALARMA_FB = 24
+HORAS_MAX_SIN_FB = 12   # si pasan estas horas sin foto en FB/IG, la Tarea 3 publica aunque el dado no salga
 
 
 def avisar_meta(mensaje):
@@ -738,8 +739,16 @@ def ejecutar_francotirador():
             log_mkt("⏰ TAREA 3 OMITIDA: Fuera de horario comercial.")
         else:
             dado_fb = random.randint(1, 100)
-            if dado_fb <= prob_fb or es_modo_test:
-                log_mkt(f"▶️ INICIANDO TAREA 3 (Dado: {dado_fb} <= {prob_fb}%)")
+            # Mínimo garantizado: con probabilidad baja el dado puede pasar un día entero sin salir (4-dic-2026).
+            with engine.connect() as conn_h:
+                horas_sin_fb = conn_h.execute(text(
+                    "SELECT EXTRACT(EPOCH FROM (NOW() - MAX(fecha)))/3600 FROM Historial_Facebook")).scalar() or 999
+            forzar_fb = horas_sin_fb >= HORAS_MAX_SIN_FB
+            if dado_fb <= prob_fb or es_modo_test or forzar_fb:
+                if forzar_fb and dado_fb > prob_fb:
+                    log_mkt(f"▶️ INICIANDO TAREA 3 (forzada: {horas_sin_fb:.0f} h sin publicar, máximo {HORAS_MAX_SIN_FB} h)")
+                else:
+                    log_mkt(f"▶️ INICIANDO TAREA 3 (Dado: {dado_fb} <= {prob_fb}%)")
                 
                 secundarias = [
                     {"nombre": "pelucas", "col_prob": "prob_fb_pelucas"},

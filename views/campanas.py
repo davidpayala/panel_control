@@ -661,17 +661,56 @@ def render_historial_promos(promos):
 # ==============================================================================
 # 📘 PESTAÑA 4: FACEBOOK
 # ==============================================================================
+def estimar_posts_fb(prob, config):
+    """Texto con cuántas publicaciones salen al día con esa probabilidad, según el horario de trabajo del bot.
+    El bot corre cada 30 min (cron :00 y :30) y solo publica dentro de hora_inicio–hora_fin."""
+    from math import comb
+    ini = getattr(config, 'hora_inicio', None) or datetime.time(9, 0)
+    fin = getattr(config, 'hora_fin', None) or datetime.time(20, 0)
+    minutos = (fin.hour * 60 + fin.minute) - (ini.hour * 60 + ini.minute)
+    if minutos <= 0:
+        minutos += 24 * 60
+    # el turno de la hora límite no cuenta: el bot espera unos minutos al arrancar y ya queda fuera de horario
+    a = ini.hour * 60 + ini.minute
+    turnos = sum(1 for m in range(0, 48 * 60, 30) if a <= m < a + minutos)
+    p = max(0, min(100, int(prob))) / 100
+    media = turnos * p
+    # rango típico (80 % de los días) con la distribución binomial
+    acum, bajo, alto = 0.0, None, None
+    for k in range(turnos + 1):
+        acum += comb(turnos, k) * p ** k * (1 - p) ** (turnos - k)
+        if bajo is None and acum >= .10:
+            bajo = k
+        if alto is None and acum >= .90:
+            alto = k
+            break
+    cero = (1 - p) ** turnos * 100
+    if p == 0:
+        return (f"📊 Con **0 %** el dado nunca sale: solo se publicará la forzada, una cada 12 h sin publicar "
+                f"(entre {ini:%H:%M} y {fin:%H:%M}).")
+    txt = (f"📊 Con **{int(prob)} %** saldrán en promedio **≈ {str(round(media, 1)).replace('.', ',')} publicaciones por día** "
+           f"({turnos} revisiones del bot entre {ini:%H:%M} y {fin:%H:%M}). "
+           f"La mayoría de los días: **entre {bajo} y {alto}**.")
+    if 0 < p < 1 and cero >= 1:
+        txt += f" Sin el mínimo, {cero:.0f} % de los días no saldría ninguna."
+    txt += (" Además, si pasan 12 h sin publicar se fuerza una. Cada publicación sale en su página "
+            "(Lentes o Pelucat) y en K&M Ventas Virtuales, en Facebook e Instagram.")
+    return txt
+
+
 def render_tab_facebook(config):
     st.subheader("📘 Configuración Multi-Página de Facebook")
-    with st.form("form_config_fb"):
+    # Sin st.form: así el cálculo de publicaciones por día se actualiza apenas se cambia la probabilidad.
+    with st.container(border=True):
         c_activo, c_freq = st.columns([1, 2])
         nuevo_fb_activo = c_activo.toggle("Activar Auto-Publicación FB", value=bool(getattr(config, 'fb_activo', False)))
         val_actual_fb = int(getattr(config, 'intervalo_fb', '100')) if str(getattr(config, 'intervalo_fb', '100')).isdigit() else 100
         nuevo_int_fb = c_freq.number_input("🎲 Probabilidad de Posteo FB (Cada 30 min):", min_value=0, max_value=100, value=val_actual_fb)
-        
+        st.info(estimar_posts_fb(nuevo_int_fb, config))
+
         # Se han retirado los campos de Webhook ya que ahora operan globalmente desde el .env
 
-        if st.form_submit_button("💾 Guardar Configuración", type="primary") and config:
+        if st.button("💾 Guardar Configuración", type="primary", key="fb_guardar") and config:
             with engine.begin() as conn_w:
                 # 🛠️ CORRECCIÓN: Se retiraron las columnas de webhook_fb_... del UPDATE
                 conn_w.execute(text("""
