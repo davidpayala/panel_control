@@ -248,7 +248,6 @@ def vista_productos():
                     df_calc['nombre_completo'].str.lower().str.contains(f, na=False) |
                     df_calc['sku'].str.lower().str.contains(f, na=False) |
                     df_calc['color_principal'].str.lower().str.contains(f, na=False) |
-                    df_calc['ubicacion_antigua'].str.lower().str.contains(f, na=False) |
                     df_calc['ubicacion_nueva'].str.lower().str.contains(f, na=False) |
                     df_calc['importacion'].str.lower().str.contains(f, na=False)
                 ]
@@ -257,10 +256,10 @@ def vista_productos():
         df_final = df_calc[[
             'url_imagen', 'sku', 'id_producto', 'linea_corta', 'categoria', 'nombre_completo', 
             'detalles_info', 'publicado', 'proveedor', 'stock_interno', 'stock_externo', 'stock_transito',
-            'ubicacion_antigua', 'ubicacion_nueva', 'importacion', 'url_compra',
+            'ubicacion_nueva', 'importacion', 'url_compra',
             'costo_promedio_anual', 'ultimo_precio_compra' # <--- COLUMNAS AÑADIDAS
         ]]
-        st.caption(f"Mostrando **{len(df_final)} variantes**. 📝 Editables: **Subcategoría**, **En Tránsito**, **Ubi. Antigua**, **Importación** y **URL**.")
+        st.caption(f"Mostrando **{len(df_final)} variantes**. 📝 Editables: **Subcategoría**, **En Tránsito**, **Importación** y **URL**.")
 
         with engine.connect() as conn_sub:
             if filtro_macro != "Todas":
@@ -289,8 +288,7 @@ def vista_productos():
                 "stock_interno": st.column_config.NumberColumn("S. Int.", disabled=True, format="%d"),
                 "stock_externo": st.column_config.NumberColumn("S. Ext.", disabled=True, format="%d"),
                 "stock_transito": st.column_config.NumberColumn("En Camino 🚚", min_value=0, step=1, format="%d", width="small"),
-                "ubicacion_antigua": st.column_config.TextColumn("Ubi. Ant. 📍", width="small"),
-                "ubicacion_nueva": st.column_config.TextColumn("Ubi. Nueva 🗄️", disabled=True, width="medium", help="Se edita desde la pestaña de Ubicaciones"),
+                "ubicacion_nueva": st.column_config.TextColumn("Ubicación 🗄️", disabled=True, width="medium", help="Se edita desde la pestaña de Ubicaciones"),
                 "importacion": st.column_config.SelectboxColumn("Importar De ✈️", width="small", options=["Aliexpress", "Alibaba", "Proveedor Nacional", "Otro"]),
                 "url_compra": st.column_config.LinkColumn("Link Compra 🔗", width="medium", display_text="Ver Enlace"),
                 "costo_promedio_anual": st.column_config.NumberColumn("Costo Prom. (Año) 💰", disabled=True, format="S/ %.2f", width="small"),

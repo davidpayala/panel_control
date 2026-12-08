@@ -396,7 +396,7 @@ def render_compras():
             df_transito["ubicacion_nueva"] = df_transito["ubicacion_nueva"].fillna("-")
             
             df_editor = df_transito[[
-                "✅ Llegó?", "sku", "ultima_fecha", "ultima_nota", "nombre", "Cant. Recibida", "pendiente", "stock_actual", "ubicacion_antigua", "ubicacion_nueva", "estante_destino", "marca_destino"
+                "✅ Llegó?", "sku", "ultima_fecha", "ultima_nota", "nombre", "Cant. Recibida", "pendiente", "stock_actual", "ubicacion_nueva", "estante_destino", "marca_destino"
             ]]
 
             cambios = st.data_editor(
@@ -410,8 +410,7 @@ def render_compras():
                     "Cant. Recibida": st.column_config.NumberColumn("Recibido", min_value=0, width="small"),
                     "pendiente": st.column_config.NumberColumn("Esperado", disabled=True, width="small"),
                     "stock_actual": st.column_config.NumberColumn("Stock Hoy", disabled=True, width="small"),
-                    "ubicacion_antigua": st.column_config.TextColumn("Ubi. Ant. 📍", width="small"),
-                    "ubicacion_nueva": st.column_config.TextColumn("Ubi. Nueva 🗄️", disabled=True, width="medium"),
+                    "ubicacion_nueva": st.column_config.TextColumn("Ubicación 🗄️", disabled=True, width="medium"),
                     "estante_destino": st.column_config.SelectboxColumn("Almacenar en 📥", options=opciones_estantes, width="medium"),
                     "marca_destino": st.column_config.SelectboxColumn("Marca 🏷️", options=sorted({m for x in df_transito["marcas_producto"] for m in um.separar_marcas(x)}),
                                                                       width="small", help="Una marca por ubicación. Elige la marca si el lente tiene varias.")
@@ -443,9 +442,9 @@ def render_compras():
                                     n_trans = max(0, row['pendiente'] - row['Cant. Recibida'])
                                     nota_mov = f"Manual - Ref: {row['ultima_nota']}"
                                 
-                                # 1. Actualizar global y la ubi antigua
-                                conn.execute(text("UPDATE Variantes SET stock_interno=:nm, stock_transito=:nt, ubicacion=:u WHERE sku=:s"),
-                                             {"nm": n_stk, "nt": n_trans, "u": row['ubicacion_antigua'], "s": row['sku']})
+                                # 1. Actualizar el stock global
+                                conn.execute(text("UPDATE Variantes SET stock_interno=:nm, stock_transito=:nt WHERE sku=:s"),
+                                             {"nm": n_stk, "nt": n_trans, "s": row['sku']})
                                 
                                 # 2. Insertar en el nuevo estante si se eligió
                                 if row['estante_destino'] != "Sin asignar" and row['Cant. Recibida'] > 0:

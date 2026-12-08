@@ -135,7 +135,7 @@ def render_catalogo():
                         c3, c4 = st.columns(2)
                         stock_ini = c3.number_input("Stock Inicial:", min_value=0)
                         precio_new = c4.number_input("Precio Venta:", min_value=0.0)
-                        ubi_new = st.text_input("Ubicación en Almacén:")
+                        ubi_new = ""  # la ubicación se asigna en Productos → 📍 Distribuir Ubicaciones
 
                         if st.form_submit_button("Guardar Variante"):
                             if not sku_new or not sku_new.strip():
@@ -204,11 +204,11 @@ def render_catalogo():
                         new_vars_data = []
                         for i, row_v in df_vars_src.iterrows():
                             st.markdown(f"**🏷️ Variante #{i+1} (Medida original: `{row_v['medida']}` | SKU original: `{row_v['sku']}`)**")
-                            cv1, cv2, cv3, cv4 = st.columns(4)
+                            cv1, cv2, cv3 = st.columns(3)
                             v_sku = cv1.text_input(f"Nuevo SKU #{i+1}:", value=f"{row_v['sku']}-CLON", key=f"dup_sku_{i}")
                             v_med = cv2.text_input(f"Medida #{i+1}:", value=str(row_v['medida'] or "0.00"), key=f"dup_med_{i}")
                             v_pre = cv3.number_input(f"Precio #{i+1}:", value=float(row_v['precio'] or 0.0), key=f"dup_pre_{i}")
-                            v_ubi = cv4.text_input(f"Ubicación #{i+1}:", value=str(row_v['ubicacion'] or ""), key=f"dup_ubi_{i}")
+                            v_ubi = ""
                             
                             new_vars_data.append({
                                 "sku": v_sku, "medida": v_med, "precio": v_pre, 
@@ -286,7 +286,7 @@ def render_catalogo():
                     sku_1 = c4.text_input("SKU Variante:")
                     medida_1 = c5.text_input("Medida / Talla:", value="0.00")
                     prec_1 = c6.number_input("Precio Venta normal", 0.0)
-                    ubi_1 = st.text_input("Ubicación física")
+                    ubi_1 = ""  # la ubicación se asigna en Productos → 📍 Distribuir Ubicaciones
 
                     if st.form_submit_button("Crear Producto Completo"):
                         if not marca.strip() or not nombre_prod.strip() or not sku_1.strip():
@@ -572,8 +572,12 @@ def render_catalogo():
                 with engine.connect() as conn:
                     p_info = conn.execute(text("SELECT * FROM Productos WHERE id_producto = :id"), {"id": int(id_padre_sel)}).fetchone()
                     df_hijos = pd.read_sql(text("""
-                        SELECT sku, medida, precio, precio_rebajado, stock_interno, stock_externo, stock_transito, ubicacion 
-                        FROM Variantes WHERE id_producto = :id ORDER BY sku ASC
+                        SELECT v.sku, v.medida, v.precio, v.precio_rebajado, v.stock_interno, v.stock_externo, v.stock_transito,
+                               (SELECT STRING_AGG(u.nombre || COALESCE(' · ' || um.marca, '') || ' (' || su.cantidad || ' un.)', ' | ' ORDER BY u.nombre)
+                                  FROM Stock_Ubicaciones su JOIN Ubicaciones_Estandar u ON u.id_ubicacion = su.id_ubicacion
+                                  LEFT JOIN Ubicacion_Marca um ON um.sku = su.sku AND um.id_ubicacion = su.id_ubicacion
+                                 WHERE su.sku = v.sku AND su.cantidad > 0) AS ubicacion
+                        FROM Variantes v WHERE v.id_producto = :id ORDER BY v.sku ASC
                     """), conn, params={"id": int(id_padre_sel)})
 
                 c_inf1, c_inf2 = st.columns([1, 3])
