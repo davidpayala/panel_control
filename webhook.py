@@ -19,6 +19,7 @@ app = Flask(__name__)
 WAHA_KEY = os.getenv("WAHA_KEY")
 WAHA_URL = os.getenv("WAHA_URL") 
 from waha_motor import url_waha, url_media, headers_waha  # motor (NOWEB/WEBJS) por acción
+import grupos_wsp  # mensajes de grupo: tabla aparte (mensajes_grupo), nunca tocan clientes
 
 def _dic(valor):
     """Devuelve el valor si es un diccionario; si no, {}. Según el motor y el tipo de evento, WAHA manda
@@ -342,6 +343,8 @@ def procesar_evento(evento):
         try:
             with engine.begin() as conn:
                 conn.execute(text("UPDATE mensajes SET estado_waha = :e WHERE whatsapp_id = :w"), {"e": nuevo_estado, "w": whatsapp_id})
+                if '@g.us' in str(whatsapp_id):
+                    conn.execute(text("UPDATE mensajes_grupo SET estado_waha = :e WHERE whatsapp_id = :w"), {"e": nuevo_estado, "w": whatsapp_id})
                 conn.execute(text("UPDATE sync_estado SET version = version + 1 WHERE id = 1"))
         except: pass
         return 
@@ -351,7 +354,8 @@ def procesar_evento(evento):
         new_body = payload.get('body', '')
         try:
             with engine.begin() as conn:
-                old_msg = conn.execute(text("SELECT contenido FROM mensajes WHERE whatsapp_id = :wid"), {"wid": msg_id}).scalar()
+                tabla_msg = "mensajes_grupo" if grupos_wsp.grupo_del_evento(payload, msg_id) else "mensajes"
+                old_msg = conn.execute(text(f"SELECT contenido FROM {tabla_msg} WHERE whatsapp_id = :wid"), {"wid": msg_id}).scalar()
                 if old_msg:
                     import re
                     partes = old_msg.split('<!--HISTORIAL-->')
@@ -366,7 +370,7 @@ def procesar_evento(evento):
                     historial_final = nuevo_item + historial_acumulado
                     nuevo_contenido = f"{new_body}<!--HISTORIAL--><div class='historial-edicion' style='margin-top: 5px; font-size: 11px;'><details style='cursor: pointer; color: #666; background: rgba(0,0,0,0.05); padding: 4px; border-radius: 4px;'><summary style='outline: none; font-weight: bold;'>✏️ Ver historial</summary><div class='items-historial' style='margin-top: 5px; padding-top: 5px; border-top: 1px dashed #ccc; color: #888;'>{historial_final}</div></details></div>"
 
-                    conn.execute(text("UPDATE mensajes SET contenido = :nuevo WHERE whatsapp_id = :wid"), {"nuevo": nuevo_contenido, "wid": msg_id})
+                    conn.execute(text(f"UPDATE {tabla_msg} SET contenido = :nuevo WHERE whatsapp_id = :wid"), {"nuevo": nuevo_contenido, "wid": msg_id})
                     conn.execute(text("UPDATE sync_estado SET version = version + 1 WHERE id = 1"))
         except Exception as e:
             log_error(f"Error editando mensaje: {e}")
@@ -374,9 +378,10 @@ def procesar_evento(evento):
 
     if tipo_evento in ['message.revoked', 'message_revoke_everyone']:
         try:
+            tabla_msg = "mensajes_grupo" if grupos_wsp.grupo_del_evento(payload, whatsapp_id) else "mensajes"
             with engine.begin() as conn:
-                conn.execute(text("""
-                    UPDATE mensajes 
+                conn.execute(text(f"""
+                    UPDATE {tabla_msg} 
                     SET contenido = contenido || '<br><span style="font-size: 11px; color: #c0392b; background: #fadbd8; padding: 2px 6px; border-radius: 4px; display: inline-block; margin-top: 5px;">🚫 Mensaje eliminado</span>'
                     WHERE whatsapp_id = :wid AND contenido NOT LIKE '%Mensaje eliminado%'
                 """), {"wid": whatsapp_id})
@@ -394,6 +399,8 @@ def procesar_evento(evento):
         return
 
     me_evento = evento.get('me')  # WAHA manda la cuenta propia a nivel del evento, no dentro de payload
+    # Mensaje de grupo: se guarda aparte (más abajo, tras procesar el archivo) y NO pasa por clientes ni zombies.
+    grupo_id = None if tipo_evento == 'call.received' else grupos_wsp.grupo_del_evento(payload, whatsapp_id)
     wspid_lid = obtener_lid_local(payload, from_me, me_evento)
     telefono_crudo = obtener_telefono_local(payload, from_me, me_evento)
 
@@ -405,7 +412,7 @@ def procesar_evento(evento):
 
     log_info(f"🏁 Inicio Proceso: Tel={telefono_num} | LID={wspid_lid}")
 
-    if not telefono_num and not wspid_lid:
+    if not telefono_num and not wspid_lid and not grupo_id:
         # Sin número ni LID no se sabe de quién es: antes se creaba un cliente vacío. Se descarta y se deja constancia.
         log_error(f"⚠️ Evento sin contacto identificable (motor {motor_evento}, sesión {session_name}, id {whatsapp_id}). Descartado.")
         return
@@ -433,6 +440,12 @@ def procesar_evento(evento):
         msg_id_safe = str(whatsapp_id).replace('@', '%40')
         media_url = f"/api/{session_name}/messages/{msg_id_safe}/download"
 
+    # Grupos configurados sin multimedia (ej. K-Food): no se descarga ni se guarda el archivo
+    if grupo_id and has_media and not grupos_wsp.guarda_media(grupo_id):
+        has_media, media_url = False, None
+        if not body or (isinstance(body, str) and body.startswith('/9j/')):
+            body = "📷 [Multimedia no guardada]"
+
     archivo_bytes = descargar_media_plus(media_url, motor_evento) if media_url else None
 
     if not archivo_bytes and has_media:
@@ -459,6 +472,15 @@ def procesar_evento(evento):
 
     reply_id = _dic(payload.get('replyTo')).get('id')
     reply_content = _dic(payload.get('replyTo')).get('body')
+
+    if grupo_id:
+        try:
+            if grupos_wsp.guardar_mensaje_grupo(grupo_id, session_name, whatsapp_id, from_me, payload, body,
+                                                archivo_bytes, reply_id, reply_content):
+                log_info(f"👥 Mensaje de grupo guardado: {grupo_id}")
+        except Exception as e:
+            log_error(f"🔥 Error guardando mensaje de grupo {grupo_id}: {e}")
+        return
 
     wsp_id_contact = payload.get('from') if tipo_msg == 'ENTRANTE' else payload.get('to')
     _data = _dic(payload.get('_data'))

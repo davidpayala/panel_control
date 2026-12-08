@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from streamlit.config import cat
 from database import engine 
 import re 
+from views.chats_grupos import contenido_html
 
 # --- CONFIGURACIÓN ---
 WAHA_URL = os.getenv("WAHA_URL")
@@ -37,26 +38,28 @@ except ImportError:
 # Un archivo de WhatsApp nunca cambia una vez guardado, así que se lee de la base una sola vez.
 # Se descartan los menos usados al superar el tope.
 _CACHE_MEDIA_MAX_BYTES = 64 * 1024 * 1024
-_cache_media = OrderedDict()   # id_mensaje -> bytes
+_cache_media = OrderedDict()   # (tabla, id_mensaje) -> bytes
 _cache_media_bytes = 0
 _cache_media_lock = threading.Lock()
 
 
-def obtener_archivos_mensajes(conn, ids):
-    """Devuelve {id_mensaje: bytes} solo para los ids pedidos; consulta la base solo los que faltan en caché."""
+def obtener_archivos_mensajes(conn, ids, tabla="mensajes"):
+    """Devuelve {id_mensaje: bytes} solo para los ids pedidos; consulta la base solo los que faltan en caché.
+    tabla: 'mensajes' (chats) o 'mensajes_grupo' (grupos); la caché distingue ambas."""
     global _cache_media_bytes
+    assert tabla in ("mensajes", "mensajes_grupo")
     ids = [int(i) for i in ids]
     if not ids:
         return {}
     with _cache_media_lock:
         res = {}
         for i in ids:
-            if i in _cache_media:
-                _cache_media.move_to_end(i)
-                res[i] = _cache_media[i]
+            if (tabla, i) in _cache_media:
+                _cache_media.move_to_end((tabla, i))
+                res[i] = _cache_media[(tabla, i)]
         faltan = [i for i in ids if i not in res]
     if faltan:
-        filas = conn.execute(text("SELECT id_mensaje, archivo_data FROM mensajes WHERE id_mensaje = ANY(:ids)"),
+        filas = conn.execute(text(f"SELECT id_mensaje, archivo_data FROM {tabla} WHERE id_mensaje = ANY(:ids)"),
                              {"ids": faltan}).fetchall()
         with _cache_media_lock:
             for id_m, data in filas:
@@ -64,8 +67,8 @@ def obtener_archivos_mensajes(conn, ids):
                     continue
                 b = bytes(data)
                 res[id_m] = b
-                if id_m not in _cache_media and len(b) <= _CACHE_MEDIA_MAX_BYTES // 8:
-                    _cache_media[id_m] = b
+                if (tabla, id_m) not in _cache_media and len(b) <= _CACHE_MEDIA_MAX_BYTES // 8:
+                    _cache_media[(tabla, id_m)] = b
                     _cache_media_bytes += len(b)
             while _cache_media_bytes > _CACHE_MEDIA_MAX_BYTES and _cache_media:
                 _, viejo = _cache_media.popitem(last=False)
@@ -260,6 +263,16 @@ def render_chat():
     c_time.caption(f"🔄 {lima_time.strftime('%H:%M:%S')}")
 
     poller_cambios_db()
+
+    # --- SUBPESTAÑAS: chats de clientes / grupos (los grupos viven en otra tabla) ---
+    from views import chats_grupos
+    n_grupos = chats_grupos.contar_no_leidos()
+    etiquetas = {"chats": "💬 Chats", "grupos": f"👥 Grupos ({n_grupos})" if n_grupos else "👥 Grupos"}
+    vista = st.segmented_control("Vista", list(etiquetas), default="chats", format_func=etiquetas.get,
+                                 key="chat_subpestana", label_visibility="collapsed")
+    if vista == "grupos":
+        chats_grupos.render_grupos(obtener_archivos_mensajes)
+        return
     asegurar_columnas_perfil()
 
     try:
@@ -827,14 +840,13 @@ def render_chat():
                             except:
                                 media_html = "<div style='color: gray; font-size: 10px;'>Archivo corrupto</div>"
 
-                        contenido_str = str(m['contenido']) if pd.notna(m['contenido']) else ""
-                        contenido_str = re.sub(r'\*\*(.*?)\*\*', r'<b>\1</b>', contenido_str)
-                        contenido_str = re.sub(r'\*(.*?)\*', r'<b>\1</b>', contenido_str)
+                        # formato de WhatsApp + saltos en <br> (evita que «texto\n-----» se vea como título gigante)
+                        contenido_str = contenido_html(m['contenido'])
 
                         if contenido_str in ["📷 Archivo Multimedia", "📷 Archivo", "📷 Archivo (Recuperado)"] and media_html:
                             contenido_str = ""
                         
-                        texto_html = f"<div style='white-space: pre-wrap;'>{contenido_str}</div>" if contenido_str.strip() else ""
+                        texto_html = f"<div>{contenido_str}</div>" if contenido_str.strip() else ""
                         tel_label = f"<div style='font-size: 11px; color: {'#6b8e23' if es_mio else '#888'}; margin-bottom: 2px; font-weight: 600; text-align: {'right' if es_mio else 'left'};'>📱 {m['telefono']}</div>"
 
                         html_msg = f"<div class='{clase_row}'><div class='bubble {clase_bub}'>{tel_label}{reply_html}{media_html}{texto_html}<div class='meta'>{hora} {icono_estado}{etiqueta_sess}</div></div></div>"
