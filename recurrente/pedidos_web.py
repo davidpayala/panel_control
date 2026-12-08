@@ -38,8 +38,9 @@ from utils import enviar_mensaje_whatsapp, normalizar_telefono_maestro, sync_woo
 
 TZ = pytz.timezone("America/Lima")
 SIN_WSP = "--sin-wsp" in sys.argv
-ALERTA_TEL_DEFECTO = "51941380271"  # Km Ventas Virtuales (se cambia en Ventas → Pedidos web)
-SESION_DEFECTO = "default"          # KM Lentes 936 041 531, el número que figura en la web
+ALERTA_TEL_DEFECTO = "51986203398"  # tu personal (se cambia en Ventas → Pedidos web)
+SESION_DEFECTO = "default"          # KM Lentes 936 041 531, el número que figura en la web (mensajes al cliente)
+SESION_AVISO_DEFECTO = "principal"  # tu WhatsApp principal: desde ahí salen los avisos para ti
 HORAS_SIN_RESPUESTA = 3
 YAPE = "986203398 (David Perez Ayala)"
 
@@ -159,7 +160,7 @@ def avisar_dueno(mensaje):
     if SIN_WSP:
         log(f"(sin WhatsApp) aviso al dueño:\n{mensaje}")
         return True
-    return enviar_mensaje_whatsapp(tel, mensaje, session=ajuste("pedidos_web_sesion", SESION_DEFECTO))
+    return enviar_mensaje_whatsapp(tel, mensaje, session=ajuste("pedidos_web_sesion_aviso", SESION_AVISO_DEFECTO))
 
 
 def escribir_cliente(tel, mensaje):
@@ -206,31 +207,57 @@ def buscar_o_crear_cliente(conn, tel_db, nombre, apellido, dni, tel2):
 
 
 def descontar_stock(conn, sku, cantidad, id_pedido, idc):
-    """Devuelve (filas de detalle [(cantidad, es_inventario, nota)], alerta o None)."""
+    """Devuelve (filas de detalle [(cantidad, es_inventario, nota, id_ubicacion, estante)], alerta o None, macro).
+
+    Lo del stock interno se saca de los estantes (Stock_Ubicaciones), como en una venta del panel:
+    primero el estante con más unidades. Si el stock no está repartido en estantes, queda sin ubicación.
+    """
     v = conn.execute(text("""
         SELECT v.sku, COALESCE(v.stock_interno, 0) AS interno, COALESCE(v.stock_externo, 0) AS externo,
                COALESCE(p.macro_categoria, 'Lentes') AS macro
         FROM Variantes v LEFT JOIN Productos p ON p.id_producto = v.id_producto WHERE v.sku = :s"""), {"s": sku}).fetchone()
     if not v:
-        return [(cantidad, False, "")], f"🔴 {sku}: no existe en el panel (revisa el SKU en la web)", "Otros"
+        return [(cantidad, False, "", None, "")], f"🔴 {sku}: no existe en el panel (revisa el SKU en la web)", "Otros"
     de_interno = min(max(v.interno, 0), cantidad)
     falta = cantidad - de_interno
     filas, alerta = [], None
     if de_interno:
         nuevo = conn.execute(text("UPDATE Variantes SET stock_interno = stock_interno - :c WHERE sku = :s RETURNING stock_interno"),
                              {"c": de_interno, "s": sku}).scalar()
+        estantes = conn.execute(text("""
+            SELECT su.id_ubicacion, u.nombre || COALESCE(' · ' || um.marca, '') AS nombre, su.cantidad
+            FROM Stock_Ubicaciones su
+            JOIN Ubicaciones_Estandar u ON u.id_ubicacion = su.id_ubicacion
+            LEFT JOIN Ubicacion_Marca um ON um.sku = su.sku AND um.id_ubicacion = su.id_ubicacion
+            WHERE su.sku = :s AND su.cantidad > 0
+            ORDER BY su.cantidad DESC, u.nombre"""), {"s": sku}).fetchall()
+        resto, sacado = de_interno, []
+        for e in estantes:
+            if not resto:
+                break
+            c = min(e.cantidad, resto)
+            conn.execute(text("UPDATE Stock_Ubicaciones SET cantidad = cantidad - :c, fecha_actualizacion = CURRENT_TIMESTAMP "
+                              "WHERE sku = :s AND id_ubicacion = :u"), {"c": c, "s": sku, "u": e.id_ubicacion})
+            sacado.append((c, e.id_ubicacion, e.nombre))
+            resto -= c
+        if resto:
+            sacado.append((resto, None, ""))
         if nuevo <= 0:
             conn.execute(text("UPDATE Variantes SET ubicacion = '' WHERE sku = :s"), {"s": sku})
-        conn.execute(text("""
-            INSERT INTO Movimientos (sku, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, nota, id_cliente)
-            VALUES (:s, 'VENTA', :c, :ant, :nue, :nota, :idc)"""),
-            {"s": sku, "c": de_interno, "ant": nuevo + de_interno, "nue": nuevo, "nota": f"Venta web #{id_pedido}", "idc": idc})
-        filas.append((de_interno, True, ""))
+        stock = nuevo + de_interno
+        for c, idu, nombre in sacado:
+            stock -= c
+            conn.execute(text("""
+                INSERT INTO Movimientos (sku, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, nota, id_cliente)
+                VALUES (:s, 'VENTA', :c, :ant, :nue, :nota, :idc)"""),
+                {"s": sku, "c": c, "ant": stock + c, "nue": stock, "idc": idc,
+                 "nota": f"Venta web #{id_pedido}" + (f" ({nombre})" if nombre else "")})
+            filas.append((c, True, "", idu, nombre))
     if falta:
         del_prov = min(max(v.externo, 0), falta)
         if del_prov:
             conn.execute(text("UPDATE Variantes SET stock_externo = stock_externo - :c WHERE sku = :s"), {"c": del_prov, "s": sku})
-        filas.append((falta, False, " (pedir al proveedor)"))
+        filas.append((falta, False, " (pedir al proveedor)", None, ""))
         if del_prov == falta:
             alerta = (f"🟠 {sku}: pedir {falta} al proveedor (tu stock: {max(v.interno, 0)}, proveedor tenía: {v.externo})")
         else:
@@ -259,7 +286,7 @@ def registrar(pedido, w):
     costo_envio = float(pedido.get("shipping_total") or 0)
     direccion = ", ".join(x for x in [s.get("address_1") or b.get("address_1"), s.get("address_2") or b.get("address_2")] if x)
     distrito = s.get("city") or b.get("city") or ""
-    lineas, alertas, skus = [], [], []
+    lineas, lineas_ubi, alertas, skus = [], [], [], []
 
     with engine.begin() as conn:
         if conn.execute(text("SELECT 1 FROM pedidos_web WHERE id_pedido = :i"), {"i": idp}).scalar():
@@ -296,18 +323,27 @@ def registrar(pedido, w):
             lineas.append(f"• {cant} x {it.get('name')}")
             if not sku or not cant:
                 alertas.append(f"🔴 «{it.get('name')}» no tiene SKU: descuenta el stock a mano")
-                filas, macro = [(cant, False, "")], "Otros"
+                filas, macro = [(cant, False, "", None, "")], "Otros"
             else:
                 filas, alerta, macro = descontar_stock(conn, sku, cant, idp, idc)
                 if alerta:
                     alertas.append(alerta)
                 skus.append(sku)
-            for c_fila, inv, extra in filas:
+            donde = []
+            for c_fila, inv, extra, idu, estante in filas:
                 conn.execute(text("""
-                    INSERT INTO DetalleVenta (id_venta, sku, descripcion, cantidad, precio_unitario, subtotal, es_inventario, macro_categoria)
-                    VALUES (:v, :s, :d, :c, :pu, :sub, :inv, :m)"""), {
+                    INSERT INTO DetalleVenta (id_venta, sku, descripcion, cantidad, precio_unitario, subtotal, es_inventario,
+                                              macro_categoria, id_ubicacion)
+                    VALUES (:v, :s, :d, :c, :pu, :sub, :inv, :m, :u)"""), {
                     "v": idv, "s": sku or None, "d": f"{it.get('name')}{extra}", "c": c_fila, "pu": pu,
-                    "sub": round(pu * c_fila, 2), "inv": inv, "m": macro})
+                    "sub": round(pu * c_fila, 2), "inv": inv, "m": macro, "u": idu})
+                if estante:
+                    donde.append(f"{estante}" + (f" ({c_fila})" if len(filas) > 1 else ""))
+                elif inv:
+                    donde.append("sin estante" + (f" ({c_fila})" if len(filas) > 1 else ""))
+                elif extra:
+                    donde.append("proveedor" + (f" ({c_fila})" if len(filas) > 1 else ""))
+            lineas_ubi.append(f"• {cant} x {it.get('name')}" + (f"\n   📍 {' + '.join(donde)}" if donde else ""))
 
         sin_adelanto = clave == "lima_dia" and not pagado
         confirmacion = "pendiente" if sin_adelanto and not lista else ("pagado" if pagado else "espera_pago")
@@ -353,7 +389,7 @@ def registrar(pedido, w):
     aviso = (f"🛒 *Nuevo pedido web #{idp}* — {soles(total)}\n"
              f"👤 {nombre} {apellido} ({tel_n['corto']}{' / ' + tel2 if tel2 else ''}){' 🆕' if nuevo_cli else ''}\n"
              f"🚚 {titulo_envio} · {distrito}\n💳 {pedido.get('payment_method_title') or pago}"
-             f"{' (pagado)' if pagado else ''}\n" + "\n".join(lineas) + f"\n🧾 Registrado en el panel: venta #{idv}")
+             f"{' (pagado)' if pagado else ''}\n" + "\n".join(lineas_ubi) + f"\n🧾 Registrado en el panel: venta #{idv}")
     if alertas:
         aviso += "\n\n🚨 *STOCK*\n" + "\n".join(alertas)
     if lista:

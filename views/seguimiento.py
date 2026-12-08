@@ -87,9 +87,12 @@ def render_seguimiento():
                 ResumenItems AS (
                     SELECT 
                         d.id_venta,
-                        STRING_AGG(d.cantidad || 'x ' || d.descripcion, ', ') AS resumen_items
+                        STRING_AGG(d.cantidad || 'x ' || d.descripcion
+                                   || COALESCE(' 📍' || ue.nombre || COALESCE(' · ' || um.marca, ''), ''), ', ') AS resumen_items
                     FROM DetalleVenta d
                     INNER JOIN UltimaVenta uv ON d.id_venta = uv.id_venta
+                    LEFT JOIN Ubicaciones_Estandar ue ON ue.id_ubicacion = d.id_ubicacion
+                    LEFT JOIN Ubicacion_Marca um ON um.sku = d.sku AND um.id_ubicacion = d.id_ubicacion
                     GROUP BY d.id_venta
                 ),
                 UltimaDireccion AS (

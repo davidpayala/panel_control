@@ -112,9 +112,9 @@ def render_pedidos_web():
                 st.success("Agregado. La web se actualiza en unos minutos.")
 
     with st.expander("⚙️ ¿A qué número te llegan los avisos?"):
-        actual = _ajuste("pedidos_web_alerta_tel", "51941380271")
+        actual = _ajuste("pedidos_web_alerta_tel", "51986203398")
         nuevo = st.text_input("Número para los avisos (con 51)", value=actual)
-        st.caption("Los avisos y los mensajes a los clientes salen desde el WhatsApp de KM Lentes (936 041 531).")
+        st.caption("Los avisos para ti salen desde tu WhatsApp principal; los mensajes a los clientes, desde el de KM Lentes (936 041 531).")
         if st.button("Guardar número") and _celular(nuevo):
             with engine.begin() as c:
                 c.execute(text("""INSERT INTO ajustes (clave, valor) VALUES ('pedidos_web_alerta_tel', :v)
