@@ -243,9 +243,16 @@ def render_seguimiento():
         
         st.divider()
         
-        tab_moto, tab_agencia, tab_otros, tab_por_registrar, tab_reservado = st.tabs([
-            "🛵 MOTORIZADO / INTERNO", "🏢 AGENCIA", "📦 OTROS", "📝 POR REGISTRAR", "⏳ RESERVADOS"
+        tab_moto, tab_agencia, tab_otros, tab_por_registrar, tab_reservado, tab_guias = st.tabs([
+            "🛵 MOTORIZADO / INTERNO", "🏢 AGENCIA", "📦 OTROS", "📝 POR REGISTRAR", "⏳ RESERVADOS", "🧾 GUÍAS SHALOM"
         ])
+
+        with tab_guias:
+            from views.guias_shalom_view import render_guias
+            try:
+                render_guias()
+            except Exception as e:
+                st.error(f"Error en Guías Shalom: {e}")
 
         # --- FORMATOS VISUALES ---
         def formatear_entrega_moto(row):
