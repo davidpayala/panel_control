@@ -61,6 +61,40 @@ def _lanzar(ids, opciones=None):
     subprocess.Popen(cmd, cwd=raiz, stdout=log, stderr=log, start_new_session=True)
 
 
+def _por_confirmar():
+    """Direcciones Shalom de clientes sin agencia exacta: se eligen una vez y quedan para las próximas ventas."""
+    import shalom_registro as sr
+    from views import agencia_shalom
+    with engine.connect() as conn:
+        df = pd.read_sql(text("""
+            SELECT d.id_direccion, c.nombre_corto, d.sede_entrega,
+                   (SELECT MAX(v.fecha_venta) FROM ventas v WHERE v.id_cliente = d.id_cliente AND NOT v.anulado) AS ultima
+            FROM direcciones d JOIN clientes c ON c.id_cliente = d.id_cliente
+            WHERE d.activo AND d.tipo_envio = 'AGENCIA' AND COALESCE(d.agencia_nombre, '') ILIKE '%shalom%'
+              AND d.shalom_destino IS NULL
+            ORDER BY ultima DESC NULLS LAST
+        """), conn)
+    if df.empty:
+        return
+    with st.expander(f"🏢 Agencias por confirmar: {len(df)} clientes con agencia Shalom escrita a mano que no pude asignar solo"):
+        st.caption("Elige la agencia exacta una vez y queda guardada: la próxima venta de ese cliente se registra sin preguntar. "
+                   "Arriba están los que compraron más recientemente.")
+        lista = sr.terminales()
+        for _, r in df.head(25).iterrows():
+            sug = [n for _, n in sr.sugerir_destinos(r['sede_entrega'] or '', lista, n=5)]
+            ultima = f" · última compra {r['ultima']:%d/%m/%Y}" if pd.notna(r['ultima']) else ""
+            st.markdown(f"**{r['nombre_corto']}** — escribió: _{r['sede_entrega'] or '—'}_{ultima}")
+            ag = agencia_shalom.selector(f"conf_dir_{int(r['id_direccion'])}", None, sugeridas=sug,
+                                         label="Agencia exacta (las sugeridas van primero):")
+            if ag:
+                with engine.begin() as conn:
+                    conn.execute(text("""UPDATE direcciones SET shalom_destino = :d, shalom_destino_auto = FALSE
+                                         WHERE id_direccion = :i"""), {"d": ag['nombre'], "i": int(r['id_direccion'])})
+                st.rerun()
+        if len(df) > 25:
+            st.caption(f"… y {len(df) - 25} más (aparecen al ir confirmando).")
+
+
 def render_registro():
     import shalom_registro as sr
     sr.asegurar_tablas()
@@ -122,6 +156,9 @@ def render_registro():
                         d1, d2 = c1.columns([78, 22])
                         if pl.get('destino_confirmado') and a_dest:
                             d1.markdown(f"🏢 **{agencia_shalom.etiqueta(a_dest)}**")
+                            if pl.get('destino_auto'):
+                                d1.caption(f"🤖 La asignó el panel según lo que escribió el cliente («{pl.get('sede') or '—'}»). "
+                                           "Si no es, cámbiala abajo.")
                             with d1.expander("Cambiar agencia de destino"):
                                 nueva = agencia_shalom.selector(f"dest_{vid}", pl['destino'], ayuda=False)
                         else:
@@ -132,7 +169,7 @@ def render_registro():
                                 nueva = dict(nueva, _confirmar=True)
                         if nueva and (nueva['nombre'] != pl.get('destino') or nueva.get('_confirmar')):
                             with engine.begin() as conn:
-                                conn.execute(text("UPDATE direcciones SET shalom_destino = :d, sede_entrega = :s WHERE id_direccion = :i"),
+                                conn.execute(text("UPDATE direcciones SET shalom_destino_auto = FALSE, shalom_destino = :d, sede_entrega = :s WHERE id_direccion = :i"),
                                              {"d": nueva['nombre'], "s": agencia_shalom.sede_texto(nueva), "i": int(pl['id_direccion'])})
                             st.rerun()
                         d2.write("")
@@ -174,6 +211,7 @@ def render_registro():
                         conn.execute(text("INSERT INTO shalom_registros (id_venta, estado, detalle) VALUES (:v, 'omitido', 'Quitado de la lista')"),
                                      {"v": vid})
                     st.rerun()
+    _por_confirmar()
     hechos = recientes[recientes['estado'] == 'registrado']
     if not hechos.empty:
         with st.expander(f"✅ Registradas en Shalom (últimos 2 días): {len(hechos)}"):

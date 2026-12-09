@@ -389,7 +389,7 @@ def render_nueva_venta():
                                                             label="🏢 Agencia Shalom exacta" + ("" if actual_sh else " (falta elegirla):"))
                             if ag_sh and ag_sh['nombre'] != actual_sh:
                                 with engine.begin() as tx:
-                                    tx.execute(text("UPDATE Direcciones SET shalom_destino = :sd, sede_entrega = :se WHERE id_direccion = :idd"),
+                                    tx.execute(text("UPDATE Direcciones SET shalom_destino_auto = FALSE, shalom_destino = :sd, sede_entrega = :se WHERE id_direccion = :idd"),
                                                {"sd": ag_sh['nombre'], "se": agencia_shalom.sede_texto(ag_sh), "idd": int(dir_data['id_direccion'])})
                                 st.rerun()
                     elif tipo_envio_db == 'MOTO':

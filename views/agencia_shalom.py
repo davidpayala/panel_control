@@ -43,14 +43,14 @@ def sede_texto(a):
 
 
 def selector(key, actual=None, cont=None, label="🏢 Agencia Shalom de destino (busca por ciudad, distrito o dirección):",
-             ayuda=True):
-    """Devuelve el dict de la agencia elegida (o None)."""
+             ayuda=True, sugeridas=None):
+    """Devuelve el dict de la agencia elegida (o None). `sugeridas` van primero en la lista."""
     cont = cont or st
     ags = agencias()
     if not ags:
         cont.caption("⚠️ Aún no está cargada la lista de agencias Shalom.")
         return None
-    nombres = list(ags)
+    nombres = list(dict.fromkeys([n for n in (sugeridas or []) if n in ags] + list(ags)))
     idx = nombres.index(actual) if actual in ags else None
     elegido = cont.selectbox(label, nombres, index=idx, format_func=lambda n: etiqueta(ags.get(n)),
                              placeholder="Escribe ciudad, distrito o la dirección que te dio el cliente...", key=key)

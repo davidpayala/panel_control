@@ -206,7 +206,7 @@ def render_seguimiento():
                 if 'shalom_destino' in datos:
                     # agencia exacta de Shalom (None si la agencia no es Shalom)
                     conn.execute(text("""
-                        UPDATE Direcciones SET shalom_destino = :sd WHERE id_direccion = COALESCE(:id_dir,
+                        UPDATE Direcciones SET shalom_destino_auto = FALSE, shalom_destino = :sd WHERE id_direccion = COALESCE(:id_dir,
                             (SELECT MAX(id_direccion) FROM Direcciones WHERE id_cliente = :idc AND activo = TRUE))
                     """), {"sd": datos['shalom_destino'], "idc": int(id_cliente),
                            "id_dir": int(id_direccion) if pd.notna(id_direccion) and str(id_direccion).strip().lower() not in ['', 'nan', 'none'] and int(id_direccion) > 0 else None})

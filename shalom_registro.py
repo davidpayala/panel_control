@@ -89,6 +89,7 @@ def asegurar_tablas():
         """))
         conn.execute(text("CREATE INDEX IF NOT EXISTS idx_shalom_registros_venta ON shalom_registros (id_venta)"))
         conn.execute(text("ALTER TABLE direcciones ADD COLUMN IF NOT EXISTS shalom_destino TEXT"))
+        conn.execute(text("ALTER TABLE direcciones ADD COLUMN IF NOT EXISTS shalom_destino_auto BOOLEAN DEFAULT FALSE"))
         conn.execute(text("ALTER TABLE shalom_registros ADD COLUMN IF NOT EXISTS monto_envio NUMERIC"))
         conn.execute(text("ALTER TABLE shalom_registros ADD COLUMN IF NOT EXISTS aereo BOOLEAN DEFAULT FALSE"))
         conn.execute(text("ALTER TABLE shalom_registros ADD COLUMN IF NOT EXISTS origen TEXT"))
@@ -115,7 +116,8 @@ def datos_venta(conn, id_venta):
     if not v:
         raise Revisar(f"no existe la venta {id_venta}")
     d = conn.execute(text("""
-        SELECT id_direccion, nombre_receptor, telefono_receptor, dni_receptor, agencia_nombre, sede_entrega, shalom_destino
+        SELECT id_direccion, nombre_receptor, telefono_receptor, dni_receptor, agencia_nombre, sede_entrega, shalom_destino,
+               COALESCE(shalom_destino_auto, FALSE) AS shalom_destino_auto
         FROM direcciones WHERE id_cliente = :c AND activo = TRUE ORDER BY es_principal DESC, id_direccion DESC LIMIT 1
     """), {"c": v["id_cliente"]}).mappings().fetchone()
     items = conn.execute(text("""
@@ -140,7 +142,16 @@ def _norm(s):
 
 def _tokens(s):
     # «CO» es la central de la ciudad (Centro de Operaciones); «central» se trata igual
-    return ["co" if w in ("central", "centro") else w for w in _norm(s).split() if w not in _STOP and len(w) > 1]
+    return [_ABREV.get(w, w) for w in _norm(s).split() if w not in _STOP and len(w) > 1]
+
+
+_GENERICAS = {"santa", "santo", "san", "nuevo", "nueva", "alto", "alta", "bajo", "baja", "norte", "sur", "este", "oeste",
+              "parque", "plaza", "mercado", "urbanizacion", "jr", "av", "calle", "psj", "ovalo", "cruce", "entrada",
+              "terminal", "grande", "chico", "villa", "pueblo", "ciudad", "barrio", "zona", "sector", "1", "2", "3"}
+
+# abreviaturas que usa Shalom en sus nombres; «central»/«centro» = CO (central de la ciudad)
+_ABREV = {"central": "co", "centro": "co", "parq": "parque", "urb": "urbanizacion", "prolong": "prolongacion",
+          "prol": "prolongacion", "pdro": "paradero", "mcdo": "mercado", "sta": "santa", "sto": "santo"}
 
 
 def terminales(origen=False):
@@ -220,8 +231,17 @@ def sugerir_destinos(sede, lista=None, n=8):
     """[(puntaje, nombre)] de las agencias que mejor coinciden con lo que escribió el cliente."""
     lista = lista if lista is not None else terminales()
     q = _tokens(sede)
+    # nombres de lugares (departamento / provincia / distrito) que menciona el cliente: la agencia debe estar ahí
+    lugares = set()
+    for t in lista:
+        for parte in t["nombre"].split(" / ")[:3]:
+            lugares.update(_tokens(parte))
+    lugares -= {"co"}
+    q_lugares = {w for w in q if w in lugares}
     res = []
     for t in lista:
+        if q_lugares and not (q_lugares & set(_tokens(t["nombre"]))):
+            continue
         partes = t["nombre"].split(" / ")
         nom = set(_tokens(" ".join(partes[1:])))           # provincia / distrito / lugar
         dep = set(_tokens(partes[0])) if partes else set()  # el departamento pesa menos (lo comparten muchas)
@@ -241,7 +261,16 @@ def destino_seguro(sede, lista=None):
         return None
     top, nombre = sug[0]
     lugar = set(_tokens(nombre.split(" / ")[-1]))
-    en_lugar = any(w in lugar for w in _tokens(sede))
+    q = _tokens(sede)
+    en_lugar = any(w in lugar for w in q)
+    # si lo que coincide en el nombre propio de la agencia son solo palabras genéricas
+    # (ej. «Santa» Margarita ≠ «Santa» Rosa), no se decide sola
+    seg = nombre.split(" / ")
+    dep_prov = set(_tokens(" ".join(seg[:2])))
+    dist_lugar = set(_tokens(" ".join(seg[2:])))
+    propias = [w for w in q if w in dist_lugar and w not in dep_prov]
+    if propias and len(propias) < 2 and all(w in _GENERICAS for w in propias):
+        return None
     if len(sug) == 1:
         return nombre if top >= 3 and en_lugar else None
     if top >= 3 and top - sug[1][0] >= 2 and en_lugar:
@@ -304,6 +333,7 @@ def plan(conn, id_venta, opciones=None):
         "cobro": cobro, "contraentrega_venta": pendiente > 0, "productos": round(productos, 2),
         "origen": opciones.get("origen") or ORIGEN,
         "destino_confirmado": bool(d.get("shalom_destino")),
+        "destino_auto": bool(d.get("shalom_destino_auto")),
         "aereo": aereo, "destino_final": (destino + SUFIJO_AEREO) if (destino and aereo) else destino,
         "problemas": problemas,
     }
