@@ -12,6 +12,18 @@ ESTADOS_FALLBACK = [
     "En camino moto", "En camino agencia", "Contraentrega agencia", "Pendiente agradecer", "Problema post"
 ]
 
+def _agencia_en_form(prefijo, agencia_txt, sede_txt, shalom_actual, col_sede):
+    """En los formularios: selector de agencia Shalom exacta + sede libre para otras agencias.
+    Devuelve (sede_a_guardar, shalom_destino) — se resuelve al guardar según la agencia elegida."""
+    from views import agencia_shalom
+    ag_sh = agencia_shalom.selector(f"{prefijo}_sh", shalom_actual if isinstance(shalom_actual, str) else None,
+                                    label="🏢 Agencia Shalom exacta (si es Shalom · busca por dirección):")
+    sede_libre = col_sede.text_input("Sede (otras agencias)", sede_txt or "")
+    if "shalom" in str(agencia_txt or "").lower():
+        return (agencia_shalom.sede_texto(ag_sh) if ag_sh else sede_libre), (ag_sh['nombre'] if ag_sh else None)
+    return sede_libre, None
+
+
 def render_seguimiento():
     # CSS para ajustar altura de filas
     st.markdown("""
@@ -99,7 +111,7 @@ def render_seguimiento():
                     SELECT DISTINCT ON (d2.id_cliente)
                         d2.id_cliente, d2.id_direccion, d2.tipo_envio, d2.nombre_receptor, 
                         d2.telefono_receptor, d2.direccion_texto, d2.distrito, d2.referencia, 
-                        d2.gps_link, d2.observacion, d2.dni_receptor, d2.agencia_nombre, d2.sede_entrega
+                        d2.gps_link, d2.observacion, d2.dni_receptor, d2.agencia_nombre, d2.sede_entrega, d2.shalom_destino
                     FROM Direcciones d2
                     INNER JOIN ClientesActivos ca ON d2.id_cliente = ca.id_cliente
                     WHERE d2.activo = TRUE
@@ -112,7 +124,7 @@ def render_seguimiento():
                     ri.resumen_items,
                     dir.id_direccion, dir.tipo_envio, dir.nombre_receptor, dir.telefono_receptor,
                     dir.direccion_texto, dir.distrito, dir.referencia, dir.gps_link,
-                    dir.observacion, dir.dni_receptor, dir.agencia_nombre, dir.sede_entrega
+                    dir.observacion, dir.dni_receptor, dir.agencia_nombre, dir.sede_entrega, dir.shalom_destino
                 FROM ClientesActivos c
                 LEFT JOIN TelefonoPrincipal tc ON c.id_cliente = tc.id_cliente
                 LEFT JOIN UltimaVenta v ON c.id_cliente = v.id_cliente
@@ -191,6 +203,14 @@ def render_seguimiento():
                         "gps": datos.get('gps_link'), "dni": datos.get('dni_receptor'), "anom": datos.get('agencia_nombre'), "sede": datos.get('sede_entrega'), "obs": datos['observacion']
                     })
                 
+                if 'shalom_destino' in datos:
+                    # agencia exacta de Shalom (None si la agencia no es Shalom)
+                    conn.execute(text("""
+                        UPDATE Direcciones SET shalom_destino = :sd WHERE id_direccion = COALESCE(:id_dir,
+                            (SELECT MAX(id_direccion) FROM Direcciones WHERE id_cliente = :idc AND activo = TRUE))
+                    """), {"sd": datos['shalom_destino'], "idc": int(id_cliente),
+                           "id_dir": int(id_direccion) if pd.notna(id_direccion) and str(id_direccion).strip().lower() not in ['', 'nan', 'none'] and int(id_direccion) > 0 else None})
+
                 if datos.get('nuevo_estado'):
                     id_etapa_val = mapa_subgrupo_id.get(datos['nuevo_estado'])
                     id_etapa_nativo = int(id_etapa_val) if pd.notnull(id_etapa_val) else None
@@ -398,13 +418,13 @@ def render_seguimiento():
                         agencias_opciones = ["Shalom", "Olva", "Marvisur"]
                         age_act = row_full_a['agencia_nombre'] if row_full_a['agencia_nombre'] in agencias_opciones else "Shalom"
                         n_age = c4.selectbox("Agencia", agencias_opciones, index=agencias_opciones.index(age_act))
-                        n_sede = c5.text_input("Sede", row_full_a['sede_entrega'])
+                        n_sede, n_sh = _agencia_en_form("age_ind", n_age, row_full_a['sede_entrega'], row_full_a.get('shalom_destino'), c5)
                         n_obs = st.text_input("Observación Extra", row_full_a['observacion'])
                         col_st, col_btn = st.columns([2, 1])
                         idx_estado = todos_los_estados.index(row_full_a['estado']) if row_full_a['estado'] in todos_los_estados else 0
                         nuevo_estado = col_st.selectbox("Mover a Estado:", todos_los_estados, index=idx_estado, key="est_age_ind")
                         if col_btn.form_submit_button("Actualizar Agencia"):
-                            datos_form = {"nombre_receptor": n_nom, "dni_receptor": n_dni, "telefono_receptor": n_tel, "agencia_nombre": n_age, "sede_entrega": n_sede, "observacion": n_obs, "tipo_envio": "AGENCIA", "nuevo_estado": nuevo_estado}
+                            datos_form = {"nombre_receptor": n_nom, "dni_receptor": n_dni, "telefono_receptor": n_tel, "agencia_nombre": n_age, "sede_entrega": n_sede, "shalom_destino": n_sh, "observacion": n_obs, "tipo_envio": "AGENCIA", "nuevo_estado": nuevo_estado}
                             guardar_datos_envio_completo(int(row_full_a['id_direccion']), row_full_a['id_cliente'], datos_form)
             else:
                 st.caption("No hay envíos por agencia.")
@@ -504,6 +524,7 @@ def render_seguimiento():
                         
                         n_dist, n_dir, n_ref, n_gps = "", "", "", ""
                         n_dni, n_age, n_sede = "", "", ""
+                        n_sh = None
                         
                         if tipo_nuevo_db == "MOTO":
                             d1, d2 = st.columns(2)
@@ -514,8 +535,8 @@ def render_seguimiento():
                         elif tipo_nuevo_db == "AGENCIA":
                             d1, d2, d3 = st.columns(3)
                             n_dni = d1.text_input("DNI Receptor")
-                            n_age = d2.text_input("Nombre Agencia (Shalom, Olva...)")
-                            n_sede = d3.text_input("Sede Entrega")
+                            n_age = d2.text_input("Nombre Agencia (Shalom, Olva...)", value="Shalom")
+                            n_sede, n_sh = _agencia_en_form("pr_ind", n_age, "", None, d3)
                             
                         n_obs = st.text_area("Observación")
                         col_st, col_btn = st.columns([2, 1])
@@ -523,7 +544,7 @@ def render_seguimiento():
                         nuevo_estado = col_st.selectbox("Mover a Estado:", todos_los_estados, index=idx_estado, key="est_pr_ind")
                         
                         if col_btn.form_submit_button("💾 Guardar y Registrar Dirección", type="primary"):
-                            datos_form = {"nombre_receptor": n_nom, "telefono_receptor": n_tel, "distrito": n_dist, "direccion_texto": n_dir, "referencia": n_ref, "gps_link": n_gps, "dni_receptor": n_dni, "agencia_nombre": n_age, "sede_entrega": n_sede, "observacion": n_obs, "tipo_envio": tipo_nuevo_db, "nuevo_estado": nuevo_estado}
+                            datos_form = {"nombre_receptor": n_nom, "telefono_receptor": n_tel, "distrito": n_dist, "direccion_texto": n_dir, "referencia": n_ref, "gps_link": n_gps, "dni_receptor": n_dni, "agencia_nombre": n_age, "sede_entrega": n_sede, "shalom_destino": n_sh, "observacion": n_obs, "tipo_envio": tipo_nuevo_db, "nuevo_estado": nuevo_estado}
                             guardar_datos_envio_completo(None, row_full_pr['id_cliente'], datos_form)
             else:
                 st.caption("No hay clientes de Etapa 2 pendientes de dirección.")
@@ -678,13 +699,13 @@ def render_seguimiento():
                             agencias_opciones = ["Shalom", "Olva", "Marvisur"]
                             age_act = row_full_ra['agencia_nombre'] if row_full_ra['agencia_nombre'] in agencias_opciones else "Shalom"
                             n_age = c4.selectbox("Agencia", agencias_opciones, index=agencias_opciones.index(age_act))
-                            n_sede = c5.text_input("Sede", row_full_ra['sede_entrega'])
+                            n_sede, n_sh = _agencia_en_form("ra_ind", n_age, row_full_ra['sede_entrega'], row_full_ra.get('shalom_destino'), c5)
                             n_obs = st.text_input("Observación Extra", row_full_ra['observacion'])
                             col_st, col_btn = st.columns([2, 1])
                             idx_estado = todos_los_estados.index(row_full_ra['estado']) if row_full_ra['estado'] in todos_los_estados else 0
                             nuevo_estado = col_st.selectbox("Mover a Estado:", todos_los_estados, index=idx_estado, key="est_ra_ind")
                             if col_btn.form_submit_button("Actualizar Envío Agencia"):
-                                datos_form = {"nombre_receptor": n_nom, "dni_receptor": n_dni, "telefono_receptor": n_tel, "agencia_nombre": n_age, "sede_entrega": n_sede, "observacion": n_obs, "tipo_envio": "AGENCIA", "nuevo_estado": nuevo_estado}
+                                datos_form = {"nombre_receptor": n_nom, "dni_receptor": n_dni, "telefono_receptor": n_tel, "agencia_nombre": n_age, "sede_entrega": n_sede, "shalom_destino": n_sh, "observacion": n_obs, "tipo_envio": "AGENCIA", "nuevo_estado": nuevo_estado}
                                 guardar_datos_envio_completo(int(row_full_ra['id_direccion']), row_full_ra['id_cliente'], datos_form)
                 else:
                     st.caption("No hay envíos en agencia en ruta.")

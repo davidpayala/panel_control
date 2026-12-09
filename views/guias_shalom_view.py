@@ -44,7 +44,8 @@ def _opciones(vid, base):
     monto = ss.get(f"monto_{vid}", float(base.get("cobro") or base.get("productos") or 0))
     return {"caja": ss.get(f"caja_{vid}", base.get("caja_sugerida")),
             "cobro": float(monto or 0) if contra else 0.0,
-            "aereo": bool(ss.get(f"aereo_{vid}", False))}
+            "aereo": bool(ss.get(f"aereo_{vid}", False)),
+            "origen": ss.get(f"origen_{vid}")}
 
 
 def _lanzar(ids, opciones=None):
@@ -113,22 +114,37 @@ def render_registro():
                 for prob in pl.get("problemas", []):
                     c1.caption(f"⚠️ {prob}")
                 if base:
-                    # --- destino (CO = central de la ciudad) y variante aérea ---
-                    if pl.get("id_direccion") and lista_agencias:
-                        sug = [n for _, n in sr.sugerir_destinos(pl.get('sede') or '', n=6)]
-                        opc = list(dict.fromkeys(([pl['destino']] if pl.get('destino') else []) + sug + lista_agencias))
+                    # --- destino: agencia exacta (elegida al registrar la venta) + aéreo; origen ---
+                    from views import agencia_shalom
+                    ags = agencia_shalom.agencias()
+                    if pl.get("id_direccion") and ags:
+                        a_dest = ags.get(pl.get('destino'))
                         d1, d2 = c1.columns([78, 22])
-                        elegido = d1.selectbox("Agencia de destino (escribe para buscar · «CO» = central de la ciudad):", opc,
-                                               index=0 if pl.get('destino') else None, placeholder="Elige la agencia...",
-                                               key=f"dest_{vid}")
-                        if elegido and elegido != pl.get('destino'):
+                        if pl.get('destino_confirmado') and a_dest:
+                            d1.markdown(f"🏢 **{agencia_shalom.etiqueta(a_dest)}**")
+                            with d1.expander("Cambiar agencia de destino"):
+                                nueva = agencia_shalom.selector(f"dest_{vid}", pl['destino'], ayuda=False)
+                        else:
+                            if pl.get('destino'):
+                                d1.caption(f"Sugerida por lo que escribió el cliente («{pl.get('sede') or '—'}»): confírmala o cámbiala.")
+                            nueva = agencia_shalom.selector(f"dest_{vid}", pl.get('destino'), cont=d1)
+                            if nueva and nueva['nombre'] == pl.get('destino') and d1.button("✔️ Es correcta", key=f"conf_{vid}"):
+                                nueva = dict(nueva, _confirmar=True)
+                        if nueva and (nueva['nombre'] != pl.get('destino') or nueva.get('_confirmar')):
                             with engine.begin() as conn:
-                                conn.execute(text("UPDATE direcciones SET shalom_destino = :d WHERE id_direccion = :i"),
-                                             {"d": elegido, "i": int(pl['id_direccion'])})
+                                conn.execute(text("UPDATE direcciones SET shalom_destino = :d, sede_entrega = :s WHERE id_direccion = :i"),
+                                             {"d": nueva['nombre'], "s": agencia_shalom.sede_texto(nueva), "i": int(pl['id_direccion'])})
                             st.rerun()
                         d2.write("")
-                        d2.checkbox("✈️ Aéreo", key=f"aereo_{vid}", disabled=not (pl.get('destino') and sr.tiene_aereo(pl['destino'])),
+                        d2.checkbox("✈️ Aéreo", key=f"aereo_{vid}", disabled=not (a_dest and a_dest.get('aereo')),
                                     help="Normalmente va terrestre. Márcalo solo si quieres la opción aérea de esa agencia.")
+                    origenes = agencia_shalom.agencias(origen=True)
+                    if origenes:
+                        lista_o = list(origenes)
+                        c1.selectbox("📤 Lugar de envío (origen):", lista_o,
+                                     index=lista_o.index(sr.ORIGEN) if sr.ORIGEN in lista_o else 0,
+                                     format_func=lambda n: agencia_shalom.etiqueta(origenes[n])
+                                     + ("  ⭐ (por defecto)" if n == sr.ORIGEN else ""), key=f"origen_{vid}")
                     # --- tamaño del paquete y contraentrega ---
                     e1, e2, e3 = c1.columns([36, 30, 34])
                     e1.selectbox("Tamaño del paquete:", sr.CAJAS, index=sr.CAJAS.index(base['caja_sugerida']),
@@ -143,8 +159,9 @@ def render_registro():
                     if contra != bool(base.get('contraentrega_venta')):
                         c1.caption("✏️ En la venta figura " + ("pagado" if base.get('contraentrega_venta') is False else "con saldo por cobrar")
                                    + ". Se registrará como marcaste aquí, y el recordatorio de la guía usará este dato.")
-                    destino_txt = pl.get('destino_final') or 'sin elegir'
-                    c1.markdown(f"→ **{destino_txt}** · {pl.get('caja', '?').replace('Caja Paquete ', 'Paquete ')}"
+                    destino_txt = (pl.get('destino_final') or 'sin elegir').split(' / ')[-1]
+                    origen_txt = "" if pl.get('origen') == sr.ORIGEN else f"desde {str(pl.get('origen')).split(' / ')[-1]} "
+                    c1.markdown(f"→ {origen_txt}a **{destino_txt}** · {pl.get('caja', '?').replace('Caja Paquete ', 'Paquete ')}"
                                 + (f" · cobro seguro S/{sr._monto(pl['cobro'])}" if pl.get('cobro') else " · sin cobro seguro"))
                 proceso = vid in ultimos.index and ultimos.loc[vid, 'estado'] == 'en_proceso'
                 if c2.button("⏳ Registrando..." if proceso else "📦 Registrar en Shalom", key=f"reg_{vid}",

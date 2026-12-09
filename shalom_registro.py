@@ -22,6 +22,7 @@ Uso:
     python shalom_registro.py --ventas 632,633       # varias, una tras otra (lo usa el botón del panel)
     python shalom_registro.py --venta 632 --simular  # llena todo y se detiene ANTES de registrar
     python shalom_registro.py --plan 632             # solo muestra qué haría (no abre Shalom)
+    python shalom_registro.py --actualizar-agencias  # relee todas las agencias (cron: día 1 de cada mes)
 """
 import argparse
 import fcntl
@@ -90,6 +91,19 @@ def asegurar_tablas():
         conn.execute(text("ALTER TABLE direcciones ADD COLUMN IF NOT EXISTS shalom_destino TEXT"))
         conn.execute(text("ALTER TABLE shalom_registros ADD COLUMN IF NOT EXISTS monto_envio NUMERIC"))
         conn.execute(text("ALTER TABLE shalom_registros ADD COLUMN IF NOT EXISTS aereo BOOLEAN DEFAULT FALSE"))
+        conn.execute(text("ALTER TABLE shalom_registros ADD COLUMN IF NOT EXISTS origen TEXT"))
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS shalom_agencias (
+                ter_id INTEGER PRIMARY KEY,
+                nombre TEXT NOT NULL,          -- como aparece en Shalom: «TACNA / TACNA / TACNA / AV  VIGIL»
+                departamento TEXT, provincia TEXT, distrito TEXT, lugar TEXT,
+                direccion TEXT,                -- dirección real con referencia (la misma de shalom.com.pe/agencias)
+                horario TEXT, telefono TEXT, latitud TEXT, longitud TEXT,
+                aereo BOOLEAN DEFAULT FALSE, es_origen BOOLEAN DEFAULT FALSE, es_destino BOOLEAN DEFAULT FALSE,
+                activo BOOLEAN DEFAULT TRUE,
+                visto TIMESTAMP DEFAULT NOW(), creado TIMESTAMP DEFAULT NOW()
+            )
+        """))
 
 
 def datos_venta(conn, id_venta):
@@ -129,7 +143,21 @@ def _tokens(s):
     return ["co" if w in ("central", "centro") else w for w in _norm(s).split() if w not in _STOP and len(w) > 1]
 
 
-def terminales():
+def terminales(origen=False):
+    """Agencias de Shalom (destino, o de origen si origen=True), desde la tabla shalom_agencias."""
+    try:
+        with engine.connect() as conn:
+            filas = conn.execute(text(f"""
+                SELECT nombre, lugar, direccion, distrito AS zona, provincia, departamento, aereo, horario
+                FROM shalom_agencias WHERE activo AND {'es_origen' if origen else 'es_destino'}
+                ORDER BY departamento, provincia, distrito, lugar
+            """)).mappings().fetchall()
+        if filas:
+            return [dict(f) for f in filas]
+    except Exception:
+        pass
+    if origen:
+        return []
     try:
         with open(TERMINALES_CACHE) as f:
             datos = json.load(f)
@@ -138,6 +166,40 @@ def terminales():
     except Exception:
         pass
     return []
+
+
+def guardar_agencias(mapa):
+    """Guarda la lista que entrega Shalom PRO. Devuelve (nuevas, cerradas, total)."""
+    asegurar_tablas()
+    vistos, nuevas = [], []
+    with engine.begin() as conn:
+        for t in mapa:
+            if not t.get("ter_id") or not t.get("nombre"):
+                continue
+            partes = [x.strip() for x in t["nombre"].split(" / ")]
+            partes += [""] * (4 - len(partes))
+            r = conn.execute(text("""
+                INSERT INTO shalom_agencias (ter_id, nombre, departamento, provincia, distrito, lugar, direccion, horario,
+                                             telefono, latitud, longitud, aereo, es_origen, es_destino, activo, visto)
+                VALUES (:id, :n, :dep, :prov, :dist, :lug, :dir, :hor, :tel, :lat, :lng, :aer, :ori, :des, TRUE, NOW())
+                ON CONFLICT (ter_id) DO UPDATE SET nombre = EXCLUDED.nombre, departamento = EXCLUDED.departamento,
+                    provincia = EXCLUDED.provincia, distrito = EXCLUDED.distrito, lugar = EXCLUDED.lugar,
+                    direccion = EXCLUDED.direccion, horario = EXCLUDED.horario, telefono = EXCLUDED.telefono,
+                    latitud = EXCLUDED.latitud, longitud = EXCLUDED.longitud, aereo = EXCLUDED.aereo,
+                    es_origen = EXCLUDED.es_origen, es_destino = EXCLUDED.es_destino, activo = TRUE, visto = NOW()
+                RETURNING (xmax = 0) AS nueva
+            """), {"id": int(t["ter_id"]), "n": t["nombre"].strip(), "dep": partes[0], "prov": partes[1],
+                   "dist": partes[2], "lug": " / ".join(partes[3:]).strip(" /"), "dir": (t.get("direccion") or "").strip(),
+                   "hor": t.get("hora_atencion"), "tel": t.get("telefono"), "lat": t.get("latitud"), "lng": t.get("longitud"),
+                   "aer": bool(t.get("ter_aereo")), "ori": t.get("origen") == 1, "des": t.get("destino") == 1}).fetchone()
+            vistos.append(int(t["ter_id"]))
+            if r.nueva:
+                nuevas.append(t["nombre"])
+        cerradas = [f[0] for f in conn.execute(text("""
+            UPDATE shalom_agencias SET activo = FALSE WHERE activo AND NOT (ter_id = ANY(:ids)) RETURNING nombre
+        """), {"ids": vistos}).fetchall()] if vistos else []
+    guardar_terminales(mapa)
+    return nuevas, cerradas, len(vistos)
 
 
 def guardar_terminales(mapa):
@@ -240,6 +302,8 @@ def plan(conn, id_venta, opciones=None):
         "caja": caja, "caja_sugerida": CAJA_PELUCAS if peluca else CAJA_LENTES,
         "declara": DECLARA_PELUCAS if peluca else DECLARA_LENTES,
         "cobro": cobro, "contraentrega_venta": pendiente > 0, "productos": round(productos, 2),
+        "origen": opciones.get("origen") or ORIGEN,
+        "destino_confirmado": bool(d.get("shalom_destino")),
         "aereo": aereo, "destino_final": (destino + SUFIJO_AEREO) if (destino and aereo) else destino,
         "problemas": problemas,
     }
@@ -368,13 +432,16 @@ class Shalom:
         p.wait_for_timeout(4000)
         self._popup()
         if "envia_ya/terminals" in self.respuestas:
-            guardar_terminales(self.respuestas["envia_ya/terminals"].get("Map", []))
+            try:
+                guardar_agencias(self.respuestas["envia_ya/terminals"].get("Map", []))
+            except Exception as e:
+                print(f"[shalom] no se pudo actualizar la lista de agencias: {e}")
 
         # 2. caja
         self.elegir_caja(pl["caja"])
         self.continuar()
         # 3. origen / destino
-        self.elegir("Origen", ORIGEN)
+        self.elegir("Origen", pl["origen"])
         self.elegir("Destino", pl["destino_final"])
         self.foto(f"venta_{pl['id_venta']}_destino")
         cuerpo = p.locator("body").inner_text()
@@ -513,10 +580,10 @@ def registrar_venta(id_venta, simular=False, opciones=None):
     if ya and not simular:
         return {"estado": "registrado", "detalle": f"ya estaba registrada ({ya})"}
     with engine.begin() as conn:
-        id_reg = conn.execute(text("""INSERT INTO shalom_registros (id_venta, estado, destino, caja, cobro, aereo)
-                                      VALUES (:v, 'en_proceso', :d, :c, :m, :a) RETURNING id"""),
+        id_reg = conn.execute(text("""INSERT INTO shalom_registros (id_venta, estado, destino, caja, cobro, aereo, origen)
+                                      VALUES (:v, 'en_proceso', :d, :c, :m, :a, :o) RETURNING id"""),
                               {"v": id_venta, "d": pl["destino_final"], "c": pl["caja"], "m": pl["cobro"],
-                               "a": pl["aereo"]}).scalar()
+                               "a": pl["aereo"], "o": pl["origen"]}).scalar()
 
     def fin(estado, detalle, **campos):
         with engine.begin() as conn:
@@ -561,7 +628,8 @@ def registrar_venta(id_venta, simular=False, opciones=None):
             conn.execute(text("UPDATE direcciones SET shalom_destino = :d WHERE id_direccion = :i"),
                          {"d": pl["destino"], "i": pl["id_direccion"]})
     aviso = (f"📦 Registrado en Shalom: {pl['cliente']} → {pl['destino_final'].split(' / ')[-1]}\n"
-             f"N° orden {r['nro_orden']} · código {r.get('codigo') or '?'} · {pl['caja'].replace('Caja Paquete ', 'Paquete ')}\n"
+             + (f"Origen: {pl['origen'].split(' / ')[-1]}\n" if pl["origen"] != ORIGEN else "")
+             + f"N° orden {r['nro_orden']} · código {r.get('codigo') or '?'} · {pl['caja'].replace('Caja Paquete ', 'Paquete ')}\n"
              f"💵 Envío a pagar: {'S/' + format(r['monto_envio'], '.2f') if r.get('monto_envio') is not None else '¿? (revisa en Shalom)'}"
              + (f"\n💰 Cobro seguro: S/{_monto(pl['cobro'])}" if pl["cobro"] > 0 else "")
              + f"\n🔐 Clave {pl['clave']}" + ("" if r["rotulo_ok"] else "\n⚠️ No pude comprobar la descarga del rótulo"))
@@ -577,6 +645,54 @@ def registrar_venta(id_venta, simular=False, opciones=None):
                monto_envio=r.get("monto_envio"))
 
 
+def actualizar_agencias():
+    """Vuelve a leer todas las agencias de Shalom (cron mensual). Avisa en el grupo si hay cambios que importen."""
+    asegurar_tablas()
+    if os.path.isdir(LIBS_EXTRA):
+        os.environ["LD_LIBRARY_PATH"] = LIBS_EXTRA + (":" + os.environ["LD_LIBRARY_PATH"] if os.environ.get("LD_LIBRARY_PATH") else "")
+    from playwright.sync_api import sync_playwright
+    with open(LOCK, "w") as candado:
+        fcntl.flock(candado, fcntl.LOCK_EX)
+        with sync_playwright() as pw:
+            s = Shalom(pw)
+            try:
+                s.entrar()
+                s.p.goto(f"{URL}/registroindividual", timeout=90000)
+                for _ in range(30):
+                    if "envia_ya/terminals" in s.respuestas:
+                        break
+                    s.p.wait_for_timeout(1000)
+                mapa = (s.respuestas.get("envia_ya/terminals") or {}).get("Map") or []
+            finally:
+                s.cerrar()
+    if len(mapa) < 100:      # respuesta incompleta: no se toca la lista para no «cerrar» agencias por error
+        raise RuntimeError(f"Shalom devolvió solo {len(mapa)} agencias; no se actualizó la lista")
+    nuevas, cerradas, total = guardar_agencias(mapa)
+    with engine.connect() as conn:
+        afectados = conn.execute(text("""
+            SELECT c.nombre_corto, d.shalom_destino FROM direcciones d JOIN clientes c ON c.id_cliente = d.id_cliente
+            WHERE d.activo AND d.shalom_destino = ANY(:n)
+        """), {"n": cerradas}).fetchall() if cerradas else []
+    resumen = f"🏢 Agencias Shalom actualizadas: {total} en total · {len(nuevas)} nuevas · {len(cerradas)} ya no aparecen"
+    print(resumen)
+    for n in nuevas:
+        print("   + nueva:", n)
+    for n in cerradas:
+        print("   - ya no aparece:", n)
+    if cerradas:
+        try:
+            import guias_shalom
+            with engine.connect() as conn:
+                gid = guias_shalom.grupo_guias(conn)
+            detalle = "\n".join(f"• {n.split(' / ')[-1]} ({n.split(' / ')[0]})" for n in cerradas[:15])
+            clientes = ("\n\nClientes con esa agencia guardada: " + ", ".join(sorted({a[0] for a in afectados}))) if afectados else ""
+            if gid:
+                guias_shalom.avisar_grupo(gid, f"{resumen}\n\nYa no aparecen:\n{detalle}{clientes}")
+        except Exception as e:
+            print(f"[shalom] no se pudo avisar: {e}")
+    return nuevas, cerradas, total
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--venta", type=int)
@@ -584,9 +700,12 @@ if __name__ == "__main__":
     ap.add_argument("--opciones", help='JSON {"id_venta": {"caja": ..., "cobro": ..., "aereo": ...}} (lo manda el panel)')
     ap.add_argument("--simular", action="store_true")
     ap.add_argument("--plan", type=int)
+    ap.add_argument("--actualizar-agencias", action="store_true", help="relee todas las agencias de Shalom (cron mensual)")
     a = ap.parse_args()
     asegurar_tablas()
-    if a.plan:
+    if a.actualizar_agencias:
+        actualizar_agencias()
+    elif a.plan:
         with engine.connect() as conn:
             print(json.dumps(plan(conn, a.plan), ensure_ascii=False, indent=2, default=str))
     elif a.venta or a.ventas:

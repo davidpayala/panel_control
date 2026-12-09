@@ -381,6 +381,17 @@ def render_nueva_venta():
                     if tipo_envio_db == 'AGENCIA':
                         texto_direccion_final = f"{dir_data.get('agencia_nombre', '')} - {dir_data.get('sede_entrega', '')} [DNI: {dir_data.get('dni_receptor', '')}]"
                         st.info(f"📦 Destino: **{texto_direccion_final}**")
+                        if 'shalom' in str(dir_data.get('agencia_nombre') or '').lower():
+                            # agencia exacta de Shalom (la usa el registro automático del envío)
+                            from views import agencia_shalom
+                            actual_sh = dir_data.get('shalom_destino') if pd.notna(dir_data.get('shalom_destino')) else None
+                            ag_sh = agencia_shalom.selector(f"sh_guardada_{int(dir_data['id_direccion'])}", actual_sh,
+                                                            label="🏢 Agencia Shalom exacta" + ("" if actual_sh else " (falta elegirla):"))
+                            if ag_sh and ag_sh['nombre'] != actual_sh:
+                                with engine.begin() as tx:
+                                    tx.execute(text("UPDATE Direcciones SET shalom_destino = :sd, sede_entrega = :se WHERE id_direccion = :idd"),
+                                               {"sd": ag_sh['nombre'], "se": agencia_shalom.sede_texto(ag_sh), "idd": int(dir_data['id_direccion'])})
+                                st.rerun()
                     elif tipo_envio_db == 'MOTO':
                         texto_direccion_final = f"{dir_data.get('direccion_texto', '')} - {dir_data.get('distrito', '')}"
                         if dir_data.get('referencia') and pd.notna(dir_data['referencia']): texto_direccion_final += f" (Ref: {dir_data['referencia']})"
@@ -410,6 +421,7 @@ def render_nueva_venta():
                         telf = c_tel.text_input("Teléfono:", key="telf_new")
                         
                         direcc, dist, ref, gps_link, dni, agencia, sede, obs_extra = "", "", "", "", "", "", "", ""
+                        shalom_destino_nuevo = None
                         
                         if tipo_envio_ui == "Motorizado":
                             direcc = st.text_input("Dirección Exacta:")
@@ -424,7 +436,13 @@ def render_nueva_venta():
                             c_dni, c_age = st.columns(2)
                             dni = c_dni.text_input("DNI:")
                             agencia = c_age.text_input("Agencia:", value="Shalom")
-                            sede = st.text_input("Sede:")
+                            if "shalom" in agencia.lower():
+                                from views import agencia_shalom
+                                ag_sh = agencia_shalom.selector("sh_nueva_venta")
+                                sede = agencia_shalom.sede_texto(ag_sh) if ag_sh else ""
+                                shalom_destino_nuevo = ag_sh['nombre'] if ag_sh else None
+                            else:
+                                sede = st.text_input("Sede:")
                             obs_extra = st.text_input("Obs:")
                             texto_direccion_final = f"{agencia} - {sede}"
                             
@@ -435,7 +453,7 @@ def render_nueva_venta():
                         datos_nuevos = {
                             "tipo": tipo_envio_db, "nom": recibe, "tel": telf, 
                             "dir": direcc, "dist": dist, "ref": ref, "glink": gps_link, 
-                            "dni": dni, "age": agencia, "sede": sede, "obs": obs_extra
+                            "dni": dni, "age": agencia, "sede": sede, "obs": obs_extra, "sd": shalom_destino_nuevo
                         }
 
                 clave_agencia = None
@@ -463,7 +481,12 @@ def render_nueva_venta():
                 
                 nota_venta = st.text_input("Nota Interna:", placeholder="Opcional")
 
+                falta_agencia_sh = (not usar_guardada and bool(datos_nuevos) and datos_nuevos.get("tipo") == "AGENCIA"
+                                    and "shalom" in str(datos_nuevos.get("age") or "").lower() and not datos_nuevos.get("sd"))
                 if st.button("✅ REGISTRAR VENTA", type="primary", use_container_width=True):
+                    if falta_agencia_sh:
+                        st.error("🏢 Elige la agencia Shalom de destino (puedes buscarla por la dirección que te dio el cliente).")
+                        st.stop()
                     try:
                         with engine.connect() as conn:
                             trans = conn.begin()
@@ -485,8 +508,8 @@ def render_nueva_venta():
                                 
                                 conn.execute(text("""
                                     INSERT INTO Direcciones (id_cliente, tipo_envio, nombre_receptor, telefono_receptor, 
-                                    direccion_texto, distrito, referencia, gps_link, dni_receptor, agencia_nombre, sede_entrega, observacion, activo, es_principal)
-                                    VALUES (:id, :tipo, :nom, :tel, :dir, :dist, :ref, :glink, :dni, :age, :sede, :obs, TRUE, TRUE)
+                                    direccion_texto, distrito, referencia, gps_link, dni_receptor, agencia_nombre, sede_entrega, observacion, activo, es_principal, shalom_destino)
+                                    VALUES (:id, :tipo, :nom, :tel, :dir, :dist, :ref, :glink, :dni, :age, :sede, :obs, TRUE, TRUE, :sd)
                                 """), {"id": id_cliente, **datos_nuevos})
 
                             nota_full = f"{nota_venta} | Envío: {texto_direccion_final}"
