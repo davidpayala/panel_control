@@ -8,6 +8,8 @@ Por cada pedido nuevo de la web:
      le pide que responda "SÍ" para confirmar.
   3. Te avisa por WhatsApp (número en Ventas → Pedidos web) con alarmas de stock:
      🟠 no hay en tu stock pero sí en el proveedor (hay que pedirlo)  ·  🔴 no hay ni en el proveedor.
+Lleva a la web el estado que marcas en el panel: cliente «En camino» → pedido «Procesando»; cliente «Sin empezar» →
+«Completado» (venta en pie) o «Cancelado» (venta anulada).
 Además sigue las confirmaciones (respuestas del cliente en el chat) y sincroniza con la web la lista interna de
 clientes que deben adelantar (lista_adelanto → opción km_lista_adelanto de WordPress).
 
@@ -103,6 +105,7 @@ def crear_tablas():
                 fecha TIMESTAMP DEFAULT NOW(),
                 activo BOOLEAN DEFAULT TRUE
             )"""))
+        c.execute(text("ALTER TABLE pedidos_web ADD COLUMN IF NOT EXISTS estado_web TEXT"))
         c.execute(text("CREATE TABLE IF NOT EXISTS logs_pedidos_web (id SERIAL PRIMARY KEY, fecha TIMESTAMP DEFAULT NOW(), mensaje TEXT)"))
 
 
@@ -449,6 +452,8 @@ def revisar_confirmaciones(w):
                 aviso = f"✅ Pedido web *#{p.id_pedido}* ({p.nombre}) *confirmado* por el cliente. Datos para el courier:\n\n{ruta}"
                 try:
                     w.put(f"orders/{p.id_pedido}", {"status": "processing"})
+                    with engine.begin() as c2:
+                        c2.execute(text("UPDATE pedidos_web SET estado_web = 'processing' WHERE id_pedido = :p"), {"p": p.id_pedido})
                     w.post(f"orders/{p.id_pedido}/notes", {"note": f"El cliente confirmó por WhatsApp: «{junto[:200]}»"})
                 except Exception as e:
                     log(f"No se pudo actualizar el pedido #{p.id_pedido} en la web: {e}")
@@ -469,6 +474,61 @@ def revisar_confirmaciones(w):
                          f"{' / ' + p.telefono2 if p.telefono2 else ''}) no confirma hace más de {HORAS_SIN_RESPUESTA} h. "
                          "Llámalo antes de programarlo.")
             log(f"Pedido #{p.id_pedido}: sin respuesta")
+
+EN_CAMINO = "(c.estado ILIKE 'en camino%' OR c.estado ILIKE 'contraentrega%')"
+NOMBRE_ESTADO_WEB = {"processing": "Procesando", "completed": "Completado", "cancelled": "Cancelado"}
+
+
+def sincronizar_estados_web(w):
+    """Lleva a la web el avance que marcas en el panel (estado del cliente):
+      · cliente «En camino…» / «Contraentrega…» → pedido web «Procesando»
+      · cliente «Sin empezar» → «Completado» si la venta sigue en pie; «Cancelado» si se anuló (o no hay venta)
+    Cada pedido avanza una sola vez a cada estado; los ya completados/cancelados no se vuelven a tocar."""
+    with engine.connect() as conn:
+        filas = conn.execute(text(f"""
+            SELECT pw.id_pedido, pw.id_venta, pw.estado_web, c.estado,
+                   COALESCE(v.anulado, TRUE) AS anulada,
+                   pw.id_venta = (SELECT MAX(v2.id_venta) FROM Ventas v2
+                                  WHERE v2.id_cliente = pw.id_cliente AND NOT v2.anulado) AS es_ultima,
+                   {EN_CAMINO} AS en_camino
+            FROM pedidos_web pw JOIN Clientes c ON c.id_cliente = pw.id_cliente
+            LEFT JOIN Ventas v ON v.id_venta = pw.id_venta
+            WHERE COALESCE(pw.estado_web, '') NOT IN ('completed', 'cancelled')
+              AND pw.confirmacion <> 'error'""")).fetchall()
+    for f in filas:
+        estado = (f.estado or "").strip().lower()
+        if estado == "sin empezar":
+            nuevo = "cancelled" if f.anulada else "completed"
+        elif f.en_camino and f.es_ultima and not f.anulada and f.estado_web != "processing":
+            nuevo = "processing"
+        else:
+            continue
+        r = w.get(f"orders/{f.id_pedido}")
+        if r.status_code != 200:
+            log(f"No se pudo leer el pedido #{f.id_pedido} de la web: {r.status_code}")
+            continue
+        actual = r.json().get("status")
+        if actual in ("completed", "cancelled", "refunded", "trash") or actual == nuevo:
+            final = actual if actual != "trash" else "cancelled"
+        else:
+            r = w.put(f"orders/{f.id_pedido}", {"status": nuevo})
+            if r.status_code != 200:
+                log(f"No se pudo pasar el pedido #{f.id_pedido} a {nuevo}: {r.status_code} {r.text[:200]}")
+                continue
+            final = nuevo
+            try:
+                w.post(f"orders/{f.id_pedido}/notes", {"note": f"Panel: cliente en «{f.estado}» → {NOMBRE_ESTADO_WEB[nuevo]}."})
+            except Exception:
+                pass
+            # cancelar en WooCommerce devuelve stock a la web: se vuelve a mandar el stock real del panel
+            with engine.connect() as conn:
+                skus = [x[0] for x in conn.execute(text("SELECT DISTINCT sku FROM DetalleVenta WHERE id_venta = :v AND sku IS NOT NULL"),
+                                                   {"v": f.id_venta})] if f.id_venta else []
+            if skus:
+                sync_woo_background(skus)
+            log(f"Pedido #{f.id_pedido}: web {actual} → {nuevo} (cliente «{f.estado}»)")
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE pedidos_web SET estado_web = :e WHERE id_pedido = :p"), {"e": final, "p": f.id_pedido})
 
 
 def sincronizar_lista_web():
@@ -519,6 +579,10 @@ def main():
         revisar_confirmaciones(w)
     except Exception as e:
         log(f"🔥 Error revisando confirmaciones: {e}")
+    try:
+        sincronizar_estados_web(w)
+    except Exception as e:
+        log(f"🔥 Error sincronizando estados con la web: {e}")
     try:
         sincronizar_lista_web()
     except Exception as e:
