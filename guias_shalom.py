@@ -241,6 +241,8 @@ def enviar_guia(id_guia, id_venta=None):
         v = conn.execute(text("""SELECT v.id_venta, v.id_cliente, v.clave_seguridad, COALESCE(CASE WHEN TRIM(v.pendiente_pago::text) ~ '^-?[0-9]+([.][0-9]+)?$' THEN TRIM(v.pendiente_pago::text)::numeric END, 0) AS pendiente,
                                         c.nombre_corto FROM ventas v JOIN clientes c USING (id_cliente) WHERE v.id_venta = :v"""),
                          {"v": id_venta}).mappings().fetchone()
+        reg = conn.execute(text("""SELECT cobro, monto_envio FROM shalom_registros WHERE id_venta = :v AND estado = 'registrado'
+                                   ORDER BY id DESC LIMIT 1"""), {"v": id_venta}).fetchone() if _hay_registros(conn) else None
         foto = conn.execute(text("SELECT archivo_data FROM mensajes_grupo WHERE id_mensaje = :m"),
                             {"m": g["id_mensaje_grupo"]}).scalar()
         destino, linea = destino_cliente(conn, v["id_cliente"])
@@ -255,7 +257,8 @@ def enviar_guia(id_guia, id_venta=None):
                         "file": {"mimetype": "image/jpeg", "filename": f"guia_{g['nro_orden'] or id_guia}.jpg",
                                  "data": base64.b64encode(bytes(foto)).decode()}})
     mensajes = [(texto, bytes(foto))]
-    pendiente = float(v["pendiente"] or 0)
+    # si el envío se registró desde el panel, manda lo que se puso en Shalom (cobro seguro corregido a mano)
+    pendiente = float(reg.cobro) if reg is not None and reg.cobro is not None else float(v["pendiente"] or 0)
     if pendiente > 0:
         time.sleep(2)
         recordatorio = MSG_CONTRAENTREGA.format(monto=_monto(pendiente))
@@ -283,7 +286,12 @@ def enviar_guia(id_guia, id_venta=None):
     cobro = f" · contraentrega S/{_monto(pendiente)}" if pendiente > 0 else " · pagado"
     return (f"✅ Guía {g['nro_orden']} (código {g['codigo']}) enviada a {v['nombre_corto']} "
             f"por {'KM' if linea == 'principal' else 'LENTES'} · clave {v['clave_seguridad']}{cobro}. "
-            f"Falta pagar el envío en Shalom.")
+            f"Falta pagar el envío en Shalom"
+            + (f" (S/{float(reg.monto_envio):.2f})." if reg is not None and reg.monto_envio is not None else "."))
+
+
+def _hay_registros(conn):
+    return bool(conn.execute(text("SELECT to_regclass('shalom_registros')")).scalar())
 
 
 def avisar_grupo(conn_grupo_id, texto):
@@ -332,7 +340,7 @@ def procesar_foto(id_guia, foto, grupo_id):
         if nro:
             try:
                 por_registro = conn.execute(text(f"""
-                    SELECT v.id_venta, v.id_cliente, v.fecha_venta, v.clave_seguridad, {PENDIENTE_SQL} AS pendiente,
+                    SELECT v.id_venta, v.id_cliente, v.fecha_venta, v.clave_seguridad, COALESCE(r.cobro, {PENDIENTE_SQL}) AS pendiente,
                            v.total_venta, c.nombre_corto, TRUE AS coincide_dni, TRUE AS coincide_tel
                     FROM shalom_registros r JOIN ventas v ON v.id_venta = r.id_venta JOIN clientes c ON c.id_cliente = v.id_cliente
                     WHERE r.nro_orden = :n AND r.estado = 'registrado'

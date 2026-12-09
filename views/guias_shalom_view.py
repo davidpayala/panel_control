@@ -37,14 +37,27 @@ def _ventas_por_registrar(conn):
     """), conn)
 
 
-def _lanzar(ids):
+def _opciones(vid, base):
+    """Lo que se eligió en el panel para esta venta (tamaño, contraentrega, aéreo); por defecto, lo calculado."""
+    ss = st.session_state
+    contra = ss.get(f"contra_{vid}", bool(base.get("cobro")))
+    monto = ss.get(f"monto_{vid}", float(base.get("cobro") or base.get("productos") or 0))
+    return {"caja": ss.get(f"caja_{vid}", base.get("caja_sugerida")),
+            "cobro": float(monto or 0) if contra else 0.0,
+            "aereo": bool(ss.get(f"aereo_{vid}", False))}
+
+
+def _lanzar(ids, opciones=None):
     """Corre el registro en segundo plano (el navegador tarda ~1 min por venta)."""
     import subprocess, os, sys
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs(os.path.expanduser("~/logs_guias"), exist_ok=True)
     log = open(os.path.expanduser("~/logs_guias/shalom_registro.log"), "a")
-    subprocess.Popen([sys.executable, "-u", os.path.join(raiz, "shalom_registro.py"), "--ventas", ",".join(map(str, ids))],
-                     cwd=raiz, stdout=log, stderr=log, start_new_session=True)
+    import json as _json
+    cmd = [sys.executable, "-u", os.path.join(raiz, "shalom_registro.py"), "--ventas", ",".join(map(str, ids))]
+    if opciones:
+        cmd += ["--opciones", _json.dumps({str(k): v for k, v in opciones.items() if k in ids})]
+    subprocess.Popen(cmd, cwd=raiz, stdout=log, stderr=log, start_new_session=True)
 
 
 def render_registro():
@@ -57,12 +70,14 @@ def render_registro():
             SELECT DISTINCT ON (id_venta) id_venta, estado, detalle, actualizado FROM shalom_registros
             ORDER BY id_venta, id DESC
         """), conn).set_index('id_venta')
-        planes = {}
+        planes, bases, opciones = {}, {}, {}
         for vid in df['id_venta'].tolist():
             try:
-                planes[vid] = sr.plan(conn, int(vid))
+                bases[vid] = sr.plan(conn, int(vid))
+                opciones[vid] = _opciones(vid, bases[vid])
+                planes[vid] = sr.plan(conn, int(vid), opciones[vid])
             except Exception as e:
-                planes[vid] = {"problemas": [str(e)]}
+                bases[vid], opciones[vid], planes[vid] = {}, {}, {"problemas": [str(e)]}
         recientes = pd.read_sql(text("""
             SELECT r.id_venta, c.nombre_corto, r.estado, r.detalle, r.actualizado
             FROM shalom_registros r JOIN ventas v ON v.id_venta = r.id_venta JOIN clientes c ON c.id_cliente = v.id_cliente
@@ -80,38 +95,61 @@ def render_registro():
         listas = [vid for vid, pl in planes.items() if not pl.get("problemas")
                   and not (vid in ultimos.index and ultimos.loc[vid, 'estado'] == 'en_proceso')]
         if listas and st.button("🚀 Registrar en Shalom la venta lista" if len(listas) == 1 else f"🚀 Registrar en Shalom las {len(listas)} ventas listas", type="primary"):
-            _lanzar(listas)
+            _lanzar(listas, opciones)
             st.rerun()
         lista_agencias = [t["nombre"] for t in sr.terminales()]
         for _, row in df.iterrows():
             vid = int(row['id_venta'])
             pl = planes[vid]
             with st.container(border=True):
+                base = bases.get(vid, {})
                 c1, c2 = st.columns([70, 30])
-                cobro = f" · 💰 cobro seguro S/{sr._monto(pl['cobro'])}" if pl.get('cobro') else " · pagado"
-                c1.markdown(f"**{row['nombre_corto']}** · venta {vid} del {row['fecha_venta']:%d/%m}  \n"
-                            f"{pl.get('caja', '?')} · {pl.get('declara', '?').split(' (')[0]}{cobro} · clave {pl.get('clave') or '—'}  \n"
+                c1.markdown(f"**{row['nombre_corto']}** · venta {vid} del {row['fecha_venta']:%d/%m} · "
+                            f"{pl.get('declara', '?').split(' (')[0]} · clave {pl.get('clave') or '—'}  \n"
                             f"Recibe: {pl.get('receptor') or '—'} · DNI {pl.get('dni') or '—'} · cel. {pl.get('telefono') or '—'}  \n"
-                            f"Sede escrita: _{pl.get('sede') or '—'}_ → **{pl.get('destino') or 'sin elegir'}**")
+                            f"Sede escrita: _{pl.get('sede') or '—'}_")
                 if vid in ultimos.index and ultimos.loc[vid, 'estado'] in ('revisar', 'error'):
                     c1.warning(f"Último intento: {ultimos.loc[vid, 'detalle']}")
                 for prob in pl.get("problemas", []):
                     c1.caption(f"⚠️ {prob}")
-                if pl.get("id_direccion") and lista_agencias:
-                    sug = [n for _, n in sr.sugerir_destinos(pl.get('sede') or '', n=6)]
-                    opciones = list(dict.fromkeys(([pl['destino']] if pl.get('destino') else []) + sug + lista_agencias))
-                    elegido = c1.selectbox("Agencia de destino (escribe para buscar):", opciones,
-                                           index=0 if pl.get('destino') else None, placeholder="Elige la agencia...",
-                                           key=f"dest_{vid}")
-                    if elegido and elegido != pl.get('destino'):
-                        with engine.begin() as conn:
-                            conn.execute(text("UPDATE direcciones SET shalom_destino = :d WHERE id_direccion = :i"),
-                                         {"d": elegido, "i": int(pl['id_direccion'])})
-                        st.rerun()
+                if base:
+                    # --- destino (CO = central de la ciudad) y variante aérea ---
+                    if pl.get("id_direccion") and lista_agencias:
+                        sug = [n for _, n in sr.sugerir_destinos(pl.get('sede') or '', n=6)]
+                        opc = list(dict.fromkeys(([pl['destino']] if pl.get('destino') else []) + sug + lista_agencias))
+                        d1, d2 = c1.columns([78, 22])
+                        elegido = d1.selectbox("Agencia de destino (escribe para buscar · «CO» = central de la ciudad):", opc,
+                                               index=0 if pl.get('destino') else None, placeholder="Elige la agencia...",
+                                               key=f"dest_{vid}")
+                        if elegido and elegido != pl.get('destino'):
+                            with engine.begin() as conn:
+                                conn.execute(text("UPDATE direcciones SET shalom_destino = :d WHERE id_direccion = :i"),
+                                             {"d": elegido, "i": int(pl['id_direccion'])})
+                            st.rerun()
+                        d2.write("")
+                        d2.checkbox("✈️ Aéreo", key=f"aereo_{vid}", disabled=not (pl.get('destino') and sr.tiene_aereo(pl['destino'])),
+                                    help="Normalmente va terrestre. Márcalo solo si quieres la opción aérea de esa agencia.")
+                    # --- tamaño del paquete y contraentrega ---
+                    e1, e2, e3 = c1.columns([36, 30, 34])
+                    e1.selectbox("Tamaño del paquete:", sr.CAJAS, index=sr.CAJAS.index(base['caja_sugerida']),
+                                 format_func=lambda c: c.replace("Caja Paquete ", "Paquete ")
+                                 + (" (sugerido)" if c == base['caja_sugerida'] else ""), key=f"caja_{vid}")
+                    contra = e2.toggle("💰 Contraentrega", value=bool(base.get('cobro')), key=f"contra_{vid}",
+                                       help="Activa el cobro seguro de Shalom")
+                    if contra:
+                        e3.number_input("Cobro seguro (S/):", min_value=0.0, step=1.0, key=f"monto_{vid}",
+                                        value=float(base.get('cobro') or base.get('productos') or 0),
+                                        help=f"Productos sin envío: S/{sr._monto(base.get('productos'))}")
+                    if contra != bool(base.get('contraentrega_venta')):
+                        c1.caption("✏️ En la venta figura " + ("pagado" if base.get('contraentrega_venta') is False else "con saldo por cobrar")
+                                   + ". Se registrará como marcaste aquí, y el recordatorio de la guía usará este dato.")
+                    destino_txt = pl.get('destino_final') or 'sin elegir'
+                    c1.markdown(f"→ **{destino_txt}** · {pl.get('caja', '?').replace('Caja Paquete ', 'Paquete ')}"
+                                + (f" · cobro seguro S/{sr._monto(pl['cobro'])}" if pl.get('cobro') else " · sin cobro seguro"))
                 proceso = vid in ultimos.index and ultimos.loc[vid, 'estado'] == 'en_proceso'
                 if c2.button("⏳ Registrando..." if proceso else "📦 Registrar en Shalom", key=f"reg_{vid}",
                              use_container_width=True, disabled=bool(pl.get("problemas")) or proceso):
-                    _lanzar([vid])
+                    _lanzar([vid], {vid: opciones.get(vid)})
                     st.rerun()
                 if c2.button("🙈 No registrar", key=f"omit_{vid}", use_container_width=True,
                              help="La sacas de esta lista (por ejemplo si ya la registraste a mano)"):
@@ -137,7 +175,10 @@ def render_guias():
 
     with engine.connect() as conn:
         df = pd.read_sql(text("""
-            SELECT g.*, c.nombre_corto FROM guias_agencia g LEFT JOIN clientes c ON c.id_cliente = g.id_cliente
+            SELECT g.*, c.nombre_corto,
+                   (SELECT r.monto_envio FROM shalom_registros r WHERE r.nro_orden = g.nro_orden AND r.estado = 'registrado'
+                    ORDER BY r.id DESC LIMIT 1) AS monto_envio
+            FROM guias_agencia g LEFT JOIN clientes c ON c.id_cliente = g.id_cliente
             WHERE g.estado IN ('revisar', 'pendiente') OR (g.estado = 'enviada' AND (NOT g.pagado_shalom OR g.enviado > NOW() - INTERVAL '7 days'))
             ORDER BY g.id DESC
         """), conn)
@@ -204,7 +245,9 @@ def render_guias():
         st.caption("No hay envíos pendientes de pago.")
     for _, g in por_pagar.iterrows():
         c1, c2, c3, c4 = st.columns([30, 25, 20, 25])
-        c1.markdown(f"**{g['nombre_corto'] or ''}**  \n<span style='font-size:12px;color:#777;'>{g['enviado']:%d/%m %H:%M}"
+        c1.markdown(f"**{g['nombre_corto'] or ''}**"
+                    + (f" · 💵 pagar S/{float(g['monto_envio']):.2f}" if pd.notna(g['monto_envio']) else "")
+                    + f"  \n<span style='font-size:12px;color:#777;'>{g['enviado']:%d/%m %H:%M}"
                     f"{' · contraentrega S/' + guias_shalom._monto(g['monto_cobro']) if float(g['monto_cobro'] or 0) > 0 else ''}</span>",
                     unsafe_allow_html=True)
         c2.code(g['nro_orden'] or "", language=None)

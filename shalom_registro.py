@@ -53,6 +53,8 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 
 ORIGEN = "LIMA / LIMA / SAN MARTIN DE PORRES / AV JOSE GRANDA CDRA. 25"
 CAJA_LENTES, CAJA_PELUCAS = "Caja Paquete XXS", "Caja Paquete XS"
+CAJAS = ["Caja Paquete XXS", "Caja Paquete XS", "Caja Paquete S", "Caja Paquete M", "Caja Paquete L"]
+SUFIJO_AEREO = " - AEREO"     # Shalom muestra así la variante aérea de las agencias que la tienen
 DECLARA_LENTES, DECLARA_PELUCAS = "Cosméticos / Bisutería (Uso personal)", "Ropa (Uso personal)"
 
 PENDIENTE_SQL = ("COALESCE(CASE WHEN TRIM(v.pendiente_pago::text) ~ '^-?[0-9]+([.][0-9]+)?$' "
@@ -86,6 +88,8 @@ def asegurar_tablas():
         """))
         conn.execute(text("CREATE INDEX IF NOT EXISTS idx_shalom_registros_venta ON shalom_registros (id_venta)"))
         conn.execute(text("ALTER TABLE direcciones ADD COLUMN IF NOT EXISTS shalom_destino TEXT"))
+        conn.execute(text("ALTER TABLE shalom_registros ADD COLUMN IF NOT EXISTS monto_envio NUMERIC"))
+        conn.execute(text("ALTER TABLE shalom_registros ADD COLUMN IF NOT EXISTS aereo BOOLEAN DEFAULT FALSE"))
 
 
 def datos_venta(conn, id_venta):
@@ -121,7 +125,8 @@ def _norm(s):
 
 
 def _tokens(s):
-    return [w for w in _norm(s).split() if w not in _STOP and len(w) > 1]
+    # «CO» es la central de la ciudad (Centro de Operaciones); «central» se trata igual
+    return ["co" if w in ("central", "centro") else w for w in _norm(s).split() if w not in _STOP and len(w) > 1]
 
 
 def terminales():
@@ -137,11 +142,16 @@ def terminales():
 
 def guardar_terminales(mapa):
     lista = [{"nombre": t.get("nombre"), "lugar": t.get("lugar"), "direccion": t.get("direccion"),
-              "zona": t.get("zona"), "provincia": t.get("provincia"), "departamento": t.get("departamento")}
+              "zona": t.get("zona"), "provincia": t.get("provincia"), "departamento": t.get("departamento"),
+              "aereo": bool(t.get("ter_aereo"))}
              for t in mapa if t.get("destino") == 1 and t.get("nombre")]
     with open(TERMINALES_CACHE, "w") as f:
         json.dump({"t": time.time(), "lista": lista}, f, ensure_ascii=False)
     return lista
+
+
+def tiene_aereo(nombre, lista=None):
+    return any(t["nombre"] == nombre and t.get("aereo") for t in (lista if lista is not None else terminales()))
 
 
 def sugerir_destinos(sede, lista=None, n=8):
@@ -150,23 +160,30 @@ def sugerir_destinos(sede, lista=None, n=8):
     q = _tokens(sede)
     res = []
     for t in lista:
-        nom = set(_tokens(t["nombre"]))
+        partes = t["nombre"].split(" / ")
+        nom = set(_tokens(" ".join(partes[1:])))           # provincia / distrito / lugar
+        dep = set(_tokens(partes[0])) if partes else set()  # el departamento pesa menos (lo comparten muchas)
         resto = set(_tokens(f"{t.get('lugar') or ''} {t.get('direccion') or ''} {t.get('zona') or ''}"))
-        sc = sum(3 if w in nom else (1 if w in resto else 0) for w in q)
+        sc = sum(3 if w in nom else (1 if (w in dep or w in resto) else 0) for w in q)
         if sc:
             res.append((sc, t["nombre"]))
     return sorted(res, key=lambda x: (-x[0], x[1]))[:n]
 
 
 def destino_seguro(sede, lista=None):
-    """Nombre de la agencia si hay un ganador claro; None si hay dudas."""
+    """Nombre de la agencia si hay un ganador claro; None si hay dudas (se elige en el panel).
+    Gana sola si saca 2+ puntos de ventaja y alguna palabra de la sede está en el nombre propio de la agencia
+    (la última parte, ej. «MAZUKO», «AV VIGIL»), o si es la única que coincide."""
     sug = sugerir_destinos(sede, lista, n=2)
     if not sug:
         return None
-    if sug[0][0] >= 6 and (len(sug) == 1 or sug[0][0] - sug[1][0] >= 3):
-        return sug[0][1]
-    if len(sug) == 1 and sug[0][0] >= 3:      # una sola agencia coincide (ej. «Oficina Vigil» → AV VIGIL)
-        return sug[0][1]
+    top, nombre = sug[0]
+    lugar = set(_tokens(nombre.split(" / ")[-1]))
+    en_lugar = any(w in lugar for w in _tokens(sede))
+    if len(sug) == 1:
+        return nombre if top >= 3 and en_lugar else None
+    if top >= 3 and top - sug[1][0] >= 2 and en_lugar:
+        return nombre
     return None
 
 
@@ -178,7 +195,9 @@ def _monto(x):
     return f"{x:.0f}" if abs(x - round(x)) < 0.005 else f"{x:.2f}"
 
 
-def plan(conn, id_venta):
+def plan(conn, id_venta, opciones=None):
+    """opciones (desde el panel): {"caja": ..., "cobro": monto o 0, "aereo": bool} — corrigen lo calculado."""
+    opciones = opciones or {}
     v, d, items = datos_venta(conn, id_venta)
     problemas = []
     if v["anulado"]:
@@ -206,12 +225,23 @@ def plan(conn, id_venta):
     destino = d.get("shalom_destino") or destino_seguro(d.get("sede_entrega") or "")
     if not destino:
         problemas.append(f"elige la agencia de destino para «{d.get('sede_entrega') or '—'}»")
+    caja = CAJA_PELUCAS if peluca else CAJA_LENTES
+    if opciones.get("caja") in CAJAS:
+        caja = opciones["caja"]
+    if "cobro" in opciones:
+        cobro = round(max(float(opciones["cobro"] or 0), 0), 2)
+    aereo = bool(opciones.get("aereo"))
+    if aereo and destino and not tiene_aereo(destino):
+        problemas.append("esa agencia no tiene envío aéreo")
     return {
         "id_venta": v["id_venta"], "id_cliente": v["id_cliente"], "id_direccion": d.get("id_direccion"),
         "cliente": v["nombre_corto"], "receptor": (d.get("nombre_receptor") or v["nombre_corto"] or "").strip(),
         "dni": dni, "telefono": tel, "clave": clave, "sede": d.get("sede_entrega"), "destino": destino,
-        "caja": CAJA_PELUCAS if peluca else CAJA_LENTES, "declara": DECLARA_PELUCAS if peluca else DECLARA_LENTES,
-        "cobro": cobro, "problemas": problemas,
+        "caja": caja, "caja_sugerida": CAJA_PELUCAS if peluca else CAJA_LENTES,
+        "declara": DECLARA_PELUCAS if peluca else DECLARA_LENTES,
+        "cobro": cobro, "contraentrega_venta": pendiente > 0, "productos": round(productos, 2),
+        "aereo": aereo, "destino_final": (destino + SUFIJO_AEREO) if (destino and aereo) else destino,
+        "problemas": problemas,
     }
 
 
@@ -300,7 +330,8 @@ class Shalom:
         esp = lambda t: re.sub(r"\s+", " ", t or "").strip()
         # el buscador de Shalom compara texto literal (y algunos nombres tienen dobles espacios):
         # se busca por la palabra más larga del final del nombre y luego se elige la opción exacta
-        busqueda = max(re.findall(r"[^\s/.,()-]+", nombre.split(" / ")[-1]) or [nombre], key=len)
+        base = nombre[:-len(SUFIJO_AEREO)] if nombre.endswith(SUFIJO_AEREO) else nombre
+        busqueda = max(re.findall(r"[^\s/.,()-]+", base.split(" / ")[-1]) or [base], key=len)
         self._combo(placeholder).click()
         self.p.wait_for_timeout(700)
         self.p.keyboard.type(busqueda, delay=40)
@@ -344,7 +375,8 @@ class Shalom:
         self.continuar()
         # 3. origen / destino
         self.elegir("Origen", ORIGEN)
-        self.elegir("Destino", pl["destino"])
+        self.elegir("Destino", pl["destino_final"])
+        self.foto(f"venta_{pl['id_venta']}_destino")
         cuerpo = p.locator("body").inner_text()
         if pl["caja"] + " (" not in cuerpo:
             raise Revisar(f"la estimación no muestra «{pl['caja']}»")
@@ -368,8 +400,9 @@ class Shalom:
         if encontrado:
             nombre_ok = sum(_iniciales_ok(encontrado.get(k) or "", pl["receptor"])
                             for k in ("first_name_masked", "last_name_masked", "surname_masked"))
-            tel_ok = (encontrado.get("phone_masked") or "").strip("*")[-3:] == pl["telefono"][-3:]
-            if nombre_ok < 2 and not (nombre_ok >= 1 and tel_ok):
+            # se corrobora por el nombre; el celular registrado en Shalom puede ser otro y no importa
+            necesarias = min(2, len(_norm(pl["receptor"]).split()) or 1)
+            if nombre_ok < necesarias:
                 raise Revisar(f"el DNI {pl['dni']} en Shalom es «{encontrado.get('first_name_masked')} "
                               f"{encontrado.get('last_name_masked')}» y no parece «{pl['receptor']}»")
             detalle_dest = (f"destinatario ya registrado en Shalom ({encontrado.get('first_name_masked')} "
@@ -394,6 +427,7 @@ class Shalom:
                 raise Revisar(f"el monto del cobro seguro quedó «{campo.input_value()}»")
         elif p.locator("#is_collection_service").is_checked():
             self._interruptor("not_collection_service")
+        self.foto(f"venta_{pl['id_venta']}_cobro")
         self.continuar(4000)
         # 7. declaración jurada y clave
         p.select_option("#declaracion_jurada_tipo", label=pl["declara"])
@@ -426,19 +460,23 @@ class Shalom:
             rotulo_ok = bool(ruta and os.path.getsize(ruta) > 5000)
         except Exception:
             pass
-        codigo = self.codigo_de(nro)
-        return {"registro": registro, "nro_orden": nro, "codigo": codigo, "rotulo_ok": rotulo_ok, "detalle": detalle_dest}
+        codigo, monto = self.codigo_de(nro)
+        return {"registro": registro, "nro_orden": nro, "codigo": codigo, "monto_envio": monto,
+                "rotulo_ok": rotulo_ok, "detalle": detalle_dest}
 
     def codigo_de(self, nro):
-        """El código (ej. 7WDH) se lee de Operaciones → Envíos pendientes."""
+        """(código, monto a pagar del envío) leídos de Operaciones → Envíos pendientes. Ej. ('7WDH', 8.0)."""
         p = self.p
         try:
             p.goto(f"{URL}/enviospendientes/list", timeout=90000)
             p.wait_for_timeout(5000)
-            m = re.search(rf"{nro}\s*\n?\s*Cód:\s*([A-Z0-9]+)", p.locator("body").inner_text())
-            return m.group(1) if m else None
+            cuerpo = p.locator("body").inner_text()
+            m = re.search(rf"{nro}\s*\n?\s*Cód:\s*([A-Z0-9]+)(.*?)S/\s*([0-9]+(?:[.,][0-9]+)?)", cuerpo, re.S)
+            if not m:
+                return None, None
+            return m.group(1), float(m.group(3).replace(",", "."))
         except Exception:
-            return None
+            return None, None
 
     def _nombre_sunat(self, pl):
         """(nombres, apellido paterno, apellido materno) del DNI según SUNAT."""
@@ -466,25 +504,26 @@ class Shalom:
 # ==========================================
 # Proceso
 # ==========================================
-def registrar_venta(id_venta, simular=False):
+def registrar_venta(id_venta, simular=False, opciones=None):
     asegurar_tablas()
     with engine.connect() as conn:
         ya = conn.execute(text("SELECT registro FROM shalom_registros WHERE id_venta = :v AND estado = 'registrado'"),
                           {"v": id_venta}).scalar()
-        pl = plan(conn, id_venta)
+        pl = plan(conn, id_venta, opciones)
     if ya and not simular:
         return {"estado": "registrado", "detalle": f"ya estaba registrada ({ya})"}
     with engine.begin() as conn:
-        id_reg = conn.execute(text("""INSERT INTO shalom_registros (id_venta, estado, destino, caja, cobro)
-                                      VALUES (:v, 'en_proceso', :d, :c, :m) RETURNING id"""),
-                              {"v": id_venta, "d": pl["destino"], "c": pl["caja"], "m": pl["cobro"]}).scalar()
+        id_reg = conn.execute(text("""INSERT INTO shalom_registros (id_venta, estado, destino, caja, cobro, aereo)
+                                      VALUES (:v, 'en_proceso', :d, :c, :m, :a) RETURNING id"""),
+                              {"v": id_venta, "d": pl["destino_final"], "c": pl["caja"], "m": pl["cobro"],
+                               "a": pl["aereo"]}).scalar()
 
     def fin(estado, detalle, **campos):
         with engine.begin() as conn:
             conn.execute(text("""UPDATE shalom_registros SET estado = :e, detalle = :det, nro_orden = :n, codigo = :c,
-                                 registro = :r, actualizado = NOW() WHERE id = :i"""),
+                                 registro = :r, monto_envio = :me, actualizado = NOW() WHERE id = :i"""),
                          {"e": estado, "det": detalle, "n": campos.get("nro_orden"), "c": campos.get("codigo"),
-                          "r": campos.get("registro"), "i": id_reg})
+                          "r": campos.get("registro"), "me": campos.get("monto_envio"), "i": id_reg})
             conn.execute(text("UPDATE sync_estado SET version = version + 1 WHERE id = 1"))
         print(f"[shalom] venta {id_venta}: {estado} · {detalle}")
         return {"estado": estado, "detalle": detalle, **campos}
@@ -514,19 +553,35 @@ def registrar_venta(id_venta, simular=False):
     if r.get("simulado"):
         return fin("simulado", "llegó hasta antes de registrar · " + r["detalle"])
     cobro = f" · cobro seguro S/{_monto(pl['cobro'])}" if pl["cobro"] > 0 else ""
-    detalle = (f"{r['registro']} · código {r.get('codigo') or '?'} · {pl['caja']} → {pl['destino']}{cobro} · {r['detalle']}"
+    pagar = f" · envío a pagar S/{r['monto_envio']:.2f}" if r.get("monto_envio") is not None else ""
+    detalle = (f"{r['registro']} · código {r.get('codigo') or '?'} · {pl['caja']} → {pl['destino_final']}{pagar}{cobro} · {r['detalle']}"
                + ("" if r["rotulo_ok"] else " · ⚠️ no se pudo comprobar la descarga del rótulo"))
     if pl.get("id_direccion"):
         with engine.begin() as conn:     # la agencia elegida queda recordada para el cliente
             conn.execute(text("UPDATE direcciones SET shalom_destino = :d WHERE id_direccion = :i"),
                          {"d": pl["destino"], "i": pl["id_direccion"]})
-    return fin("registrado", detalle, nro_orden=r["nro_orden"], codigo=r.get("codigo"), registro=r["registro"])
+    aviso = (f"📦 Registrado en Shalom: {pl['cliente']} → {pl['destino_final'].split(' / ')[-1]}\n"
+             f"N° orden {r['nro_orden']} · código {r.get('codigo') or '?'} · {pl['caja'].replace('Caja Paquete ', 'Paquete ')}\n"
+             f"💵 Envío a pagar: {'S/' + format(r['monto_envio'], '.2f') if r.get('monto_envio') is not None else '¿? (revisa en Shalom)'}"
+             + (f"\n💰 Cobro seguro: S/{_monto(pl['cobro'])}" if pl["cobro"] > 0 else "")
+             + f"\n🔐 Clave {pl['clave']}" + ("" if r["rotulo_ok"] else "\n⚠️ No pude comprobar la descarga del rótulo"))
+    try:
+        import guias_shalom
+        with engine.connect() as conn:
+            gid = guias_shalom.grupo_guias(conn)
+        if gid:
+            guias_shalom.avisar_grupo(gid, aviso)
+    except Exception as e:
+        print(f"[shalom] no se pudo avisar en el grupo: {e}")
+    return fin("registrado", detalle, nro_orden=r["nro_orden"], codigo=r.get("codigo"), registro=r["registro"],
+               monto_envio=r.get("monto_envio"))
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--venta", type=int)
     ap.add_argument("--ventas", help="varias ventas separadas por comas, una tras otra")
+    ap.add_argument("--opciones", help='JSON {"id_venta": {"caja": ..., "cobro": ..., "aereo": ...}} (lo manda el panel)')
     ap.add_argument("--simular", action="store_true")
     ap.add_argument("--plan", type=int)
     a = ap.parse_args()
@@ -536,7 +591,9 @@ if __name__ == "__main__":
             print(json.dumps(plan(conn, a.plan), ensure_ascii=False, indent=2, default=str))
     elif a.venta or a.ventas:
         ids = [a.venta] if a.venta else [int(x) for x in a.ventas.split(",") if x.strip()]
+        opciones = json.loads(a.opciones) if a.opciones else {}
         for vid in ids:
-            print(json.dumps(registrar_venta(vid, simular=a.simular), ensure_ascii=False, default=str), flush=True)
+            print(json.dumps(registrar_venta(vid, simular=a.simular, opciones=opciones.get(str(vid))),
+                             ensure_ascii=False, default=str), flush=True)
     else:
         ap.print_help()
