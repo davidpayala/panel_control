@@ -109,7 +109,7 @@ def asegurar_tablas():
 
 def datos_venta(conn, id_venta):
     v = conn.execute(text(f"""
-        SELECT v.id_venta, v.id_cliente, v.clave_seguridad, v.total_venta, COALESCE(v.costo_envio, 0) AS costo_envio,
+        SELECT v.id_venta, v.id_cliente, v.clave_seguridad, v.total_venta, COALESCE(v.costo_envio, 0) AS costo_envio, v.nota,
                {PENDIENTE_SQL} AS pendiente, v.tipo_envio, v.anulado, c.nombre_corto, c.nombre, c.apellido
         FROM ventas v JOIN clientes c ON c.id_cliente = v.id_cliente WHERE v.id_venta = :v
     """), {"v": id_venta}).mappings().fetchone()
@@ -324,6 +324,11 @@ def plan(conn, id_venta, opciones=None):
     productos = sum(float(i["subtotal"] or 0) for i in items)
     pendiente = float(v["pendiente"] or 0)
     cobro = round(min(pendiente, productos), 2) if pendiente > 0 else 0.0
+    nota = str(v.get("nota") or "")
+    web_shalom = nota.startswith("Web #") and "shalom" in nota.lower()
+    if web_shalom and "contraentrega" not in nota.lower():
+        cobro = 0.0       # en la web, Shalom normal/express/aéreo se pagan por adelantado (no es contraentrega)
+    aereo_web = web_shalom and "aéreo" in nota.lower()
     habitual = d.get("shalom_destino")
     destino = habitual or destino_seguro(d.get("sede_entrega") or "")
     temporal = None
@@ -339,7 +344,7 @@ def plan(conn, id_venta, opciones=None):
         caja = opciones["caja"]
     if "cobro" in opciones:
         cobro = round(max(float(opciones["cobro"] or 0), 0), 2)
-    aereo = bool(opciones.get("aereo"))
+    aereo = bool(opciones["aereo"]) if "aereo" in opciones else aereo_web
     if aereo and destino and not tiene_aereo(destino):
         problemas.append("esa agencia no tiene envío aéreo")
     return {
@@ -348,7 +353,8 @@ def plan(conn, id_venta, opciones=None):
         "dni": dni, "telefono": tel, "clave": clave, "sede": d.get("sede_entrega"), "destino": destino,
         "caja": caja, "caja_sugerida": CAJA_PELUCAS if peluca else CAJA_LENTES,
         "declara": DECLARA_PELUCAS if peluca else DECLARA_LENTES,
-        "cobro": cobro, "contraentrega_venta": pendiente > 0, "productos": round(productos, 2),
+        "cobro": cobro, "contraentrega_venta": pendiente > 0 and cobro > 0, "productos": round(productos, 2),
+        "aereo_web": aereo_web,
         "origen": opciones.get("origen") or ORIGEN,
         "destino_confirmado": bool(habitual),
         "destino_habitual": habitual, "destino_temporal": temporal,
@@ -697,6 +703,26 @@ def registrar_venta(id_venta, simular=False, opciones=None):
                monto_envio=r.get("monto_envio"))
 
 
+def publicar_agencias_web():
+    """Publica en kmlentes.pe la lista de agencias Shalom de destino (la usa el checkout para elegir la agencia)."""
+    import requests
+    with engine.connect() as conn:
+        filas = conn.execute(text("""
+            SELECT ter_id, departamento, provincia, distrito, lugar, direccion, horario, aereo, nombre
+            FROM shalom_agencias WHERE activo AND es_destino ORDER BY departamento, provincia, distrito, lugar
+        """)).mappings().fetchall()
+    lim = lambda x: " ".join(str(x or "").split())
+    agencias = [{"i": f["ter_id"], "d": lim(f["departamento"]), "p": lim(f["provincia"]), "t": lim(f["distrito"]),
+                 "l": lim(f["lugar"]), "a": lim(f["direccion"]).title().replace(" De ", " de ").replace(" Del ", " del ")
+                 .replace(" La ", " la ").replace(" Y ", " y "), "h": lim(f["horario"]), "x": 1 if f["aereo"] else 0,
+                 "n": f["nombre"]} for f in filas]
+    r = requests.post(f"{os.getenv('WOO_URL', 'https://kmlentes.pe').rstrip('/')}/wp-json/km/v1/agencias-shalom",
+                      json={"agencias": agencias}, auth=(os.getenv("WP_USER"), os.getenv("WP_APP_PASSWORD")), timeout=90)
+    r.raise_for_status()
+    print(f"[shalom] agencias publicadas en la web: {r.json()}")
+    return r.json()
+
+
 def actualizar_agencias():
     """Vuelve a leer todas las agencias de Shalom (cron mensual). Avisa en el grupo si hay cambios que importen."""
     asegurar_tablas()
@@ -720,6 +746,10 @@ def actualizar_agencias():
     if len(mapa) < 100:      # respuesta incompleta: no se toca la lista para no «cerrar» agencias por error
         raise RuntimeError(f"Shalom devolvió solo {len(mapa)} agencias; no se actualizó la lista")
     nuevas, cerradas, total = guardar_agencias(mapa)
+    try:
+        publicar_agencias_web()
+    except Exception as e:
+        print(f"[shalom] no se pudo publicar la lista en la web: {e}")
     with engine.connect() as conn:
         afectados = conn.execute(text("""
             SELECT c.nombre_corto, d.shalom_destino FROM direcciones d JOIN clientes c ON c.id_cliente = d.id_cliente
@@ -753,10 +783,13 @@ if __name__ == "__main__":
     ap.add_argument("--simular", action="store_true")
     ap.add_argument("--plan", type=int)
     ap.add_argument("--actualizar-agencias", action="store_true", help="relee todas las agencias de Shalom (cron mensual)")
+    ap.add_argument("--publicar-web", action="store_true", help="publica la lista de agencias en kmlentes.pe")
     a = ap.parse_args()
     asegurar_tablas()
     if a.actualizar_agencias:
         actualizar_agencias()
+    elif a.publicar_web:
+        publicar_agencias_web()
     elif a.plan:
         with engine.connect() as conn:
             print(json.dumps(plan(conn, a.plan), ensure_ascii=False, indent=2, default=str))

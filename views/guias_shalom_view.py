@@ -44,7 +44,7 @@ def _opciones(vid, base):
     monto = ss.get(f"monto_{vid}", float(base.get("cobro") or base.get("productos") or 0))
     return {"caja": ss.get(f"caja_{vid}", base.get("caja_sugerida")),
             "cobro": float(monto or 0) if contra else 0.0,
-            "aereo": bool(ss.get(f"aereo_{vid}", False)),
+            "aereo": bool(ss.get(f"aereo_{vid}", base.get("aereo_web", False))),
             "origen": ss.get(f"origen_{vid}"),
             "destino": ss.get(f"dest_tmp_{vid}")}
 
@@ -191,7 +191,8 @@ def render_registro():
                                              {"d": nueva['nombre'], "s": agencia_shalom.sede_texto(nueva), "i": int(pl['id_direccion'])})
                             st.rerun()
                         d2.write("")
-                        d2.checkbox("✈️ Aéreo", key=f"aereo_{vid}", disabled=not (a_dest and a_dest.get('aereo')),
+                        d2.checkbox("✈️ Aéreo", key=f"aereo_{vid}", value=bool(base.get('aereo_web')),
+                                    disabled=not (a_dest and a_dest.get('aereo')),
                                     help="Normalmente va terrestre. Márcalo solo si quieres la opción aérea de esa agencia.")
                     origenes = agencia_shalom.agencias(origen=True)
                     if origenes:

@@ -276,6 +276,7 @@ def registrar(pedido, w):
     dni = re.sub(r"[^0-9A-Za-z]", "", meta(pedido, "_wc_other/km/dni"))
     gps = meta(pedido, "_wc_other/km/gps")
     agencia = meta(pedido, "_wc_other/km/agencia")
+    shalom_exacta = meta(pedido, "_km_shalom_agencia") or None   # agencia elegida de la lista en el checkout
     condicion = meta(pedido, "_km_condicion_pago")
     nombre, apellido = (b.get("first_name") or "").strip(), (b.get("last_name") or "").strip()
     clave, titulo_envio = clave_envio(pedido)
@@ -298,12 +299,14 @@ def registrar(pedido, w):
         conn.execute(text("UPDATE Direcciones SET es_principal = FALSE WHERE id_cliente = :id"), {"id": idc})
         conn.execute(text("""
             INSERT INTO Direcciones (id_cliente, tipo_envio, nombre_receptor, telefono_receptor, direccion_texto, distrito,
-                                     referencia, gps_link, dni_receptor, agencia_nombre, sede_entrega, observacion, activo, es_principal)
-            VALUES (:id, :tipo, :nom, :tel, :dir, :dist, :ref, :gps, :dni, :age, :sede, :obs, TRUE, TRUE)"""), {
+                                     referencia, gps_link, dni_receptor, agencia_nombre, sede_entrega, observacion, activo, es_principal,
+                                     shalom_destino)
+            VALUES (:id, :tipo, :nom, :tel, :dir, :dist, :ref, :gps, :dni, :age, :sede, :obs, TRUE, TRUE, :sd)"""), {
             "id": idc, "tipo": "AGENCIA" if es_agencia else "MOTO", "nom": f"{nombre} {apellido}".strip(),
             "tel": tel_n["corto"], "dir": None if es_agencia else direccion, "dist": distrito,
             "ref": pedido.get("customer_note") or None, "gps": gps or None, "dni": dni or None,
-            "age": (envio_corto.split(" ")[0] if es_agencia else None), "sede": agencia or None,
+            "age": (envio_corto.split(" ")[0] if es_agencia else None), "sede": (agencia or "")[:100] or None,
+            "sd": shalom_exacta if es_agencia else None,
             "obs": f"Web #{idp}" + (f" | Otro celular: {tel2}" if tel2 else "")})
 
         destino = (f"{agencia} ({distrito})" if es_agencia else f"{direccion} - {distrito}")

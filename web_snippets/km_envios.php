@@ -27,6 +27,8 @@ function km_env_express_abierto() {
 add_filter( 'woocommerce_cart_shipping_packages', function ( $packages ) {
 	foreach ( $packages as $i => $pkg ) {
 		$packages[ $i ]['km_express_abierto'] = km_env_express_abierto() ? 'si' : 'no';
+		$ag = km_env_shalom_elegida();
+		$packages[ $i ]['km_shalom_aereo'] = ( $ag && ! empty( $ag['x'] ) ) ? 'si' : 'no';
 	}
 	return $packages;
 } );
@@ -59,7 +61,7 @@ function km_env_descripcion( $clave, $lente, $nota_distrito ) {
 		case 'shalom_express':
 			return 'Pedidos hasta las 5 pm. Pagas el envío y los productos por adelantado y lo enviamos hoy mismo.';
 		case 'shalom_avion':
-			return 'Pedidos hasta las 5 pm. Pagas el envío y los productos por adelantado y sale hoy por avión, solo si Shalom tiene envío aéreo a tu ciudad (te lo confirmamos por WhatsApp).';
+			return 'Pedidos hasta las 5 pm. Tu agencia recibe envíos aéreos: pagas el envío y los productos por adelantado y sale hoy por avión.';
 		default:
 			return 'Pagas los productos y el envío por adelantado. Sale mañana; lo que tarde en llegar depende de la agencia.';
 	}
@@ -149,6 +151,9 @@ add_action( 'woocommerce_shipping_init', function () {
 				if ( 'shalom_avion' === $clave && ( $lima || 'LIPO' === $estado ) ) {
 					continue; // No hay vuelo a Lima.
 				}
+				if ( 'shalom_avion' === $clave && ( ! isset( $package['km_shalom_aereo'] ) || 'si' !== $package['km_shalom_aereo'] ) ) {
+					continue; // Solo si la agencia Shalom elegida recibe envíos aéreos.
+				}
 				$this->add_rate( array(
 					'id'        => 'km_envio:' . $clave,
 					'label'     => $lente ? $t[0] : $t[1],
@@ -199,6 +204,18 @@ add_filter( 'woocommerce_get_country_locale', function ( $locale ) {
 function km_env_es_agencia( $clave ) {
 	return in_array( $clave, array( 'shalom', 'shalom_contra', 'shalom_express', 'shalom_avion', 'olva', 'plaza_norte', 'otra_agencia' ), true );
 }
+function km_env_es_shalom( $clave ) {
+	return 0 === strpos( (string) $clave, 'shalom' );
+}
+function km_env_ids_otras_agencias() {
+	$ids = array();
+	foreach ( array_keys( km_env_tarifas() ) as $clave ) {
+		if ( km_env_es_agencia( $clave ) && ! km_env_es_shalom( $clave ) ) {
+			$ids[] = 'km_envio:' . $clave;
+		}
+	}
+	return $ids;
+}
 function km_env_ids_agencia() {
 	$ids = array();
 	foreach ( array_keys( km_env_tarifas() ) as $clave ) {
@@ -232,6 +249,10 @@ add_action( 'woocommerce_init', function () {
 			),
 		),
 	);
+	$con_otra = array( 'type' => 'object', 'properties' => array( 'cart' => array( 'properties' => array(
+		'shipping_rates' => array( 'contains' => array( 'enum' => km_env_ids_otras_agencias() ) ) ) ) ) );
+	$sin_otra = array( 'type' => 'object', 'properties' => array( 'cart' => array( 'properties' => array(
+		'shipping_rates' => array( 'not' => array( 'contains' => array( 'enum' => km_env_ids_otras_agencias() ) ) ) ) ) ) );
 	$ids_lima = array( 'km_envio:lima_dia', 'km_envio:lima_express' );
 	$con_lima = array(
 		'type'       => 'object',
@@ -280,8 +301,8 @@ add_action( 'woocommerce_init', function () {
 		'label'    => 'Nombre y dirección de la agencia de destino',
 		'location' => 'order',
 		'type'     => 'text',
-		'required' => $con_agencia,
-		'hidden'   => $sin_agencia,
+		'required' => $con_otra,   // En Shalom la agencia se elige de la lista (ver «Agencias Shalom» abajo).
+		'hidden'   => $sin_otra,
 	) );
 	woocommerce_register_additional_checkout_field( array(
 		'id'                => 'km/dni',
@@ -298,6 +319,115 @@ add_action( 'woocommerce_init', function () {
 		},
 	) );
 } );
+
+/* ---------- Agencias Shalom (lista que publica el panel; se actualiza el día 1 de cada mes) ----------
+   Cada agencia: i = id en Shalom, d/p/t = departamento/provincia/distrito, l = nombre de la agencia, a = dirección,
+   h = horario, x = 1 si recibe envíos aéreos, n = nombre exacto en Shalom (lo usa el panel para registrar el envío). */
+function km_env_agencias_shalom() {
+	$lista = get_option( 'km_agencias_shalom', array() );
+	return is_array( $lista ) ? $lista : array();
+}
+function km_env_agencia_por_id( $id ) {
+	foreach ( km_env_agencias_shalom() as $a ) {
+		if ( (int) $a['i'] === (int) $id ) {
+			return $a;
+		}
+	}
+	return null;
+}
+function km_env_shalom_elegida() {
+	if ( ! function_exists( 'WC' ) || ! WC()->session ) {
+		return null;
+	}
+	$id = (int) WC()->session->get( 'km_shalom_id' );
+	return $id ? km_env_agencia_por_id( $id ) : null;
+}
+function km_env_texto_agencia( $a ) {
+	return $a['l'] . ' — ' . $a['a'] . ' (' . $a['t'] . ', ' . $a['p'] . ', ' . $a['d'] . ')';
+}
+add_action( 'rest_api_init', function () {
+	register_rest_route( 'km/v1', '/agencias-shalom', array(
+		'methods'             => 'POST',
+		'permission_callback' => function () { return current_user_can( 'manage_woocommerce' ); },
+		'callback'            => function ( WP_REST_Request $r ) {
+			$lista = array();
+			foreach ( (array) $r->get_param( 'agencias' ) as $a ) {
+				if ( empty( $a['i'] ) || empty( $a['n'] ) ) {
+					continue;
+				}
+				$lista[] = array(
+					'i' => (int) $a['i'], 'd' => sanitize_text_field( $a['d'] ), 'p' => sanitize_text_field( $a['p'] ),
+					't' => sanitize_text_field( $a['t'] ), 'l' => sanitize_text_field( $a['l'] ), 'a' => sanitize_text_field( $a['a'] ),
+					'h' => sanitize_text_field( isset( $a['h'] ) ? $a['h'] : '' ), 'x' => empty( $a['x'] ) ? 0 : 1,
+					'n' => sanitize_text_field( $a['n'] ),
+				);
+			}
+			if ( count( $lista ) < 100 ) {
+				return new WP_Error( 'km_pocas', 'Lista incompleta: no se actualizó', array( 'status' => 400 ) );
+			}
+			update_option( 'km_agencias_shalom', $lista, false );
+			return array( 'ok' => true, 'agencias' => count( $lista ) );
+		},
+	) );
+} );
+/* El checkout guarda la agencia elegida en la sesión (así se recalculan las opciones y aparece o no el envío aéreo). */
+add_action( 'woocommerce_blocks_loaded', function () {
+	if ( ! function_exists( 'woocommerce_store_api_register_update_callback' ) ) {
+		return;
+	}
+	woocommerce_store_api_register_update_callback( array(
+		'namespace' => 'km-shalom',
+		'callback'  => function ( $data ) {
+			$id = isset( $data['id'] ) ? absint( $data['id'] ) : 0;
+			WC()->session->set( 'km_shalom_id', ( $id && km_env_agencia_por_id( $id ) ) ? $id : 0 );
+		},
+	) );
+} );
+/* Al confirmar: con Shalom es obligatorio elegir la agencia de la lista; el aéreo solo si la agencia lo tiene. */
+add_action( 'woocommerce_store_api_checkout_update_order_from_request', function ( $order, $request ) {
+	$clave = '';
+	foreach ( (array) WC()->session->get( 'chosen_shipping_methods', array() ) as $m ) {
+		if ( 0 === strpos( (string) $m, 'km_envio:' ) ) {
+			$clave = substr( $m, 9 );
+		}
+	}
+	if ( ! km_env_es_shalom( $clave ) ) {
+		return;
+	}
+	$ag = km_env_shalom_elegida();
+	if ( ! $ag ) {
+		throw new \Automattic\WooCommerce\StoreApi\Exceptions\RouteException( 'km_agencia', 'Elige tu agencia Shalom de destino (provincia, distrito y agencia) en la sección de envío.', 400 );
+	}
+	if ( 'shalom_avion' === $clave && empty( $ag['x'] ) ) {
+		throw new \Automattic\WooCommerce\StoreApi\Exceptions\RouteException( 'km_aereo', 'La agencia elegida no recibe envíos aéreos: elige otra opción de envío.', 400 );
+	}
+	$order->update_meta_data( '_km_shalom_agencia', $ag['n'] );
+	$order->update_meta_data( '_km_shalom_aereo', $ag['x'] ? 'si' : 'no' );
+	$order->update_meta_data( '_wc_other/km/agencia', km_env_texto_agencia( $ag ) );
+}, 10, 2 );
+/* Por si los campos adicionales se guardan después: se vuelve a escribir la agencia elegida. */
+add_action( 'woocommerce_store_api_checkout_order_processed', function ( $order ) {
+	$n = $order->get_meta( '_km_shalom_agencia' );
+	if ( ! $n ) {
+		return;
+	}
+	foreach ( km_env_agencias_shalom() as $a ) {
+		if ( $a['n'] === $n ) {
+			$order->update_meta_data( '_wc_other/km/agencia', km_env_texto_agencia( $a ) );
+			$order->save();
+			break;
+		}
+	}
+	if ( WC()->session ) {
+		WC()->session->set( 'km_shalom_id', 0 );
+	}
+}, 5 );
+add_action( 'woocommerce_admin_order_data_after_shipping_address', function ( $order ) {
+	$t = $order->get_meta( '_wc_other/km/agencia' );
+	if ( $order->get_meta( '_km_shalom_agencia' ) && $t ) {
+		echo '<p><strong>Agencia Shalom:</strong><br>' . esc_html( $t ) . '</p>';
+	}
+}, 5 );
 
 /* ---------- Condición de pago del pedido ---------- */
 function km_env_clave_pedido( $order ) {
@@ -505,7 +635,19 @@ add_action( 'wp_head', function () {
 .wc-block-components-radio-control__option:has(input[value="km_envio:lima_express"]) .wc-block-components-radio-control__secondary-label::after{content:"Taxi al recibir";visibility:visible;position:absolute;right:0;white-space:nowrap}
 .wc-block-components-shipping-rates-control .wc-block-components-radio-control__description{font-size:.85em;line-height:1.4;opacity:.85}
 .km-env-enlace{display:block;margin-top:6px;font-size:.9em;font-weight:600}
+#km-shalom{margin:12px 0 4px;padding:12px 14px;border:2px solid #0b7a75;border-radius:10px;background:#f2faf9}
+#km-shalom h4{margin:0 0 4px;font-size:1em}
+#km-shalom label{display:block;font-size:.85em;font-weight:600;margin:8px 0 3px}
+#km-shalom select{width:100%;padding:8px;border:1px solid #9bb;border-radius:6px;background:#fff;font-size:.95em}
+#km-shalom .km-ag-dep{font-size:.85em;opacity:.8}
+#km-shalom .km-ag-info{margin-top:8px;font-size:.85em;line-height:1.4}
+#km-shalom .km-ag-falta{color:#b3261e;font-weight:600}
 </style>
+<script>
+/* Agencias Shalom (las publica el panel cada mes): el cliente elige provincia/distrito y la agencia exacta. */
+window.KM_AG = <?php echo wp_json_encode( is_checkout() ? km_env_agencias_shalom() : array() ); ?>;
+window.KM_AG_SEL = <?php $km_ag_sel = km_env_shalom_elegida(); echo $km_ag_sel ? (int) $km_ag_sel['i'] : 0; ?>;
+</script>
 <script>
 /* El checkout de bloques no deja cambiar la etiqueta "Ciudad": se cambia en pantalla para que en Lima pongan el distrito. */
 (function(){
@@ -539,8 +681,83 @@ add_action( 'wp_head', function () {
 			}
 		});
 	}
+	/* ---------- Selector de agencia Shalom ---------- */
+	var DEPS={AMAZ:'AMAZONAS',ANCA:'ANCASH',APUR:'APURIMAC',AREQ:'AREQUIPA',AYAC:'AYACUCHO',CAJA:'CAJAMARCA',CUSC:'CUSCO',
+		HUVA:'HUANCAVELICA',HUNO:'HUANUCO',ICAA:'ICA',JUNI:'JUNIN',LALA:'LA LIBERTAD',LAME:'LAMBAYEQUE',LORO:'LORETO',
+		MDDO:'MADRE DE DIOS',MOQE:'MOQUEGUA',PASC:'PASCO',PIUR:'PIURA',PUNO:'PUNO',SAMA:'SAN MARTIN',TACA:'TACNA',TUMB:'TUMBES',UCAY:'UCAYALI'};
+	var NOMDEP={AMAZ:'Amazonas',ANCA:'Áncash',APUR:'Apurímac',AREQ:'Arequipa',AYAC:'Ayacucho',CAJA:'Cajamarca',CUSC:'Cusco',
+		HUVA:'Huancavelica',HUNO:'Huánuco',ICAA:'Ica',JUNI:'Junín',LALA:'La Libertad',LAME:'Lambayeque',LORO:'Loreto',
+		MDDO:'Madre de Dios',MOQE:'Moquegua',PASC:'Pasco',PIUR:'Piura',PUNO:'Puno',SAMA:'San Martín',TACA:'Tacna',TUMB:'Tumbes',UCAY:'Ucayali',
+		LIM1:'Lima',LIM2:'Lima',LIM3:'Lima',LIM4:'Lima',CALL:'Callao',LIPO:'Lima Provincias'};
+	var agZona=null, agZonaSel='';
+	function region(){
+		try{var c=wp.data.select('wc/store/cart').getCustomerData();return (c.shippingAddress&&c.shippingAddress.state)||(c.billingAddress&&c.billingAddress.state)||'';}catch(e){return '';}
+	}
+	function agenciasDe(st){
+		var L=window.KM_AG||[];
+		return L.filter(function(a){
+			var d=(a.d||'').toUpperCase(), p=(a.p||'').toUpperCase();
+			if(/^LIM[1-4]$/.test(st)){return d==='LIMA'&&p==='LIMA';}
+			if(st==='CALL'){return d==='CALLAO';}
+			if(st==='LIPO'){return d==='LIMA'&&p!=='LIMA';}
+			return DEPS[st]&&d===DEPS[st];
+		});
+	}
+	function elegirAgencia(id){
+		window.KM_AG_SEL=id||0;
+		try{wc.blocksCheckout.extensionCartUpdate({namespace:'km-shalom',data:{id:window.KM_AG_SEL}});}catch(e){}
+		var b=document.getElementById('km-shalom'); if(b){b.setAttribute('data-firma','');}
+		selectorShalom();
+	}
+	function cap(s){return (s||'').toLowerCase().replace(/(^|[\s(\/-])([a-záéíóúñ])/g,function(m,a,b){return a+b.toUpperCase();});}
+	function selectorShalom(){
+		var ctrl=document.querySelector('.wc-block-components-shipping-rates-control');
+		var elegido=ctrl&&ctrl.querySelector('input[type=radio]:checked');
+		var esShalom=elegido&&elegido.value.indexOf('km_envio:shalom')===0;
+		var box=document.getElementById('km-shalom');
+		if(!esShalom){if(box){box.remove();}return;}
+		var st=region(), lista=agenciasDe(st);
+		var firma=st+'|'+lista.length+'|'+window.KM_AG_SEL;
+		if(box&&box.getAttribute('data-firma')===firma&&box.parentNode===ctrl.parentNode){return;}
+		if(box){box.remove();}
+		box=document.createElement('div'); box.id='km-shalom'; box.setAttribute('data-firma',firma);
+		var sel=lista.filter(function(a){return a.i===window.KM_AG_SEL;})[0]||null;
+		if(window.KM_AG_SEL&&!sel){elegirAgencia(0);}
+		if(sel){agZonaSel=sel.p+' – '+sel.t;}
+		var zonas={}; lista.forEach(function(a){zonas[a.p+' – '+a.t]=1;});
+		var claves=Object.keys(zonas).sort();
+		if(claves.indexOf(agZonaSel)<0){agZonaSel=claves.length===1?claves[0]:'';}
+		var html='<h4>Elige tu agencia Shalom de destino</h4>';
+		if(!lista.length){
+			html+='<div class="km-ag-info km-ag-falta">Primero elige tu región en los datos de envío.</div>';
+		}else{
+			html+='<div class="km-ag-dep">Departamento: <b>'+(NOMDEP[st]||st)+'</b> (según la región que elegiste)</div>';
+			html+='<label for="km-ag-zona">Provincia y distrito</label><select id="km-ag-zona"><option value="">Elige provincia y distrito…</option>';
+			claves.forEach(function(z){html+='<option'+(z===agZonaSel?' selected':'')+'>'+cap(z)+'</option>';});
+			html+='</select>';
+			var deZona=lista.filter(function(a){return cap(a.p+' – '+a.t)===cap(agZonaSel);});
+			html+='<label for="km-ag-sede">Agencia</label><select id="km-ag-sede"'+(agZonaSel?'':' disabled')+'><option value="">'+(agZonaSel?'Elige la agencia…':'Primero elige provincia y distrito')+'</option>';
+			deZona.forEach(function(a){html+='<option value="'+a.i+'"'+(sel&&sel.i===a.i?' selected':'')+'>'+cap(a.l)+' — '+a.a+'</option>';});
+			html+='</select>';
+			if(sel){
+				html+='<div class="km-ag-info">📍 '+sel.a+(sel.h?'<br>🕒 '+cap(sel.h):'')+'<br>'+(sel.x?'✈️ Esta agencia recibe envíos aéreos: si lo necesitas hoy, puedes elegir «Shalom Express aéreo» arriba (pedidos hasta las 5 pm).':'🚚 Esta agencia recibe envíos terrestres.')+'</div>';
+			}else{
+				html+='<div class="km-ag-info km-ag-falta">Elige la agencia donde recogerás tu pedido. ¿No sabes cuál? <a href="https://shalom.com.pe/agencias" target="_blank" rel="noopener">Ver el mapa de agencias ↗</a></div>';
+			}
+		}
+		box.innerHTML=html;
+		ctrl.parentNode.insertBefore(box,ctrl.nextSibling);
+		var z=box.querySelector('#km-ag-zona'), s=box.querySelector('#km-ag-sede');
+		if(z){z.addEventListener('change',function(){
+			agZonaSel=claves.filter(function(k){return cap(k)===z.value;})[0]||'';
+			box.setAttribute('data-firma','');
+			if(window.KM_AG_SEL){elegirAgencia(0);}else{selectorShalom();}
+		});}
+		if(s){s.addEventListener('change',function(){elegirAgencia(parseInt(s.value,10)||0);});}
+	}
 	function fijar(){
 		enlace();
+		selectorShalom();
 		document.querySelectorAll('label[for="billing-city"],label[for="shipping-city"]').forEach(function(l){
 			if(l.textContent!=='Distrito o ciudad'){l.textContent='Distrito o ciudad';}
 		});
