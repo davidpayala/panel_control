@@ -286,6 +286,17 @@ def _monto(x):
     return f"{x:.0f}" if abs(x - round(x)) < 0.005 else f"{x:.2f}"
 
 
+def _destino_disponible(conn, nombre):
+    """True si la agencia figura como destino activo (o si la lista no está cargada)."""
+    try:
+        r = conn.execute(text("SELECT activo AND es_destino FROM shalom_agencias WHERE nombre = :n"), {"n": nombre}).fetchone()
+        if r is None:
+            return not conn.execute(text("SELECT EXISTS (SELECT 1 FROM shalom_agencias)")).scalar()
+        return bool(r[0])
+    except Exception:
+        return True
+
+
 def plan(conn, id_venta, opciones=None):
     """opciones (desde el panel): {"caja": ..., "cobro": monto o 0, "aereo": bool} — corrigen lo calculado."""
     opciones = opciones or {}
@@ -313,9 +324,16 @@ def plan(conn, id_venta, opciones=None):
     productos = sum(float(i["subtotal"] or 0) for i in items)
     pendiente = float(v["pendiente"] or 0)
     cobro = round(min(pendiente, productos), 2) if pendiente > 0 else 0.0
-    destino = d.get("shalom_destino") or destino_seguro(d.get("sede_entrega") or "")
+    habitual = d.get("shalom_destino")
+    destino = habitual or destino_seguro(d.get("sede_entrega") or "")
+    temporal = None
+    if opciones.get("destino"):            # «solo para este envío»: no cambia la agencia habitual del cliente
+        temporal = destino = opciones["destino"]
     if not destino:
         problemas.append(f"elige la agencia de destino para «{d.get('sede_entrega') or '—'}»")
+    elif not _destino_disponible(conn, destino):
+        problemas.append(f"la agencia «{destino.split(' / ')[-1]}» no figura como destino en la última lista de Shalom "
+                         "(puede estar desactivada temporalmente): elige otra «solo para este envío»")
     caja = CAJA_PELUCAS if peluca else CAJA_LENTES
     if opciones.get("caja") in CAJAS:
         caja = opciones["caja"]
@@ -332,7 +350,8 @@ def plan(conn, id_venta, opciones=None):
         "declara": DECLARA_PELUCAS if peluca else DECLARA_LENTES,
         "cobro": cobro, "contraentrega_venta": pendiente > 0, "productos": round(productos, 2),
         "origen": opciones.get("origen") or ORIGEN,
-        "destino_confirmado": bool(d.get("shalom_destino")),
+        "destino_confirmado": bool(habitual),
+        "destino_habitual": habitual, "destino_temporal": temporal,
         "destino_auto": bool(d.get("shalom_destino_auto")),
         "aereo": aereo, "destino_final": (destino + SUFIJO_AEREO) if (destino and aereo) else destino,
         "problemas": problemas,
@@ -433,7 +452,8 @@ class Shalom:
         ops = self.p.locator(".multiselect__option:visible")
         textos = [esp(t) for t in ops.all_inner_texts()]
         if esp(nombre) not in textos:
-            raise Revisar(f"Shalom no muestra la agencia «{nombre}» al buscar «{busqueda}»")
+            raise Revisar(f"Shalom no muestra la agencia «{nombre}» (puede estar desactivada temporalmente). "
+                          "Cámbiala en el botón marcando «solo para este envío» y avísale al cliente")
         ops.nth(textos.index(esp(nombre))).click()
         self.p.wait_for_timeout(1500)
 
@@ -653,12 +673,14 @@ def registrar_venta(id_venta, simular=False, opciones=None):
     pagar = f" · envío a pagar S/{r['monto_envio']:.2f}" if r.get("monto_envio") is not None else ""
     detalle = (f"{r['registro']} · código {r.get('codigo') or '?'} · {pl['caja']} → {pl['destino_final']}{pagar}{cobro} · {r['detalle']}"
                + ("" if r["rotulo_ok"] else " · ⚠️ no se pudo comprobar la descarga del rótulo"))
-    if pl.get("id_direccion"):
+    if pl.get("id_direccion") and not pl.get("destino_temporal"):
         with engine.begin() as conn:     # la agencia elegida queda recordada para el cliente
             conn.execute(text("UPDATE direcciones SET shalom_destino = :d WHERE id_direccion = :i"),
                          {"d": pl["destino"], "i": pl["id_direccion"]})
     aviso = (f"📦 Registrado en Shalom: {pl['cliente']} → {pl['destino_final'].split(' / ')[-1]}\n"
              + (f"Origen: {pl['origen'].split(' / ')[-1]}\n" if pl["origen"] != ORIGEN else "")
+             + (f"⚠️ Agencia solo para este envío (la habitual es {str(pl.get('destino_habitual') or '—').split(' / ')[-1]}): avísale al cliente\n"
+                if pl.get("destino_temporal") else "")
              + f"N° orden {r['nro_orden']} · código {r.get('codigo') or '?'} · {pl['caja'].replace('Caja Paquete ', 'Paquete ')}\n"
              f"💵 Envío a pagar: {'S/' + format(r['monto_envio'], '.2f') if r.get('monto_envio') is not None else '¿? (revisa en Shalom)'}"
              + (f"\n💰 Cobro seguro: S/{_monto(pl['cobro'])}" if pl["cobro"] > 0 else "")

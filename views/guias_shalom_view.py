@@ -45,7 +45,8 @@ def _opciones(vid, base):
     return {"caja": ss.get(f"caja_{vid}", base.get("caja_sugerida")),
             "cobro": float(monto or 0) if contra else 0.0,
             "aereo": bool(ss.get(f"aereo_{vid}", False)),
-            "origen": ss.get(f"origen_{vid}")}
+            "origen": ss.get(f"origen_{vid}"),
+            "destino": ss.get(f"dest_tmp_{vid}")}
 
 
 def _lanzar(ids, opciones=None):
@@ -152,22 +153,39 @@ def render_registro():
                     from views import agencia_shalom
                     ags = agencia_shalom.agencias()
                     if pl.get("id_direccion") and ags:
-                        a_dest = ags.get(pl.get('destino'))
+                        a_dest = ags.get(pl.get('destino'))                 # la de ESTE envío
+                        a_hab = ags.get(pl.get('destino_habitual')) if pl.get('destino_habitual') else None
                         d1, d2 = c1.columns([78, 22])
-                        if pl.get('destino_confirmado') and a_dest:
-                            d1.markdown(f"🏢 **{agencia_shalom.etiqueta(a_dest)}**")
+                        nueva, solo_esta = None, False
+                        if pl.get('destino_confirmado'):
+                            d1.markdown(f"🏢 **{agencia_shalom.etiqueta(a_hab) if a_hab else str(pl['destino_habitual']).split(' / ')[-1]}**"
+                                        + ("" if a_hab else "  ⚠️ _no figura ahora como destino en Shalom_"))
                             if pl.get('destino_auto'):
                                 d1.caption(f"🤖 La asignó el panel según lo que escribió el cliente («{pl.get('sede') or '—'}»). "
                                            "Si no es, cámbiala abajo.")
-                            with d1.expander("Cambiar agencia de destino"):
-                                nueva = agencia_shalom.selector(f"dest_{vid}", pl['destino'], ayuda=False)
+                            if pl.get('destino_temporal'):
+                                d1.warning(f"Solo para este envío → **{agencia_shalom.etiqueta(a_dest) if a_dest else pl['destino']}** "
+                                           "(la habitual del cliente no cambia).")
+                                if d1.button("↩️ Volver a la agencia habitual", key=f"tmp_off_{vid}"):
+                                    for k in (f"dest_tmp_{vid}", f"dest_{vid}", f"tmp_chk_{vid}"):
+                                        st.session_state.pop(k, None)
+                                    st.rerun()
+                            with d1.expander("Cambiar agencia de destino", expanded=not a_hab):
+                                solo_esta = st.checkbox("Solo para este envío (ej. la agencia está desactivada temporalmente)",
+                                                        key=f"tmp_chk_{vid}", value=(not a_hab) or bool(pl.get('destino_temporal')))
+                                nueva = agencia_shalom.selector(f"dest_{vid}", pl.get('destino_temporal') or pl['destino_habitual'], ayuda=False)
                         else:
                             if pl.get('destino'):
                                 d1.caption(f"Sugerida por lo que escribió el cliente («{pl.get('sede') or '—'}»): confírmala o cámbiala.")
                             nueva = agencia_shalom.selector(f"dest_{vid}", pl.get('destino'), cont=d1)
                             if nueva and nueva['nombre'] == pl.get('destino') and d1.button("✔️ Es correcta", key=f"conf_{vid}"):
                                 nueva = dict(nueva, _confirmar=True)
-                        if nueva and (nueva['nombre'] != pl.get('destino') or nueva.get('_confirmar')):
+                        if nueva and solo_esta:
+                            if nueva['nombre'] != pl.get('destino'):
+                                st.session_state[f"dest_tmp_{vid}"] = nueva['nombre']
+                                st.rerun()
+                        elif nueva and (nueva['nombre'] != (pl.get('destino_habitual') or pl.get('destino')) or nueva.get('_confirmar')):
+                            st.session_state.pop(f"dest_tmp_{vid}", None)
                             with engine.begin() as conn:
                                 conn.execute(text("UPDATE direcciones SET shalom_destino_auto = FALSE, shalom_destino = :d, sede_entrega = :s WHERE id_direccion = :i"),
                                              {"d": nueva['nombre'], "s": agencia_shalom.sede_texto(nueva), "i": int(pl['id_direccion'])})
