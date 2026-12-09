@@ -247,7 +247,7 @@ def render_seguimiento():
         st.divider()
         
         tab_moto, tab_agencia, tab_otros, tab_por_registrar, tab_reservado, tab_guias = st.tabs([
-            "🛵 MOTORIZADO / INTERNO", "🏢 AGENCIA", "📦 OTROS", "📝 POR REGISTRAR", "⏳ RESERVADOS", "🧾 GUÍAS SHALOM"
+            "🛵 MOTORIZADO / INTERNO", "🏢 AGENCIA", "📦 OTROS", "📝 POR REGISTRAR", "⏳ RESERVADOS", "🚚 SHALOM"
         ])
 
         with tab_guias:

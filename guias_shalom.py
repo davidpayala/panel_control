@@ -42,6 +42,9 @@ NOMBRE_GRUPO = "Guías agencias"
 DIAS_VENTA = 21          # se buscan ventas por agencia de los últimos N días
 MAX_INTENTOS = 3         # lecturas fallidas antes de dejarla «por revisar»
 
+# pendiente_pago es texto en la base y a veces vale 'NaN': solo se toma si es un número
+PENDIENTE_SQL = "COALESCE(CASE WHEN TRIM(v.pendiente_pago::text) ~ '^-?[0-9]+([.][0-9]+)?$' THEN TRIM(v.pendiente_pago::text)::numeric END, 0)"
+
 # Estado del cliente tras enviar la guía. Hoy el embudo solo tiene «En camino» activo en la etapa 3;
 # si se activan etapas separadas para agencia/contraentrega, basta con cambiar estos nombres.
 ESTADO_PAGADO = "En camino"
@@ -156,7 +159,7 @@ def candidatos(conn, dni, tel):
             SELECT DISTINCT id_cliente FROM telefonoscliente
             WHERE :tel <> '' AND right(regexp_replace(COALESCE(telefono, ''), '\\D', '', 'g'), 9) = :tel
         )
-        SELECT v.id_venta, v.id_cliente, v.fecha_venta, v.clave_seguridad, COALESCE(NULLIF(TRIM(v.pendiente_pago::text), '')::numeric, 0) AS pendiente,
+        SELECT v.id_venta, v.id_cliente, v.fecha_venta, v.clave_seguridad, COALESCE(CASE WHEN TRIM(v.pendiente_pago::text) ~ '^-?[0-9]+([.][0-9]+)?$' THEN TRIM(v.pendiente_pago::text)::numeric END, 0) AS pendiente,
                v.total_venta, c.nombre_corto,
                COALESCE(dir.c_dni, FALSE) AS coincide_dni,
                (COALESCE(dir.c_tel, FALSE) OR tc.id_cliente IS NOT NULL) AS coincide_tel
@@ -183,7 +186,7 @@ def ventas_sin_guia(conn):
     """Para el panel: ventas por agencia recientes sin guía enviada (para asignar a mano)."""
     return [dict(r) for r in conn.execute(text(f"""
         SELECT DISTINCT ON (v.id_cliente) v.id_venta, v.id_cliente, v.fecha_venta, v.clave_seguridad,
-               COALESCE(NULLIF(TRIM(v.pendiente_pago::text), '')::numeric, 0) AS pendiente, c.nombre_corto
+               COALESCE(CASE WHEN TRIM(v.pendiente_pago::text) ~ '^-?[0-9]+([.][0-9]+)?$' THEN TRIM(v.pendiente_pago::text)::numeric END, 0) AS pendiente, c.nombre_corto
         FROM ventas v JOIN clientes c ON c.id_cliente = v.id_cliente
         WHERE v.anulado = FALSE AND v.tipo_envio ILIKE 'agencia%'
           AND v.fecha_venta >= NOW() - INTERVAL '{DIAS_VENTA} days'
@@ -235,7 +238,7 @@ def enviar_guia(id_guia, id_venta=None):
     with engine.connect() as conn:
         g = conn.execute(text("SELECT * FROM guias_agencia WHERE id = :i"), {"i": id_guia}).mappings().fetchone()
         id_venta = id_venta or g["id_venta"]
-        v = conn.execute(text("""SELECT v.id_venta, v.id_cliente, v.clave_seguridad, COALESCE(NULLIF(TRIM(v.pendiente_pago::text), '')::numeric, 0) AS pendiente,
+        v = conn.execute(text("""SELECT v.id_venta, v.id_cliente, v.clave_seguridad, COALESCE(CASE WHEN TRIM(v.pendiente_pago::text) ~ '^-?[0-9]+([.][0-9]+)?$' THEN TRIM(v.pendiente_pago::text)::numeric END, 0) AS pendiente,
                                         c.nombre_corto FROM ventas v JOIN clientes c USING (id_cliente) WHERE v.id_venta = :v"""),
                          {"v": id_venta}).mappings().fetchone()
         foto = conn.execute(text("SELECT archivo_data FROM mensajes_grupo WHERE id_mensaje = :m"),
@@ -324,6 +327,22 @@ def procesar_foto(id_guia, foto, grupo_id):
             conn.execute(text("UPDATE guias_agencia SET estado = 'duplicada' WHERE id = :i"), {"i": id_guia})
             return
         cands = candidatos(conn, datos.get("destinatario_dni"), datos.get("destinatario_telefono"))
+        # Si el envío lo registró el panel en Shalom (shalom_registro.py), el Nro. de orden identifica la venta
+        por_registro = None
+        if nro:
+            try:
+                por_registro = conn.execute(text(f"""
+                    SELECT v.id_venta, v.id_cliente, v.fecha_venta, v.clave_seguridad, {PENDIENTE_SQL} AS pendiente,
+                           v.total_venta, c.nombre_corto, TRUE AS coincide_dni, TRUE AS coincide_tel
+                    FROM shalom_registros r JOIN ventas v ON v.id_venta = r.id_venta JOIN clientes c ON c.id_cliente = v.id_cliente
+                    WHERE r.nro_orden = :n AND r.estado = 'registrado'
+                      AND NOT EXISTS (SELECT 1 FROM guias_agencia g WHERE g.id_venta = v.id_venta AND g.estado = 'enviada')
+                    LIMIT 1
+                """), {"n": nro}).mappings().fetchone()
+            except Exception:
+                por_registro = None     # la tabla aún no existe
+        if por_registro:
+            cands = [dict(por_registro)]
 
     motivo = None
     if not nro or not codigo:

@@ -19,8 +19,118 @@ def _foto(conn, id_mensaje):
     return bytes(b) if b else None
 
 
+def _ventas_por_registrar(conn):
+    """Ventas por agencia Shalom de los últimos días, con el cliente aún en la etapa de venta,
+    que todavía no se registraron en Shalom."""
+    return pd.read_sql(text("""
+        SELECT v.id_venta, v.fecha_venta, c.nombre_corto, c.estado
+        FROM ventas v JOIN clientes c ON c.id_cliente = v.id_cliente
+        JOIN etapascliente e ON LOWER(TRIM(e.subgrupo)) = LOWER(TRIM(c.estado)) AND e.grupo ILIKE 'etapa 2'
+        WHERE v.anulado = FALSE AND v.tipo_envio ILIKE 'agencia%'
+          AND v.fecha_venta >= NOW() - INTERVAL '10 days'
+          AND v.id_venta = (SELECT MAX(v2.id_venta) FROM ventas v2 WHERE v2.id_cliente = v.id_cliente AND v2.anulado = FALSE)
+          AND EXISTS (SELECT 1 FROM direcciones d WHERE d.id_cliente = v.id_cliente AND d.activo
+                      AND COALESCE(d.agencia_nombre, '') ILIKE '%shalom%')
+          AND NOT EXISTS (SELECT 1 FROM shalom_registros r WHERE r.id_venta = v.id_venta
+                          AND r.estado IN ('registrado', 'omitido', 'prueba'))
+        ORDER BY v.id_venta
+    """), conn)
+
+
+def _lanzar(ids):
+    """Corre el registro en segundo plano (el navegador tarda ~1 min por venta)."""
+    import subprocess, os, sys
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    os.makedirs(os.path.expanduser("~/logs_guias"), exist_ok=True)
+    log = open(os.path.expanduser("~/logs_guias/shalom_registro.log"), "a")
+    subprocess.Popen([sys.executable, "-u", os.path.join(raiz, "shalom_registro.py"), "--ventas", ",".join(map(str, ids))],
+                     cwd=raiz, stdout=log, stderr=log, start_new_session=True)
+
+
+def render_registro():
+    import shalom_registro as sr
+    sr.asegurar_tablas()
+    st.markdown("#### 📦 Registrar en Shalom")
+    with engine.connect() as conn:
+        df = _ventas_por_registrar(conn)
+        ultimos = pd.read_sql(text("""
+            SELECT DISTINCT ON (id_venta) id_venta, estado, detalle, actualizado FROM shalom_registros
+            ORDER BY id_venta, id DESC
+        """), conn).set_index('id_venta')
+        planes = {}
+        for vid in df['id_venta'].tolist():
+            try:
+                planes[vid] = sr.plan(conn, int(vid))
+            except Exception as e:
+                planes[vid] = {"problemas": [str(e)]}
+        recientes = pd.read_sql(text("""
+            SELECT r.id_venta, c.nombre_corto, r.estado, r.detalle, r.actualizado
+            FROM shalom_registros r JOIN ventas v ON v.id_venta = r.id_venta JOIN clientes c ON c.id_cliente = v.id_cliente
+            WHERE r.estado IN ('registrado', 'en_proceso') AND r.actualizado > NOW() - INTERVAL '2 days'
+            ORDER BY r.id DESC
+        """), conn)
+
+    en_proceso = recientes[recientes['estado'] == 'en_proceso']
+    if not en_proceso.empty:
+        st.info(f"⏳ Registrando en Shalom: {', '.join(en_proceso['nombre_corto'].astype(str))} (≈1 min cada una). "
+                "Pulsa 🔄 Recargar Datos para ver el resultado.")
+    if df.empty:
+        st.caption("No hay ventas por agencia Shalom esperando registro (clientes en etapa de venta, últimos 10 días).")
+    else:
+        listas = [vid for vid, pl in planes.items() if not pl.get("problemas")
+                  and not (vid in ultimos.index and ultimos.loc[vid, 'estado'] == 'en_proceso')]
+        if listas and st.button("🚀 Registrar en Shalom la venta lista" if len(listas) == 1 else f"🚀 Registrar en Shalom las {len(listas)} ventas listas", type="primary"):
+            _lanzar(listas)
+            st.rerun()
+        lista_agencias = [t["nombre"] for t in sr.terminales()]
+        for _, row in df.iterrows():
+            vid = int(row['id_venta'])
+            pl = planes[vid]
+            with st.container(border=True):
+                c1, c2 = st.columns([70, 30])
+                cobro = f" · 💰 cobro seguro S/{sr._monto(pl['cobro'])}" if pl.get('cobro') else " · pagado"
+                c1.markdown(f"**{row['nombre_corto']}** · venta {vid} del {row['fecha_venta']:%d/%m}  \n"
+                            f"{pl.get('caja', '?')} · {pl.get('declara', '?').split(' (')[0]}{cobro} · clave {pl.get('clave') or '—'}  \n"
+                            f"Recibe: {pl.get('receptor') or '—'} · DNI {pl.get('dni') or '—'} · cel. {pl.get('telefono') or '—'}  \n"
+                            f"Sede escrita: _{pl.get('sede') or '—'}_ → **{pl.get('destino') or 'sin elegir'}**")
+                if vid in ultimos.index and ultimos.loc[vid, 'estado'] in ('revisar', 'error'):
+                    c1.warning(f"Último intento: {ultimos.loc[vid, 'detalle']}")
+                for prob in pl.get("problemas", []):
+                    c1.caption(f"⚠️ {prob}")
+                if pl.get("id_direccion") and lista_agencias:
+                    sug = [n for _, n in sr.sugerir_destinos(pl.get('sede') or '', n=6)]
+                    opciones = list(dict.fromkeys(([pl['destino']] if pl.get('destino') else []) + sug + lista_agencias))
+                    elegido = c1.selectbox("Agencia de destino (escribe para buscar):", opciones,
+                                           index=0 if pl.get('destino') else None, placeholder="Elige la agencia...",
+                                           key=f"dest_{vid}")
+                    if elegido and elegido != pl.get('destino'):
+                        with engine.begin() as conn:
+                            conn.execute(text("UPDATE direcciones SET shalom_destino = :d WHERE id_direccion = :i"),
+                                         {"d": elegido, "i": int(pl['id_direccion'])})
+                        st.rerun()
+                proceso = vid in ultimos.index and ultimos.loc[vid, 'estado'] == 'en_proceso'
+                if c2.button("⏳ Registrando..." if proceso else "📦 Registrar en Shalom", key=f"reg_{vid}",
+                             use_container_width=True, disabled=bool(pl.get("problemas")) or proceso):
+                    _lanzar([vid])
+                    st.rerun()
+                if c2.button("🙈 No registrar", key=f"omit_{vid}", use_container_width=True,
+                             help="La sacas de esta lista (por ejemplo si ya la registraste a mano)"):
+                    with engine.begin() as conn:
+                        conn.execute(text("INSERT INTO shalom_registros (id_venta, estado, detalle) VALUES (:v, 'omitido', 'Quitado de la lista')"),
+                                     {"v": vid})
+                    st.rerun()
+    hechos = recientes[recientes['estado'] == 'registrado']
+    if not hechos.empty:
+        with st.expander(f"✅ Registradas en Shalom (últimos 2 días): {len(hechos)}"):
+            for _, r in hechos.iterrows():
+                st.markdown(f"**{r['nombre_corto']}** · {r['detalle']}")
+    st.divider()
+
+
 def render_guias():
     guias_shalom.asegurar_tabla()
+    render_registro()
+    st.markdown("#### 🧾 Guías")
     st.caption("Sube la foto de la guía al grupo de WhatsApp «Guías agencias». En menos de un minuto se lee, se envía "
                "al cliente con su clave (y el recordatorio si es contraentrega), se cambia su estado y te avisa en el grupo. "
                "Si algo no cuadra, aparece aquí abajo para revisarlo.")
