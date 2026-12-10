@@ -355,6 +355,9 @@ def procesar_foto(id_guia, foto, grupo_id):
     motivo = None
     if not nro or not codigo:
         motivo = "No se leyó bien el Nro. de orden o el código"
+    elif len(nro) < 9:
+        # en la guía el último dígito va pegado a «CÓDIGO» y a veces se pierde al leer la foto
+        motivo = f"El Nro. de orden leído ({nro}) tiene menos de 9 dígitos: revísalo en la foto"
     elif not cands:
         motivo = (f"No encontré una venta por agencia sin guía para DNI {datos.get('destinatario_dni') or '?'} "
                   f"/ tel. {datos.get('destinatario_telefono') or '?'}")
