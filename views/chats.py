@@ -702,6 +702,11 @@ def render_chat():
                         opciones_selectbox.insert(0, estado_actual_cliente)
                         idx_estado = 0
                     
+                    # Si el estado cambió fuera de esta pantalla (rastreo Shalom, bots, otra persona), el selector se pone
+                    # al día con la base en vez de devolverle el valor viejo que recordaba.
+                    if st.session_state.get(f"st_db_{chat_actual}") not in (None, estado_actual_clean):
+                        st.session_state.pop(f"st_{chat_actual}", None)
+                    st.session_state[f"st_db_{chat_actual}"] = estado_actual_clean
                     nuevo_estado = st.selectbox("Estado del Cliente:", opciones_selectbox, index=idx_estado, key=f"st_{chat_actual}", label_visibility="collapsed")
                     
                     if str(nuevo_estado).strip().lower() != estado_actual_clean:
@@ -747,6 +752,9 @@ def render_chat():
                         3: f"🧟 Zombie Lvl 3 · {ZOMBIE_VENTANAS[3]}"
                     }
                     idx_z = nivel_z if nivel_z in niveles_map else 0
+                    if st.session_state.get(f"zmb_db_{chat_actual}") not in (None, nivel_z):
+                        st.session_state.pop(f"zmb_{chat_actual}", None)   # cambió fuera de esta pantalla (bot zombie)
+                    st.session_state[f"zmb_db_{chat_actual}"] = nivel_z
                     
                     nuevo_nivel = st.selectbox(
                         "Etiqueta Zombie:", 

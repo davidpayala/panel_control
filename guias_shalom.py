@@ -271,7 +271,7 @@ def enviar_guia(id_guia, id_venta=None):
             # el webhook fusiona su eco con esta fila (mismo texto, whatsapp_id vacío)
             conn.execute(text("""
                 INSERT INTO mensajes (id_cliente, telefono, tipo, contenido, fecha, leido, session_name, origen_bot, archivo_data)
-                VALUES (:idc, :t, 'SALIENTE_BOT', :c, NOW(), TRUE, :s, 'guia_shalom', :d)
+                VALUES (:idc, :t, 'SALIENTE_BOT', :c, NOW(), TRUE, :s, 'GUIA', :d)
             """), {"idc": v["id_cliente"], "t": destino, "c": contenido, "s": linea, "d": archivo})
         conn.execute(text("""
             UPDATE clientes SET estado = :e,

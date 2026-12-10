@@ -228,11 +228,20 @@ def destino_whatsapp(conn, id_cliente):
     return guias_shalom.destino_cliente(conn, id_cliente)
 
 
-def registrar_saliente(conn, id_cliente, telefono, contenido, linea, origen):
-    conn.execute(text("""
-        INSERT INTO mensajes (id_cliente, telefono, tipo, contenido, fecha, leido, session_name, origen_bot)
-        VALUES (:idc, :t, 'SALIENTE_BOT', :c, NOW(), TRUE, :s, :o)
-    """), {"idc": id_cliente, "t": telefono, "c": contenido, "s": linea, "o": origen})
+ORIGEN_BOT = "SHALOM"   # mensajes.origen_bot admite 10 caracteres (los otros bots usan Z1, G2…)
+
+
+def registrar_saliente(conn, id_cliente, telefono, contenido, linea, origen=ORIGEN_BOT):
+    """Deja el mensaje en el chat del panel. Si falla, no impide guardar que ya se envió
+    (si no, el próximo turno lo volvería a mandar)."""
+    try:
+        with conn.begin_nested():
+            conn.execute(text("""
+                INSERT INTO mensajes (id_cliente, telefono, tipo, contenido, fecha, leido, session_name, origen_bot)
+                VALUES (:idc, :t, 'SALIENTE_BOT', :c, NOW(), TRUE, :s, :o)
+            """), {"idc": id_cliente, "t": telefono, "c": contenido, "s": linea, "o": (origen or ORIGEN_BOT)[:10]})
+    except Exception as e:
+        print(f"   ⚠️ el mensaje se envió pero no se pudo anotar en el chat del panel: {e}")
 
 
 def avisar_llegada(r, simular):
@@ -248,7 +257,7 @@ def avisar_llegada(r, simular):
         print(f"   ⚠️ no se pudo avisar a {r['nombre_corto']} ({telefono})")
         return False
     with engine.begin() as conn:
-        registrar_saliente(conn, r["id_cliente"], telefono, texto, linea, "rastreo_shalom")
+        registrar_saliente(conn, r["id_cliente"], telefono, texto, linea)
         conn.execute(text("UPDATE shalom_rastreo SET aviso_destino = NOW() WHERE nro_orden = :n"), {"n": r["nro_orden"]})
         conn.execute(text("UPDATE sync_estado SET version = version + 1 WHERE id = 1"))
     return True
@@ -275,7 +284,7 @@ def agradecer(r, simular):
         print(f"   ⚠️ no se pudo agradecer a {r['nombre_corto']} ({telefono})")
         return False
     with engine.begin() as conn:
-        registrar_saliente(conn, r["id_cliente"], telefono, texto, linea, "rastreo_shalom")
+        registrar_saliente(conn, r["id_cliente"], telefono, texto, linea)
         id_etapa = conn.execute(text("SELECT id_etapa FROM etapascliente WHERE subgrupo ILIKE 'sin empezar' LIMIT 1")).scalar()
         conn.execute(text("UPDATE clientes SET estado = 'Sin empezar', id_etapa = :e WHERE id_cliente = :c"),
                      {"e": id_etapa, "c": r["id_cliente"]})
@@ -366,16 +375,21 @@ def revisar(simular=False):
                         UPDATE shalom_rastreo SET estado = :e, detalle = :d, desde = COALESCE(:ds, desde),
                                consultas = consultas + 1, actualizado = NOW() WHERE nro_orden = :n
                     """), {"e": estado, "d": detalle, "ds": desde, "n": r["nro_orden"]})
-                if estado == "error":
+                try:
+                    accion = None
+                    if estado == "error":
+                        resumen["errores"] += 1
+                        if "no se encontr" in (detalle or "").lower() and not r.get("alerta_codigo") and not simular:
+                            avisar_codigo_malo(r)
+                    elif estado == "Entregado" and r["id_cliente"]:
+                        if agradecer(r, simular):
+                            resumen["recogidos"] += 1
+                    elif estado == "En destino" and r["id_cliente"] and not r["aviso_destino"]:
+                        if avisar_llegada(r, simular):
+                            resumen["llegaron"] += 1
+                except Exception as e:
                     resumen["errores"] += 1
-                    if "no se encontr" in (detalle or "").lower() and not r.get("alerta_codigo") and not simular:
-                        avisar_codigo_malo(r)
-                elif estado == "Entregado" and r["id_cliente"]:
-                    if agradecer(r, simular):
-                        resumen["recogidos"] += 1
-                elif estado == "En destino" and r["id_cliente"] and not r["aviso_destino"]:
-                    if avisar_llegada(r, simular):
-                        resumen["llegaron"] += 1
+                    print(f"   ❌ error con {r.get('nombre_corto')} ({r['nro_orden']}): {type(e).__name__}: {str(e).splitlines()[0][:200]}")
                 time.sleep(4)
         finally:
             rz.cerrar()
