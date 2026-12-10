@@ -239,9 +239,70 @@ def render_registro():
     st.divider()
 
 
+def render_seguimiento_envios():
+    """Envíos Shalom en seguimiento (rastreo_shalom.py, lun-sáb 8:00 y 17:00) con opción de corregir el código."""
+    import subprocess, sys, os, ast
+    try:
+        import rastreo_shalom
+        rastreo_shalom.asegurar_tabla()
+    except Exception as e:
+        st.caption(f"Seguimiento no disponible: {e}")
+        return
+    with engine.connect() as conn:
+        df = pd.read_sql(text("""
+            SELECT r.nro_orden, r.codigo, r.estado, r.detalle, r.desde, r.actualizado, r.aviso_destino, r.agradecido,
+                   r.alerta_codigo, c.nombre_corto
+            FROM shalom_rastreo r LEFT JOIN clientes c ON c.id_cliente = r.id_cliente
+            WHERE r.agradecido IS NULL OR r.agradecido > NOW() - INTERVAL '3 days'
+            ORDER BY (r.estado = 'error') DESC, r.agradecido IS NOT NULL, r.creado DESC
+        """), conn)
+    malos = int((df['estado'] == 'error').sum()) if not df.empty else 0
+    titulo = f"📍 Envíos en seguimiento ({int(df['agradecido'].isna().sum()) if not df.empty else 0})" + (f" · ⚠️ {malos} con código a revisar" if malos else "")
+    with st.expander(titulo, expanded=bool(malos)):
+        st.caption("Se revisan en shalom.com.pe/rastrea de lunes a sábado a las 8 am y 5 pm: «En destino» → aviso al cliente; "
+                   "«Entregado» → agradecimiento y pasa a «Sin empezar». Si Shalom cambia el N° de orden o el código, corrígelo aquí.")
+        if df.empty:
+            st.caption("No hay envíos en seguimiento.")
+        iconos = {"En origen": "📦", "En tránsito": "🚚", "En destino": "🏢", "Entregado": "✅", "error": "⚠️"}
+        for _, r in df.iterrows():
+            c1, c2 = st.columns([75, 25])
+            est = r['estado'] or "sin revisar aún"
+            extra = []
+            if pd.notna(r['aviso_destino']): extra.append(f"avisado de llegada {r['aviso_destino']:%d/%m %H:%M}")
+            if pd.notna(r['agradecido']): extra.append(f"agradecido {r['agradecido']:%d/%m %H:%M}")
+            c1.markdown(f"{iconos.get(est, '•')} **{r['nombre_corto'] or '—'}** · N° {r['nro_orden']} · código {r['codigo']} · **{est}**"
+                        + (f"  \n<span style='font-size:12px;color:#777;'>{str(r['detalle'] or '').splitlines()[0][:120]}"
+                           f"{' · ' + r['desde'] if pd.notna(r['desde']) and r['desde'] else ''}"
+                           f"{' · ' + ' · '.join(extra) if extra else ''}</span>" if (r['detalle'] or extra or r['desde']) else ""),
+                        unsafe_allow_html=True)
+            with c2.popover("✏️ Cambiar código", use_container_width=True):
+                with st.form(f"cod_{r['nro_orden']}", border=False):
+                    nn = st.text_input("N° de orden nuevo", r['nro_orden'])
+                    cn = st.text_input("Código nuevo", r['codigo'])
+                    if st.form_submit_button("Guardar y verificar en Shalom", type="primary", use_container_width=True):
+                        raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                        with st.spinner("Consultando Shalom (unos 15 segundos)…"):
+                            pr = subprocess.run([sys.executable, os.path.join(raiz, "rastreo_shalom.py"), "--actualizar",
+                                                 str(r['nro_orden']), nn.strip(), cn.strip()],
+                                                capture_output=True, text=True, timeout=180, cwd=raiz)
+                        ult = (pr.stdout.strip().splitlines() or [""])[-1]
+                        try:
+                            res = ast.literal_eval(ult)
+                        except Exception:
+                            res = ("error", (pr.stderr or ult)[-200:], None)
+                        if res and res[0] != "error":
+                            st.session_state['aviso_rastreo'] = f"✅ Código actualizado: Shalom dice «{res[0]}». {str(res[1] or '').splitlines()[0] if res[1] else ''}"
+                        else:
+                            st.session_state['aviso_rastreo'] = f"❌ No se guardó: {res[1] if res else 'sin respuesta'}"
+                        st.rerun()
+        if st.session_state.get('aviso_rastreo'):
+            st.info(st.session_state.pop('aviso_rastreo'))
+
+
 def render_guias():
     guias_shalom.asegurar_tabla()
     render_registro()
+    render_seguimiento_envios()
     st.markdown("#### 🧾 Guías")
     st.caption("Sube la foto de la guía al grupo de WhatsApp «Guías agencias». En menos de un minuto se lee, se envía "
                "al cliente con su clave (y el recordatorio si es contraentrega), se cambia su estado y te avisa en el grupo. "

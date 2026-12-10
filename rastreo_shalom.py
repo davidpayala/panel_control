@@ -61,6 +61,7 @@ def asegurar_tabla():
                 creado TIMESTAMP DEFAULT NOW()
             )
         """))
+        conn.execute(text("ALTER TABLE shalom_rastreo ADD COLUMN IF NOT EXISTS alerta_codigo TIMESTAMP"))
 
 
 def sincronizar_envios():
@@ -285,6 +286,58 @@ def agradecer(r, simular):
     return True
 
 
+def avisar_codigo_malo(r):
+    """Shalom a veces cambia el N° de orden / código de un envío: se avisa una vez en el grupo de guías."""
+    try:
+        import guias_shalom
+        with engine.connect() as conn:
+            gid = guias_shalom.grupo_guias(conn)
+        if gid:
+            guias_shalom.avisar_grupo(gid, f"⚠️ Shalom no encuentra el envío de {r.get('nombre_corto') or 'un cliente'} "
+                                           f"(N° {r['nro_orden']} · código {r['codigo']}). Si Shalom cambió el código, "
+                                           "actualízalo en el panel → Seguimiento → 🚚 SHALOM → Envíos en seguimiento.")
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE shalom_rastreo SET alerta_codigo = NOW() WHERE nro_orden = :n"), {"n": r["nro_orden"]})
+    except Exception as e:
+        print(f"[rastreo] no se pudo avisar del código: {e}")
+
+
+def actualizar_codigo(nro_viejo, nro_nuevo, codigo_nuevo, verificar=True):
+    """Cambia el N° de orden / código de un envío en seguimiento (y en su guía o registro).
+    Devuelve (estado, detalle, desde) de la verificación en Shalom, o None si no se verificó."""
+    nro_nuevo = re.sub(r"\D", "", str(nro_nuevo or ""))
+    codigo_nuevo = re.sub(r"[^A-Za-z0-9]", "", str(codigo_nuevo or "")).upper()
+    if not nro_nuevo or not codigo_nuevo:
+        raise ValueError("falta el N° de orden o el código")
+    res = None
+    if verificar:
+        if os.path.isdir(LIBS_EXTRA):
+            os.environ["LD_LIBRARY_PATH"] = LIBS_EXTRA + (":" + os.environ["LD_LIBRARY_PATH"] if os.environ.get("LD_LIBRARY_PATH") else "")
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            rz = Rastreador(pw)
+            try:
+                res = rz.consultar(nro_nuevo, codigo_nuevo)
+            finally:
+                rz.cerrar()
+        if res[0] == "error":
+            return res               # no se guarda un código que Shalom no reconoce
+    with engine.begin() as conn:
+        if nro_nuevo != nro_viejo and conn.execute(text("SELECT 1 FROM shalom_rastreo WHERE nro_orden = :n"), {"n": nro_nuevo}).scalar():
+            conn.execute(text("DELETE FROM shalom_rastreo WHERE nro_orden = :n"), {"n": nro_nuevo})
+        conn.execute(text("""
+            UPDATE shalom_rastreo SET nro_orden = :n, codigo = :c, alerta_codigo = NULL,
+                   estado = :e, detalle = :d, desde = :ds, actualizado = NOW()
+            WHERE nro_orden = :v
+        """), {"n": nro_nuevo, "c": codigo_nuevo, "v": nro_viejo, "e": res[0] if res else None,
+               "d": res[1] if res else None, "ds": res[2] if res else None})
+        conn.execute(text("UPDATE guias_agencia SET nro_orden = :n, codigo = :c WHERE nro_orden = :v"),
+                     {"n": nro_nuevo, "c": codigo_nuevo, "v": nro_viejo})
+        conn.execute(text("UPDATE shalom_registros SET nro_orden = :n, codigo = :c WHERE nro_orden = :v"),
+                     {"n": nro_nuevo, "c": codigo_nuevo, "v": nro_viejo})
+    return res
+
+
 # ==========================================
 # Proceso
 # ==========================================
@@ -315,6 +368,8 @@ def revisar(simular=False):
                     """), {"e": estado, "d": detalle, "ds": desde, "n": r["nro_orden"]})
                 if estado == "error":
                     resumen["errores"] += 1
+                    if "no se encontr" in (detalle or "").lower() and not r.get("alerta_codigo") and not simular:
+                        avisar_codigo_malo(r)
                 elif estado == "Entregado" and r["id_cliente"]:
                     if agradecer(r, simular):
                         resumen["recogidos"] += 1
@@ -331,8 +386,13 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--simular", action="store_true")
     ap.add_argument("--consultar", nargs=2, metavar=("NRO", "CODIGO"))
+    ap.add_argument("--actualizar", nargs=3, metavar=("NRO_VIEJO", "NRO_NUEVO", "CODIGO_NUEVO"),
+                    help="cambia el N° de orden / código de un envío en seguimiento (verificándolo en Shalom)")
     a = ap.parse_args()
-    if a.consultar:
+    if a.actualizar:
+        asegurar_tabla()
+        print(actualizar_codigo(*a.actualizar))
+    elif a.consultar:
         if os.path.isdir(LIBS_EXTRA):
             os.environ["LD_LIBRARY_PATH"] = LIBS_EXTRA
         from playwright.sync_api import sync_playwright
