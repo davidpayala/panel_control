@@ -81,6 +81,11 @@ def ejecutar_agradecimientos_automaticos():
         return
 
     log_mkt("🚀 Iniciando revisión de clientes 'En Camino' excluyendo domingos...")
+    try:
+        from rastreo_shalom import asegurar_tabla
+        asegurar_tabla()
+    except Exception as e:
+        log_mkt(f"⚠️ No se pudo preparar la tabla de rastreo Shalom: {e}")
     
     query_etapa = text("SELECT id_etapa FROM EtapasCliente WHERE subgrupo ILIKE 'sin empezar' LIMIT 1")
     
@@ -112,6 +117,9 @@ def ejecutar_agradecimientos_automaticos():
         JOIN ultima_interaccion u ON c.id_cliente = u.id_cliente
         WHERE e.grupo ILIKE '%etapa 3%'
           AND c.activo = TRUE
+          -- Envíos Shalom con N° de orden: los agradece rastreo_shalom.py cuando Shalom marca «Entregado»
+          AND NOT EXISTS (SELECT 1 FROM shalom_rastreo r WHERE r.id_cliente = c.id_cliente
+                          AND r.agradecido IS NULL AND r.creado > NOW() - INTERVAL '30 days')
     """)
 
     try:
