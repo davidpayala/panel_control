@@ -4,7 +4,7 @@ rastreo_shalom.py — Sigue los envíos Shalom en shalom.com.pe/rastrea (N° de 
 Lunes a sábado a las 8 am y 5 pm (Shalom no atiende los domingos):
   · En origen / En tránsito → solo se anota.
   · En destino  → se avisa al cliente por WhatsApp que ya puede recogerlo (agencia, dirección, clave,
-                  monto si es contraentrega y el plazo de 4 días). Una sola vez.
+                  y, solo si es contraentrega, el monto y el plazo de 4 días). Una sola vez.
   · Entregado   → se le agradece la compra (mismo mensaje y pedido de reseña de rutina_postventa.py) y el
                   cliente pasa a «Sin empezar» con deuda 0. Una sola vez.
 
@@ -216,8 +216,9 @@ def mensaje_llegada(r, clave, cobro, agencia):
         texto += f"\n💰 Recuerda que pagas *S/{_monto(cobro)}* en la agencia al recoger."
     if agencia and agencia.get("horario"):
         texto += f"\n🕒 Horario: {' '.join(str(agencia['horario']).split()).capitalize()}."
-    texto += ("\n\n⏳ Tienes *4 días* para retirarlo; pasado ese plazo el paquete regresa a nuestro almacén.\n"
-              f"N° de orden: {r['nro_orden']}")
+    if cobro > 0:      # el plazo de 4 días solo aplica a la contraentrega
+        texto += "\n\n⏳ Tienes *4 días* para retirarlo; pasado ese plazo el paquete regresa a nuestro almacén."
+    texto += f"\n\nN° de orden: {r['nro_orden']}"
     return texto
 
 
