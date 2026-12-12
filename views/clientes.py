@@ -13,6 +13,56 @@ ESTADOS_CLIENTE_FALLBACK = [
     "Pendiente agradecer", "Problema post"
 ]
 
+def _form_direccion(prefijo, id_cliente, d=None, es_primera=False):
+    """Crear (d=None) o editar una dirección. Sin st.form para que el tipo de envío y la agencia
+    (Shalom → lista de agencias con dirección; Olva; otra escrita a mano) reaccionen al elegirlos."""
+    from views import agencia_shalom
+    v = lambda c: d[c] if d is not None and c in d and pd.notna(d[c]) else ""
+    tipos = {"Motorizado": "MOTO", "Agencia": "AGENCIA", "Otros": "OTROS"}
+    tipo_act = {v: k for k, v in tipos.items()}.get(v("tipo_envio") or "MOTO", "Motorizado")
+    tipo_ui = st.selectbox("Tipo de Envío", list(tipos), index=list(tipos).index(tipo_act), key=f"{prefijo}_tipo_envio")
+    tipo = tipos[tipo_ui]
+    n1, n2 = st.columns(2)
+    nom = n1.text_input("Nombre Receptor", v("nombre_receptor"), key=f"{prefijo}_nom")
+    tel = n2.text_input("Telf. Receptor", v("telefono_receptor"), key=f"{prefijo}_tel")
+    dist = dirx = ref = gps = dni = None
+    ag = {"agencia_nombre": None, "sede_entrega": None, "shalom_destino": None, "falta": None}
+    if tipo == "MOTO":
+        d1, d2 = st.columns(2)
+        dist = d1.text_input("Distrito", v("distrito"), key=f"{prefijo}_dist")
+        dirx = d2.text_input("Dirección Exacta", v("direccion_texto"), key=f"{prefijo}_dir")
+        ref = st.text_input("Referencia", v("referencia"), key=f"{prefijo}_ref")
+        gps = st.text_input("Link GPS", v("gps_link"), key=f"{prefijo}_gps")
+    elif tipo == "AGENCIA":
+        dni = st.text_input("DNI Receptor", v("dni_receptor"), key=f"{prefijo}_dni")
+        ag = agencia_shalom.editor_agencia(prefijo, v("agencia_nombre"), v("sede_entrega"), v("shalom_destino") or None)
+    obs = st.text_area("Observación", v("observacion"), key=f"{prefijo}_obs")
+    if st.button("💾 Guardar cambios" if d is not None else "Crear Dirección", key=f"{prefijo}_guardar", type="primary"):
+        if ag["falta"]:
+            st.error(f"Agencia: {ag['falta']}.")
+            return
+        datos = {"tipo": tipo, "n": nom, "t": tel, "dis": dist, "dt": dirx, "r": ref, "glink": gps, "dni": dni,
+                 "anom": ag["agencia_nombre"], "sede": ag["sede_entrega"], "sd": ag["shalom_destino"], "obs": obs}
+        with engine.begin() as conn:
+            if d is None:
+                conn.execute(text("""
+                    INSERT INTO direcciones (id_cliente, tipo_envio, nombre_receptor, telefono_receptor, distrito,
+                                             direccion_texto, referencia, gps_link, dni_receptor, agencia_nombre,
+                                             sede_entrega, observacion, activo, es_principal, shalom_destino)
+                    VALUES (:idc, :tipo, :n, :t, :dis, :dt, :r, :glink, :dni, :anom, :sede, :obs, TRUE, :es_prin, :sd)
+                """), {**datos, "idc": id_cliente, "es_prin": bool(es_primera)})
+            else:
+                conn.execute(text("""
+                    UPDATE direcciones SET tipo_envio = :tipo, nombre_receptor = :n, telefono_receptor = :t, distrito = :dis,
+                           direccion_texto = :dt, referencia = :r, gps_link = :glink, dni_receptor = :dni, agencia_nombre = :anom,
+                           sede_entrega = :sede, observacion = :obs, shalom_destino = :sd, shalom_destino_auto = FALSE
+                    WHERE id_direccion = :idd
+                """), {**datos, "idd": int(d["id_direccion"])})
+        st.success("Dirección guardada.")
+        time.sleep(1)
+        st.rerun()
+
+
 def render_clientes():
     asegurar_columnas_perfil()
     # --- 1. CARGA INICIAL DE ETAPAS ---
@@ -347,45 +397,7 @@ def render_clientes():
                     mapa_ui_to_db = {"Motorizado": "MOTO", "Agencia": "AGENCIA", "Otros": "OTROS"}
                     
                     with st.expander("➕ Agregar Nueva Dirección", expanded=False):
-                        nn_tipo_ui = st.selectbox("Tipo de Envío", ["Motorizado", "Agencia", "Otros"])
-                        nn_tipo_db = mapa_ui_to_db[nn_tipo_ui]
-                        
-                        with st.form("form_new_dir"):
-                            n1, n2 = st.columns(2)
-                            nn_nom = n1.text_input("Nombre Receptor")
-                            nn_tel = n2.text_input("Telf. Receptor")
-                            
-                            nn_dist, nn_dir, nn_ref, nn_gps_link, nn_dni, nn_agencia, nn_sede = [None]*7
-                            
-                            if nn_tipo_db == "MOTO":
-                                d1, d2 = st.columns(2)
-                                nn_dist = d1.text_input("Distrito")
-                                nn_dir = d2.text_input("Dirección Exacta")
-                                nn_ref = st.text_input("Referencia")
-                                nn_gps_link = st.text_input("Link GPS")
-                            elif nn_tipo_db == "AGENCIA":
-                                d1, d2, d3 = st.columns(3)
-                                nn_dni = d1.text_input("DNI Receptor")
-                                nn_agencia = d2.text_input("Nombre Agencia")
-                                nn_sede = d3.text_input("Sede de Entrega")
-                                
-                            nn_obs = st.text_area("Observación")
-                            
-                            if st.form_submit_button("Crear Dirección"):
-                                es_prin = True if dirs_existentes.empty else False
-                                with engine.begin() as conn:
-                                    conn.execute(text("""
-                                        INSERT INTO direcciones (id_cliente, tipo_envio, nombre_receptor, telefono_receptor, distrito, 
-                                                                 direccion_texto, referencia, gps_link, dni_receptor, agencia_nombre, 
-                                                                 sede_entrega, observacion, activo, es_principal)
-                                        VALUES (:idc, :tipo, :n, :t, :dis, :dt, :r, :glink, :dni, :anom, :sede, :obs, TRUE, :es_prin)
-                                    """), {
-                                        "idc": id_cli_sel, "tipo": nn_tipo_db, "n": nn_nom, "t": nn_tel, "dis": nn_dist, "dt": nn_dir, 
-                                        "r": nn_ref, "glink": nn_gps_link, "dni": nn_dni, "anom": nn_agencia, "sede": nn_sede, "obs": nn_obs, "es_prin": es_prin
-                                    })
-                                st.success("Dirección guardada.")
-                                time.sleep(1)
-                                st.rerun()
+                        _form_direccion(f"nd_{id_cli_sel}", id_cli_sel, None, dirs_existentes.empty)
 
                     st.divider()
                     with engine.connect() as conn:
@@ -397,7 +409,12 @@ def render_clientes():
                             es_prin_dir = "⭐ Principal" if d_row['es_principal'] else "Secundaria"
                             
                             if d_row['tipo_envio'] == 'MOTO': res_dir = f"{d_row['direccion_texto']}, {d_row['distrito']}"
-                            elif d_row['tipo_envio'] == 'AGENCIA': res_dir = f"Agencia: {d_row['agencia_nombre']}"
+                            elif d_row['tipo_envio'] == 'AGENCIA':
+                                res_dir = f"Agencia: {d_row['agencia_nombre'] or ''}"
+                                if pd.notna(d_row.get('shalom_destino')) and d_row.get('shalom_destino'):
+                                    res_dir += f" · {str(d_row['shalom_destino']).split(' / ')[-1]}"
+                                elif d_row['sede_entrega']:
+                                    res_dir += f" · {d_row['sede_entrega']}"
                             else: res_dir = d_row['observacion'][:40] + "..." if d_row['observacion'] else "Sin detalles"
 
                             col_d1.markdown(f"**[{d_row['tipo_envio']}] {d_row['nombre_receptor'] or 'Receptor'}** — {res_dir} ({es_prin_dir})")
@@ -413,6 +430,8 @@ def render_clientes():
                                 with engine.begin() as tx:
                                     tx.execute(text("UPDATE direcciones SET activo=FALSE WHERE id_direccion=:idd"), {"idd": int(d_row['id_direccion'])})
                                 st.rerun()
+                            with st.expander("✏️ Editar esta dirección", expanded=False):
+                                _form_direccion(f"ed_{int(d_row['id_direccion'])}", id_cli_sel, d_row)
                     else:
                         st.info("Sin direcciones registradas.")
 

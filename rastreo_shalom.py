@@ -62,6 +62,8 @@ def asegurar_tabla():
             )
         """))
         conn.execute(text("ALTER TABLE shalom_rastreo ADD COLUMN IF NOT EXISTS alerta_codigo TIMESTAMP"))
+        for col, tipo in (("pago_estado", "TEXT"), ("pago_monto", "NUMERIC"), ("pago_fecha", "TEXT"), ("pago_revisado", "TIMESTAMP")):
+            conn.execute(text(f"ALTER TABLE shalom_rastreo ADD COLUMN IF NOT EXISTS {col} {tipo}"))
 
 
 def sincronizar_envios():
@@ -168,6 +170,37 @@ class Rastreador:
         estado = cumplidas[-1] if cumplidas else "En origen"
         detalle = " · ".join(x for x in (r["titulo"] if r["titulo"] != estado else "", r["desc"]) if x)
         return estado, detalle, (r["desde"] or None)
+
+    URL_PAGO = "https://shalom.com.pe/pagalo/web"
+
+    def consultar_pago(self, nro, codigo):
+        """Página «Págalo» de Shalom. Devuelve ('pendiente', monto, fecha_emisión) / ('pagado', None, fecha_pago)
+        / ('error', mensaje, None)."""
+        p = self.p
+        p.goto(self.URL_PAGO, timeout=90000)
+        p.get_by_placeholder("N° de Orden").wait_for(timeout=60000)
+        p.wait_for_timeout(1500)
+        p.get_by_placeholder("N° de Orden").fill(str(nro))
+        p.get_by_placeholder("Código de Orden").fill(str(codigo))
+        p.get_by_role("button", name="Buscar").click()
+        texto = ""
+        for _ in range(40):
+            p.wait_for_timeout(750)
+            texto = p.locator("body").inner_text()
+            t = texto.lower()
+            if "pagos pendientes" in t or "no registra" in t or "no se encontr" in t:
+                break
+        t = texto.lower()
+        if "pagos pendientes" in t:
+            m = re.search(r"Total:\s*S/\s*([0-9]+(?:[.,][0-9]+)?)", texto)
+            f = re.search(r"(\d{4}-\d{2}-\d{2}) \d{2}:\d{2}", texto)
+            return "pendiente", float(m.group(1).replace(",", ".")) if m else None, f.group(1) if f else None
+        if "no registra" in t and "deuda" in t:
+            f = re.search(r"Fecha\s*\n\s*(\d{4}-\d{2}-\d{2})", texto)
+            return "pagado", None, f.group(1) if f else None
+        if "no se encontr" in t:
+            return "error", "Shalom no encontró la orden en Págalo", None
+        return "error", "Págalo no respondió", None
 
     def cerrar(self):
         try:
@@ -350,17 +383,76 @@ def actualizar_codigo(nro_viejo, nro_nuevo, codigo_nuevo, verificar=True):
 # ==========================================
 # Proceso
 # ==========================================
+def revisar_pagos(simular=False):
+    """Consulta «Págalo» los envíos aún no pagados (incluidos los ya entregados) y, si hay pendientes, avisa
+    en el grupo «Guías agencias» en cada revisión hasta que se paguen."""
+    with engine.connect() as conn:
+        lista = [dict(r) for r in conn.execute(text(f"""
+            SELECT r.nro_orden, r.codigo, r.pago_estado, c.nombre_corto
+            FROM shalom_rastreo r LEFT JOIN clientes c ON c.id_cliente = r.id_cliente
+            WHERE r.pago_estado IS DISTINCT FROM 'pagado' AND r.creado > NOW() - INTERVAL '{DIAS_SEGUIMIENTO + 15} days'
+            ORDER BY r.creado
+        """)).mappings().fetchall()]
+    if not lista:
+        return
+    from playwright.sync_api import sync_playwright
+    pendientes = []
+    with sync_playwright() as pw:
+        rz = Rastreador(pw)
+        try:
+            for r in lista:
+                try:
+                    estado, monto, fecha = rz.consultar_pago(r["nro_orden"], r["codigo"])
+                except Exception as e:
+                    estado, monto, fecha = "error", f"{type(e).__name__}", None
+                print(f" 💳 {r['nombre_corto']} · {r['nro_orden']}: {estado} {monto if estado == 'pendiente' else ''} {fecha or ''}")
+                with engine.begin() as conn:
+                    conn.execute(text("""UPDATE shalom_rastreo SET pago_estado = :e, pago_monto = :m, pago_fecha = COALESCE(:f, pago_fecha),
+                                         pago_revisado = NOW() WHERE nro_orden = :n"""),
+                                 {"e": estado, "m": monto if estado == "pendiente" else None, "f": fecha, "n": r["nro_orden"]})
+                    if estado == "pagado":       # sale solo de «Por pagar en Shalom» del panel
+                        conn.execute(text("UPDATE guias_agencia SET pagado_shalom = TRUE WHERE nro_orden = :n"), {"n": r["nro_orden"]})
+                if estado == "pendiente":
+                    pendientes.append((r, monto, fecha))
+                time.sleep(3)
+        finally:
+            rz.cerrar()
+    if not pendientes:
+        return
+    lineas = []
+    for r, monto, fecha in pendientes:
+        f = f" · emitido {fecha[8:10]}/{fecha[5:7]}" if fecha else ""
+        lineas.append(f"• {r['nombre_corto'] or '—'} — N° {r['nro_orden']} · código {r['codigo']} · "
+                      f"{'S/ ' + format(monto, '.2f') if monto is not None else 'monto ?'}{f}")
+    total = sum(m for _, m, _ in pendientes if m)
+    aviso = (f"⚠️💳 Envíos Shalom SIN PAGAR ({len(pendientes)}" + (f" · total S/ {total:.2f}" if total else "") + "):\n"
+             + "\n".join(lineas) + "\n\nPágalos en shalom.com.pe/pagalo (N° de orden + código). Este aviso se repite "
+             "en cada revisión (8 am y 5 pm) hasta que estén pagados.")
+    print(aviso)
+    if simular:
+        return
+    try:
+        import guias_shalom
+        with engine.connect() as conn:
+            gid = guias_shalom.grupo_guias(conn)
+        if gid:
+            guias_shalom.avisar_grupo(gid, aviso)
+    except Exception as e:
+        print(f"[rastreo] no se pudo avisar de los pagos: {e}")
+
+
 def revisar(simular=False):
     asegurar_tabla()
     sincronizar_envios()
     lista = pendientes()
     print(f"[rastreo] {datetime.now():%d/%m %H:%M} · envíos en seguimiento: {len(lista)}")
-    if not lista:
-        return
     if os.path.isdir(LIBS_EXTRA):
         os.environ["LD_LIBRARY_PATH"] = LIBS_EXTRA + (":" + os.environ["LD_LIBRARY_PATH"] if os.environ.get("LD_LIBRARY_PATH") else "")
     from playwright.sync_api import sync_playwright
     resumen = {"llegaron": 0, "recogidos": 0, "errores": 0}
+    if not lista:
+        revisar_pagos(simular)
+        return
     with sync_playwright() as pw:
         rz = Rastreador(pw)
         try:
@@ -394,6 +486,7 @@ def revisar(simular=False):
         finally:
             rz.cerrar()
     print(f"[rastreo] avisos de llegada: {resumen['llegaron']} · agradecimientos: {resumen['recogidos']} · errores: {resumen['errores']}")
+    revisar_pagos(simular)
 
 
 if __name__ == "__main__":

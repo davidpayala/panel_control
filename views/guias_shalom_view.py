@@ -251,7 +251,7 @@ def render_seguimiento_envios():
     with engine.connect() as conn:
         df = pd.read_sql(text("""
             SELECT r.nro_orden, r.codigo, r.estado, r.detalle, r.desde, r.actualizado, r.aviso_destino, r.agradecido,
-                   r.alerta_codigo, c.nombre_corto
+                   r.alerta_codigo, r.pago_estado, r.pago_monto, c.nombre_corto
             FROM shalom_rastreo r LEFT JOIN clientes c ON c.id_cliente = r.id_cliente
             WHERE r.agradecido IS NULL OR r.agradecido > NOW() - INTERVAL '3 days'
             ORDER BY (r.estado = 'error') DESC, r.agradecido IS NOT NULL, r.creado DESC
@@ -270,6 +270,9 @@ def render_seguimiento_envios():
             extra = []
             if pd.notna(r['aviso_destino']): extra.append(f"avisado de llegada {r['aviso_destino']:%d/%m %H:%M}")
             if pd.notna(r['agradecido']): extra.append(f"agradecido {r['agradecido']:%d/%m %H:%M}")
+            if r.get('pago_estado') == 'pagado': extra.append("💳 envío pagado")
+            elif r.get('pago_estado') == 'pendiente':
+                extra.append(f"⚠️ envío SIN PAGAR" + (f" S/ {float(r['pago_monto']):.2f}" if pd.notna(r['pago_monto']) else ""))
             c1.markdown(f"{iconos.get(est, '•')} **{r['nombre_corto'] or '—'}** · N° {r['nro_orden']} · código {r['codigo']} · **{est}**"
                         + (f"  \n<span style='font-size:12px;color:#777;'>{str(r['detalle'] or '').splitlines()[0][:120]}"
                            f"{' · ' + r['desde'] if pd.notna(r['desde']) and r['desde'] else ''}"

@@ -59,3 +59,37 @@ def selector(key, actual=None, cont=None, label="🏢 Agencia Shalom de destino 
         cont.caption(f"📍 {_limpio(a['direccion']).title()} · 🕒 {(a['horario'] or '').title()}"
                      + (" · ✈️ tiene envío aéreo" if a['aereo'] else ""))
     return ags.get(elegido) if elegido else None
+
+
+TIPOS_AGENCIA = ["Shalom", "Olva", "Otra"]
+
+
+def tipo_de(agencia_nombre):
+    a = str(agencia_nombre or "").lower()
+    if not a or "shalom" in a:
+        return "Shalom"
+    return "Olva" if "olva" in a else "Otra"
+
+
+def editor_agencia(prefijo, agencia_actual=None, sede_actual=None, shalom_actual=None, cont=None):
+    """Elegir la agencia de un envío (fuera de st.form, para que reaccione al cambiar la opción):
+    Shalom → agencia exacta de la lista (con dirección); Olva → sede; Otra → nombre y sede escritos a mano.
+    Devuelve dict(agencia_nombre, sede_entrega, shalom_destino, falta) — «falta» explica qué completar."""
+    cont = cont or st
+    tipo_actual = tipo_de(agencia_actual)
+    tipo = cont.radio("Agencia", TIPOS_AGENCIA, index=TIPOS_AGENCIA.index(tipo_actual), horizontal=True, key=f"{prefijo}_tipo")
+    sede_previa = sede_actual if (isinstance(sede_actual, str) and tipo == tipo_actual) else ""
+    if tipo == "Shalom":
+        ag = selector(f"{prefijo}_sh", shalom_actual if isinstance(shalom_actual, str) else None, cont=cont)
+        return {"agencia_nombre": "Shalom", "sede_entrega": sede_texto(ag) if ag else "",
+                "shalom_destino": ag["nombre"] if ag else None, "falta": None if ag else "elige la agencia Shalom de destino"}
+    if tipo == "Olva":
+        sede = cont.text_input("Sede / dirección de Olva", sede_previa, key=f"{prefijo}_sede_olva")
+        return {"agencia_nombre": "Olva", "sede_entrega": sede.strip()[:100], "shalom_destino": None,
+                "falta": None if sede.strip() else "escribe la sede de Olva"}
+    c1, c2 = cont.columns([40, 60])
+    nombre = c1.text_input("Nombre de la agencia", agencia_actual if tipo_actual == "Otra" and isinstance(agencia_actual, str) else "",
+                           key=f"{prefijo}_nom_otra", placeholder="Marvisur, Flores, Cruz del Sur…")
+    sede = c2.text_input("Sede / dirección", sede_previa, key=f"{prefijo}_sede_otra")
+    return {"agencia_nombre": nombre.strip()[:50], "sede_entrega": sede.strip()[:100], "shalom_destino": None,
+            "falta": None if nombre.strip() else "escribe el nombre de la agencia"}
