@@ -80,6 +80,14 @@ def render_seguimiento():
         etapa_1_etapas, etapa_2_etapas, etapa_3_etapas, etapa_4_etapas = [], [], [], []
 
     # --- 2. CARGA DE DATOS CONTROLADA ---
+    # Huella de los estados de los clientes: si cambia desde que se cargó la lista (guía Shalom enviada, rastreo,
+    # otra persona), se avisa para recargar. No se recarga sola para no mover lo que se esté editando en el cuadro.
+    try:
+        with engine.connect() as conn:
+            huella_bd = conn.execute(text("""SELECT md5(string_agg(id_cliente::text || ':' || COALESCE(estado, ''), ',' ORDER BY id_cliente))
+                                             FROM clientes WHERE activo""")).scalar()
+    except Exception:
+        huella_bd = None
     if 'df_seguimiento_cache' not in st.session_state:
         with engine.connect() as conn:
             query_seg = text("""
@@ -146,8 +154,15 @@ def render_seguimiento():
             """)
             df_loaded = pd.read_sql(query_seg, conn)
             st.session_state['df_seguimiento_cache'] = df_loaded
+            st.session_state['df_seguimiento_huella'] = huella_bd
     
     df_seg = st.session_state['df_seguimiento_cache']
+    if huella_bd and st.session_state.get('df_seguimiento_huella') not in (None, huella_bd):
+        c_av, c_bt = st.columns([4, 1])
+        c_av.info("🔄 El estado de algún cliente cambió desde que abriste esta lista (guía Shalom, rastreo u otra persona).")
+        if c_bt.button("Recargar lista", key="recargar_huella", use_container_width=True):
+            st.session_state.pop('df_seguimiento_cache', None)
+            st.rerun()
 
     # --- PARCHE DE SEGURIDAD PARA CACHÉ DESACTUALIZADO ---
     if 'tipo_envio' not in df_seg.columns:
@@ -156,27 +171,37 @@ def render_seguimiento():
 
     # --- 3. FUNCIONES DE GUARDADO ---
     def guardar_edicion_rapida(df_editado, tipo_tabla):
+        # Solo se escribe lo que la persona cambió en el cuadro (comparado con lo que se cargó). Antes se reescribían
+        # TODAS las filas con los datos cargados al abrir la pantalla, y eso deshacía cambios hechos mientras tanto
+        # (p. ej. el cliente que la guía Shalom acababa de pasar a «En camino» volvía a «Venta»).
+        original = st.session_state.get('df_seguimiento_cache')
+        orig_por_id = {int(r['id_cliente']): r for _, r in original.iterrows()} if original is not None else {}
+        distinto = lambda a, b: (pd.isna(a) and pd.isna(b)) is False and str(a) != str(b)
         try:
+            cambios = 0
             with engine.begin() as conn:
                 for index, row in df_editado.iterrows():
-                    id_etapa_val = mapa_subgrupo_id.get(row['estado'])
                     id_cliente_nativo = int(row['id_cliente'])
-                    id_etapa_nativo = int(id_etapa_val) if pd.notnull(id_etapa_val) else None
+                    o = orig_por_id.get(id_cliente_nativo)
+                    cambia_estado = o is None or distinto(row['estado'], o['estado'])
+                    cambia_fecha = o is None or distinto(row['fecha_seguimiento'], o['fecha_seguimiento'])
+                    if cambia_estado:
+                        id_etapa_val = mapa_subgrupo_id.get(row['estado'])
+                        id_etapa_nativo = int(id_etapa_val) if pd.notnull(id_etapa_val) else None
+                        conn.execute(text("UPDATE Clientes SET estado = :est, id_etapa = :id_etapa WHERE id_cliente = :id"),
+                                     {"est": row['estado'], "id_etapa": id_etapa_nativo, "id": id_cliente_nativo})
+                        cambios += 1
+                    if cambia_fecha:
+                        conn.execute(text("UPDATE Clientes SET fecha_seguimiento = :fec WHERE id_cliente = :id"),
+                                     {"fec": row['fecha_seguimiento'], "id": id_cliente_nativo})
+                        cambios += 1
                     
-                    conn.execute(text("""
-                        UPDATE Clientes 
-                        SET estado = :est, id_etapa = :id_etapa, fecha_seguimiento = :fec 
-                        WHERE id_cliente = :id
-                    """), {
-                        "est": row['estado'], "id_etapa": id_etapa_nativo,
-                        "fec": row['fecha_seguimiento'], "id": id_cliente_nativo
-                    })
-                    
-                    if pd.notnull(row['id_venta']):
+                    if pd.notnull(row['id_venta']) and (o is None or distinto(row['pendiente_pago'], o['pendiente_pago'])):
                         id_venta_nativo = int(row['id_venta'])
                         pendiente_nativo = float(row['pendiente_pago']) if pd.notnull(row['pendiente_pago']) else 0.0
                         conn.execute(text("UPDATE Ventas SET pendiente_pago = :pen WHERE id_venta = :idv"),
                                         {"pen": pendiente_nativo, "idv": id_venta_nativo})
+                        cambios += 1
             
             if 'df_seguimiento_cache' in st.session_state:
                 del st.session_state['df_seguimiento_cache']
