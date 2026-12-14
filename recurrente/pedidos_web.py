@@ -232,8 +232,9 @@ def descontar_stock(conn, sku, cantidad, id_pedido, idc):
             FROM Stock_Ubicaciones su
             JOIN Ubicaciones_Estandar u ON u.id_ubicacion = su.id_ubicacion
             LEFT JOIN Ubicacion_Marca um ON um.sku = su.sku AND um.id_ubicacion = su.id_ubicacion
+            LEFT JOIN Vencimiento_Ubicacion vu ON vu.sku = su.sku AND vu.id_ubicacion = su.id_ubicacion
             WHERE su.sku = :s AND su.cantidad > 0
-            ORDER BY su.cantidad DESC, u.nombre"""), {"s": sku}).fetchall()
+            ORDER BY vu.vence ASC NULLS LAST, su.cantidad DESC, u.nombre"""), {"s": sku}).fetchall()
         resto, sacado = de_interno, []
         for e in estantes:
             if not resto:

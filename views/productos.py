@@ -432,6 +432,7 @@ def vista_productos():
             with engine.begin() as conn:
                 um.asegurar_columna(conn)
                 venc.asegurar_tabla(conn)
+                venc.asegurar_tabla_revisiones(conn)
         except Exception as e:
             st.warning(f"No se pudo preparar la marca/vencimiento por ubicación: {e}")
 
@@ -641,13 +642,38 @@ def vista_productos():
             if df_ubis_tot.empty:
                 st.info("No hay estantes creados en el sistema.")
             else:
-                ubi_inspeccionar = st.selectbox("🗄️ Selecciona el Estante a auditar:", df_ubis_tot['nombre'].tolist(), key="audit_sel")
+                with engine.connect() as conn:
+                    df_rev = pd.read_sql(text(venc.SQL_REVISIONES), conn)
+                rev_por_id = {int(r['id_ubicacion']): r for r in df_rev.to_dict('records')}
+
+                with st.expander("🗓️ Último inventario de cada estante", expanded=False):
+                    d_rev = df_rev[df_rev["Unidades"] > 0].copy()
+                    d_rev["Hace"] = d_rev["Días"].map(venc.hace_cuanto)
+                    d_rev = d_rev.sort_values("Días", ascending=False, na_position="first")
+                    nunca = int(d_rev["Último inventario"].isna().sum())
+                    viejos = int((d_rev["Días"] > venc.DIAS_REVISION).sum())
+                    st.caption(f"{len(d_rev)} estantes con stock · {nunca} sin inventario registrado · "
+                               f"{viejos} con inventario de hace más de {venc.DIAS_REVISION} días")
+                    st.dataframe(d_rev[["Estante", "Unidades", "Último inventario", "Hace", "Unidades contadas", "Nota"]],
+                                 hide_index=True, use_container_width=True,
+                                 column_config={"Último inventario": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm")})
+
+                def _etq_estante(nombre):
+                    r = rev_por_id.get(int(df_ubis_tot.loc[df_ubis_tot['nombre'] == nombre, 'id_ubicacion'].iloc[0]))
+                    return f"{nombre} · inventario {venc.hace_cuanto(r['Días'] if r is not None else None)}"
+                ubi_inspeccionar = st.selectbox("🗄️ Selecciona el Estante a auditar:", df_ubis_tot['nombre'].tolist(), key="audit_sel",
+                                                format_func=_etq_estante)
                 info_u = df_ubis_tot[df_ubis_tot['nombre'] == ubi_inspeccionar].iloc[0]
                 id_estante_actual = int(info_u['id_ubicacion'])
+                rev_u = rev_por_id.get(id_estante_actual)
                 
-                c_m1, c_m2 = st.columns(2)
+                c_m1, c_m2, c_m3 = st.columns(3)
                 c_m1.metric("📦 Total de Unidades", f"{int(info_u['total_unidades'])} un.")
                 c_m2.metric("🏷️ SKUs Diferentes", f"{int(info_u['total_skus'])} productos")
+                if rev_u is not None and pd.notna(rev_u['Último inventario']):
+                    c_m3.metric("🗓️ Último inventario", f"{pd.to_datetime(rev_u['Último inventario']):%d/%m/%Y}", venc.hace_cuanto(rev_u['Días']), delta_color="off")
+                else:
+                    c_m3.metric("🗓️ Último inventario", "Nunca")
                 
                 st.divider()
                 
@@ -727,6 +753,19 @@ def vista_productos():
                                 conn.execute(text("DELETE FROM Stock_Ubicaciones WHERE sku = :sku AND id_ubicacion = :idu"), {"sku": sku_a_corregir, "idu": id_estante_actual})
                                 venc.poner(conn, sku_a_corregir, id_estante_actual, None)
                             st.success(f"Producto {sku_a_corregir} retirado del estante {ubi_inspeccionar}.")
+                            st.rerun()
+
+                    with st.container(border=True):
+                        st.markdown(f"##### ✅ Terminar inventario de {ubi_inspeccionar}")
+                        st.caption("Cuando hayas contado todo el estante y corregido cantidades y fechas, regístralo aquí. "
+                                   "Se guarda la fecha del inventario y se marcan como revisadas las fechas de vencimiento de este estante.")
+                        c_r1, c_r2 = st.columns([3, 1.4])
+                        nota_rev = c_r1.text_input("Nota (opcional):", key=f"nota_rev_{id_estante_actual}", placeholder="Ej: faltaba 1 NL044B, corregido")
+                        c_r2.write("")
+                        if c_r2.button("✅ Inventario terminado", type="primary", use_container_width=True, key=f"btn_rev_{id_estante_actual}"):
+                            with engine.begin() as conn:
+                                venc.registrar_revision(conn, id_estante_actual, nota_rev)
+                            st.success(f"Inventario de {ubi_inspeccionar} registrado hoy.")
                             st.rerun()
 
                     st.download_button(

@@ -157,3 +157,55 @@ def recibir(conn, sku, id_ubicacion, vence):
 
 def cerrar_en_camino(conn, sku):
     conn.execute(text("DELETE FROM Vencimiento_Transito WHERE sku = :s"), {"s": sku})
+
+
+# ---------------------------------------------------------------- venta: qué estante sacar primero
+# Se saca primero el que vence antes; los estantes sin fecha van al final.
+JOIN_VENCE = "LEFT JOIN Vencimiento_Ubicacion vu ON vu.sku = su.sku AND vu.id_ubicacion = su.id_ubicacion"
+ORDEN_SALIDA = "vu.vence ASC NULLS LAST"
+
+
+def etiqueta_vence(vence):
+    if vence is None or vence != vence:
+        return ""
+    if hasattr(vence, "date"):
+        vence = vence.date()
+    return f" · vence {vence:%d/%m/%Y}"
+
+
+# ---------------------------------------------------------------- inventario por estante
+def asegurar_tabla_revisiones(conn):
+    conn.execute(text("""CREATE TABLE IF NOT EXISTS Revision_Estante (
+        id SERIAL PRIMARY KEY, id_ubicacion INTEGER NOT NULL, fecha TIMESTAMP DEFAULT NOW(),
+        unidades INTEGER, skus INTEGER, nota TEXT)"""))
+
+
+def registrar_revision(conn, id_ubicacion, nota=""):
+    """Inventario terminado de un estante: guarda la fecha y marca como revisadas sus fechas de vencimiento."""
+    tot = conn.execute(text("""SELECT COALESCE(SUM(cantidad), 0), COUNT(*) FROM Stock_Ubicaciones
+                               WHERE id_ubicacion = :u AND cantidad > 0"""), {"u": int(id_ubicacion)}).fetchone()
+    conn.execute(text("""INSERT INTO Revision_Estante (id_ubicacion, unidades, skus, nota)
+                         VALUES (:u, :n, :k, :nota)"""),
+                 {"u": int(id_ubicacion), "n": int(tot[0]), "k": int(tot[1]), "nota": nota or None})
+    conn.execute(text("""UPDATE Vencimiento_Ubicacion vu SET revisado = NOW()
+                         FROM Stock_Ubicaciones su
+                         WHERE su.sku = vu.sku AND su.id_ubicacion = vu.id_ubicacion
+                           AND vu.id_ubicacion = :u AND su.cantidad > 0"""), {"u": int(id_ubicacion)})
+
+
+SQL_REVISIONES = """
+    SELECT u.id_ubicacion, u.nombre AS "Estante",
+           COALESCE((SELECT SUM(cantidad) FROM Stock_Ubicaciones su WHERE su.id_ubicacion = u.id_ubicacion AND su.cantidad > 0), 0) AS "Unidades",
+           r.fecha AS "Último inventario", r.unidades AS "Unidades contadas", r.nota AS "Nota",
+           (CURRENT_DATE - r.fecha::date) AS "Días"
+    FROM Ubicaciones_Estandar u
+    LEFT JOIN LATERAL (SELECT fecha, unidades, nota FROM Revision_Estante re
+                       WHERE re.id_ubicacion = u.id_ubicacion ORDER BY fecha DESC LIMIT 1) r ON TRUE
+"""
+
+
+def hace_cuanto(dias):
+    if dias is None or dias != dias:
+        return "nunca"
+    dias = int(dias)
+    return "hoy" if dias == 0 else ("ayer" if dias == 1 else f"hace {dias} días")

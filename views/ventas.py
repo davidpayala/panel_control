@@ -7,6 +7,7 @@ from database import engine
 import os
 import threading
 from utils import sync_woo_background, actualizar_en_google, recalcular_comprador_en_segundo_plano
+import vencimientos as venc
 
 # Asegurar que existan las columnas necesarias en la base de datos
 try:
@@ -109,13 +110,15 @@ def render_nueva_venta():
                         
                     nombre_full = f"{prod['modelo']} {prod['color']} ({prod['medida']})"
                     
-                    # Extraer de la primera ubicación disponible
-                    df_ubis = pd.read_sql(text("""
+                    # Extraer del estante que vence primero (sin fecha: al final)
+                    df_ubis = pd.read_sql(text(f"""
                         SELECT su.id_ubicacion, u.nombre || COALESCE(' · ' || um.marca, '') AS nombre, su.cantidad
                         FROM Stock_Ubicaciones su
                         JOIN Ubicaciones_Estandar u ON su.id_ubicacion = u.id_ubicacion
                         LEFT JOIN Ubicacion_Marca um ON um.sku = su.sku AND um.id_ubicacion = su.id_ubicacion
+                        {venc.JOIN_VENCE}
                         WHERE su.sku = :sku AND su.cantidad > 0
+                        ORDER BY {venc.ORDEN_SALIDA}, u.nombre
                         LIMIT 1
                     """), conn, params={"sku": btn_conf['sku']})
                     
@@ -195,13 +198,14 @@ def render_nueva_venta():
                     st.markdown(f"**{nombre_full}**")
                     
                     with engine.connect() as conn:
-                        df_ubis = pd.read_sql(text("""
-                            SELECT su.id_ubicacion, u.nombre || COALESCE(' · ' || um.marca, '') AS nombre, su.cantidad
+                        df_ubis = pd.read_sql(text(f"""
+                            SELECT su.id_ubicacion, u.nombre || COALESCE(' · ' || um.marca, '') AS nombre, su.cantidad, vu.vence
                             FROM Stock_Ubicaciones su
                             JOIN Ubicaciones_Estandar u ON su.id_ubicacion = u.id_ubicacion
                             LEFT JOIN Ubicacion_Marca um ON um.sku = su.sku AND um.id_ubicacion = su.id_ubicacion
+                            {venc.JOIN_VENCE}
                             WHERE su.sku = :sku AND su.cantidad > 0
-                            ORDER BY um.marca NULLS LAST, u.nombre
+                            ORDER BY {venc.ORDEN_SALIDA}, um.marca NULLS LAST, u.nombre
                         """), conn, params={"sku": prod['sku']})
                     
                     ubi_selec_id = None
@@ -212,7 +216,14 @@ def render_nueva_venta():
                         st.warning("⚠️ Este producto no ha sido distribuido en ubicaciones. Se descontará del general.")
                     elif not df_ubis.empty:
                         st.markdown("📍 **Selecciona el estante (y marca) de retiro:**")
-                        mapa_ubis = {f"🗄️ {row['nombre']} (Disp: {row['cantidad']} un.)": (row['id_ubicacion'], row['nombre'], row['cantidad']) for _, row in df_ubis.iterrows()}
+                        varios = len(df_ubis) > 1 and pd.notna(df_ubis.iloc[0]['vence'])
+                        mapa_ubis = {}
+                        for i_u, row in df_ubis.reset_index(drop=True).iterrows():
+                            marca_primero = "⭐ " if (varios and i_u == 0) else "🗄️ "
+                            mapa_ubis[f"{marca_primero}{row['nombre']} (Disp: {row['cantidad']} un.){venc.etiqueta_vence(row['vence'])}"] = \
+                                (row['id_ubicacion'], row['nombre'], row['cantidad'])
+                        if varios:
+                            st.info(f"⭐ Saca de **{df_ubis.iloc[0]['nombre']}**: es el que vence primero{venc.etiqueta_vence(df_ubis.iloc[0]['vence'])}.")
                         sel_ubi = st.selectbox("Extraer de:", list(mapa_ubis.keys()), label_visibility="collapsed")
                         ubi_selec_id, ubi_selec_nombre, max_disp = mapa_ubis[sel_ubi]
 
