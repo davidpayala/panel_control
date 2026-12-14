@@ -21,6 +21,22 @@ from database import engine
 import grupos_wsp
 
 LINEAS = {"principal": "KM", "default": "LENTES"}
+
+
+def _enviar_grupo(grupo_id, texto, linea):
+    ok, err = grupos_wsp.enviar_texto_grupo(grupo_id, texto, linea)
+    if ok:
+        st.session_state.pop(f"grupo_fallido_{grupo_id}", None)
+    else:
+        print(f"[chat grupos] fallo al enviar a {grupo_id} ({linea}): {err}", flush=True)
+        st.session_state[f"grupo_fallido_{grupo_id}"] = {"texto": texto, "error": str(err) or "sin respuesta", "linea": linea}
+    return ok
+
+
+def _on_submit_grupo(grupo_id, linea):
+    texto = st.session_state.get("chat_input_grupo")
+    if texto and texto.strip():
+        _enviar_grupo(grupo_id, texto, linea)
 _COLORES = ["#1f7a8c", "#b5179e", "#e85d04", "#2b9348", "#7209b7", "#d00000", "#3a86ff", "#8d6e63", "#6a994e", "#c9184a"]
 MINIATURA_PX = 220
 
@@ -370,13 +386,20 @@ def _render_conversacion(grupo_id, obtener_archivos_mensajes):
     else:
         linea_envio = lineas[0]
         st.caption(f"Se envía por la línea **{LINEAS.get(linea_envio, linea_envio)}**.")
-    nuevo = st.chat_input(f"Escribir al grupo como {LINEAS.get(linea_envio, linea_envio)}...", key="chat_input_grupo")
-    if nuevo:
-        ok, err = grupos_wsp.enviar_texto_grupo(grupo_id, nuevo, linea_envio)
-        if ok:
+    # Envío en el callback (antes de dibujar), para que el refresco automático no corte la ejecución y pierda el texto.
+    fallo = st.session_state.get(f"grupo_fallido_{grupo_id}")
+    if fallo:
+        st.error(f"❌ No se envió este mensaje ({fallo['error'][:200]}):")
+        st.code(fallo['texto'], language=None, wrap_lines=True)
+        c_r1, c_r2, _ = st.columns([20, 20, 60])
+        if c_r1.button("🔁 Reintentar", key=f"reint_g_{grupo_id}"):
+            _enviar_grupo(grupo_id, fallo['texto'], fallo['linea'])
             st.rerun()
-        else:
-            st.error(f"Error al enviar: {err}")
+        if c_r2.button("🗑️ Descartar", key=f"desc_g_{grupo_id}"):
+            st.session_state.pop(f"grupo_fallido_{grupo_id}", None)
+            st.rerun()
+    st.chat_input(f"Escribir al grupo como {LINEAS.get(linea_envio, linea_envio)}...", key="chat_input_grupo",
+                  on_submit=_on_submit_grupo, args=(grupo_id, linea_envio))
 
     # --- archivos completos, solo a pedido ---
     if adjuntos:

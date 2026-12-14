@@ -202,6 +202,23 @@ def mandar_mensaje_api(telefono, texto, sesion):
     except Exception as e:
         return False, str(e)
     
+def _enviar_desde_chat(chat_actual, destino, sesion, texto):
+    """Envía y deja constancia del fallo en session_state (con el texto) para reintentar."""
+    k_fallo = f"chat_fallido_{chat_actual}"
+    ok, res = mandar_mensaje_api(destino, texto, sesion)
+    if ok:
+        st.session_state.pop(k_fallo, None)
+    else:
+        print(f"[chat] fallo al enviar a {destino} ({sesion}): {res}", flush=True)
+        st.session_state[k_fallo] = {"texto": texto, "error": str(res) or "sin respuesta",
+                                     "destino": destino, "sesion": sesion}
+    return ok
+
+def _on_submit_chat(chat_actual, destino, sesion):
+    texto = st.session_state.get(f"chatin_{chat_actual}")
+    if texto and texto.strip():
+        _enviar_desde_chat(chat_actual, destino, sesion, texto)
+
 def get_table_name(conn):
     try:
         conn.execute(text("SELECT 1 FROM clientes LIMIT 1"))
@@ -966,12 +983,25 @@ def render_chat():
                         nombre_ult = "KM" if ultima_sesion == 'principal' else "LENTES"
                         st.markdown(f"<div style='color: #856404; background-color: #fff3cd; border: 1px solid #ffeeba; padding: 6px 10px; border-radius: 5px; font-size: 13px; font-weight: bold; margin-top: 1px;'>⚠️ Último msg. por {nombre_ult}.</div>", unsafe_allow_html=True)
 
-                txt = st.chat_input("Escribe un mensaje...")
-                
-                if txt:
-                    ok, res = mandar_mensaje_api(telefono_destino, txt, sesion_elegida)
-                    if ok: st.rerun()
-                    else: st.error(f"Error al enviar: {res}")
+                # El envío va en el callback: corre al inicio de la ejecución, antes de
+                # dibujar el chat, así el refresco automático (vigía) no puede cortarlo
+                # y perder el texto. Si falla, el texto queda guardado para reintentar.
+                k_fallo = f"chat_fallido_{chat_actual}"
+                fallo = st.session_state.get(k_fallo)
+                if fallo:
+                    st.error(f"❌ No se envió este mensaje ({fallo['error'][:200]}):")
+                    st.code(fallo['texto'], language=None, wrap_lines=True)
+                    c_r1, c_r2, _ = st.columns([20, 20, 60])
+                    if c_r1.button("🔁 Reintentar", key=f"reint_{chat_actual}"):
+                        _enviar_desde_chat(chat_actual, fallo['destino'], fallo['sesion'], fallo['texto'])
+                        st.rerun()
+                    if c_r2.button("🗑️ Descartar", key=f"desc_{chat_actual}"):
+                        st.session_state.pop(k_fallo, None)
+                        st.rerun()
+
+                st.chat_input("Escribe un mensaje...", key=f"chatin_{chat_actual}",
+                              on_submit=_on_submit_chat,
+                              args=(chat_actual, telefono_destino, sesion_elegida))
 
                 # --- 🛠️ OPCIONES ADICIONALES (AL FINAL DEL CHAT) ---
                 st.write("")
