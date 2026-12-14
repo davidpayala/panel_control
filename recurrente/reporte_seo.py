@@ -14,7 +14,9 @@ Qué hace (una vez por semana, lo dispara la tarea programada de Claude del fin 
   7. Auditoría técnica (recurrente/auditoria_web.py): velocidad en celular, doble carga,
      visitas duplicadas en Analytics/Meta, marca del schema, páginas de marca, blog,
      descripciones con promociones o errores, plugins nuevos.
-  8. Arma una lista de acciones separadas en "Claude" y "Tú", y guarda todo en la
+  8. Búsquedas de Google sobre lentes → qué página debe atraer cada una (recurrente/busquedas_seo.py);
+     si no está claro, se le pregunta al usuario.
+  9. Arma una lista de acciones separadas en "Claude" y "Tú", y guarda todo en la
      tabla seo_reportes para verlo en el panel (REPORTE → SEO web) y comparar semanas.
 
 SOLO LECTURA sobre la web. No cambia nada en WooCommerce ni en WordPress.
@@ -48,6 +50,7 @@ load_dotenv(os.path.join(_RAIZ, ".env"))
 from database import engine  # noqa: E402
 import seo_woo  # noqa: E402
 from recurrente import auditoria_web  # noqa: E402
+from recurrente import busquedas_seo  # noqa: E402
 
 SITIO = "https://kmlentes.pe"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36"
@@ -337,6 +340,10 @@ def construir_acciones(d, anterior):
     s_ant = mc.get("shopping_semana_anterior", {}).get("clicks")
     if s_act is not None and s_ant and s_ant >= 20 and s_act < s_ant * 0.7:
         claude.append(f"Los clics de Shopping bajaron de {s_ant} a {s_act}: revisar productos que perdieron visibilidad.")
+    if d.get("busquedas") and not d["busquedas"].get("error"):
+        extra = busquedas_seo.acciones(d["busquedas"])
+        claude += extra["claude"]
+        usuario += extra["usuario"]
     if d.get("auditoria"):
         prev = None
         if anterior is not None and getattr(anterior, "detalle", None):
@@ -405,6 +412,11 @@ def generar(guardar=True):
     d["blog"] = revisar_blog(s)
     log("🌐 Revisando el sitio y enlaces...")
     d["sitio"] = revisar_sitio(d["blog"]["urls_publicadas"])
+    log("🔍 Búsquedas de Google → página que debe atraerlas...")
+    try:
+        d["busquedas"] = busquedas_seo.analizar()
+    except Exception as e:
+        d["busquedas"] = {"error": str(e)[:200]}
     log("🧪 Auditoría técnica (velocidad, seguimiento, SEO)...")
     try:
         d["auditoria"] = auditoria_web.revisar(_CACHE.get("productos") or [], log=log)

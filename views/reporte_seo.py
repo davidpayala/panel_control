@@ -111,6 +111,13 @@ def render_reporte_seo():
         if sc.get("disponible") and sc.get("top_busquedas"):
             st.markdown("**Búsquedas principales en Google**")
             st.dataframe(pd.DataFrame(sc["top_busquedas"]), hide_index=True, use_container_width=True)
+        bq = det.get("busquedas") or {}
+        if bq.get("temas"):
+            st.markdown(f"**Búsquedas de Google → página destino** ({bq.get('periodo', '')})")
+            st.dataframe(pd.DataFrame([{"Tema": t["tema"], "Estado": t["estado"], "Página destino": t["url"] or "¿?",
+                                        "Impresiones": t["impresiones"], "Clics": t["clics"], "Posición": t["posicion"],
+                                        "Google muestra": ", ".join(f"{p} ({n} %)" for p, n in t["paginas_google"][:2])}
+                                       for t in bq["temas"]]).astype(str), hide_index=True, use_container_width=True)
         pags = ((det.get("auditoria") or {}).get("navegador") or {}).get("paginas") or {}
         if pags:
             st.markdown("**Velocidad en celular (4G, CPU media)**")
