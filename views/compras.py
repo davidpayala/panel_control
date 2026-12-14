@@ -260,9 +260,8 @@ def render_compras():
                     c_c3, c_c4 = st.columns(2)
                     nota_pedido = c_c3.text_input("Nota / ID Pedido:", help="Ej: Pedido #81234")
                     fecha_pedido = c_c4.date_input("Fecha de Compra:", value=date.today())
-                    vence_pedido = st.date_input("📅 Vencimiento (opcional, la caja más antigua):", value=None, format="DD/MM/YYYY",
-                                                 min_value=date(2020, 1, 1), max_value=date(2040, 12, 31),
-                                                 help="Si el proveedor ya te dijo la fecha, anótala; si no, se pone al recibir la mercadería.")
+                    vence_pedido = venc.selector(st, "📅 Vencimiento (opcional, mes y año de la caja más antigua):", None, key="vence_pedido",
+                                                 ayuda="Si el proveedor ya te dijo la fecha, anótala; si no, se pone al recibir la mercadería.")
                     
                     if st.form_submit_button("✈️ Registrar Compra y Costo", use_container_width=True):
                         with engine.connect() as conn:
@@ -358,10 +357,9 @@ def render_compras():
                     marca_grupo = col_sel.selectbox("🏷️ Marca de este pedido (hay lentes de varias marcas):", marcas_grupo,
                                                     help="Una marca por ubicación. Se usa en los lentes que tienen varias marcas; los de una sola marca usan la suya.")
                 
-                vence_grupo = col_ubi.date_input("📅 Vence (si todo el pedido vence igual):", value=None, format="DD/MM/YYYY",
-                                                 min_value=date(2020, 1, 1), max_value=date(2040, 12, 31),
-                                                 help="Opcional. Vacío = se usa la fecha anotada al registrar cada compra (si la hay). "
-                                                      "Si cada producto vence distinto, usa la tabla de abajo.")
+                vence_grupo = venc.selector(col_ubi, "📅 Vence (si todo el pedido vence igual):", None, key=f"vence_grupo_{nota_seleccionada}",
+                                            ayuda="Opcional. Vacío = se usa la fecha anotada al registrar cada compra (si la hay). "
+                                                  "Si cada producto vence distinto, usa la tabla de abajo.")
                 # Espacio para alinear el botón
                 col_btn.write("")
                 if col_btn.button(f"✅ Aceptar todo ({len(items_grupo)} items)", type="primary", use_container_width=True):
@@ -415,7 +413,7 @@ def render_compras():
             df_transito["estante_destino"] = "Sin asignar"
             df_transito["marca_destino"] = [ms[0] if len(ms) == 1 else "" for ms in df_transito["marcas_producto"].map(um.separar_marcas)]
             df_transito["ubicacion_nueva"] = df_transito["ubicacion_nueva"].fillna("-")
-            df_transito["vence"] = pd.to_datetime(df_transito["vence_camino"]).dt.date
+            df_transito["vence"] = df_transito["vence_camino"].map(venc.mes_anio)
             
             df_editor = df_transito[[
                 "✅ Llegó?", "sku", "ultima_fecha", "ultima_nota", "nombre", "Cant. Recibida", "pendiente", "stock_actual", "ubicacion_nueva", "estante_destino", "marca_destino", "vence"
@@ -436,8 +434,8 @@ def render_compras():
                     "estante_destino": st.column_config.SelectboxColumn("Almacenar en 📥", options=opciones_estantes, width="medium"),
                     "marca_destino": st.column_config.SelectboxColumn("Marca 🏷️", options=sorted({m for x in df_transito["marcas_producto"] for m in um.separar_marcas(x)}),
                                                                       width="small", help="Una marca por ubicación. Elige la marca si el lente tiene varias."),
-                    "vence": st.column_config.DateColumn("Vence 📅", format="DD/MM/YYYY", min_value=date(2020, 1, 1), max_value=date(2040, 12, 31),
-                                                         help="La caja más antigua que llegó. Si el estante ya tiene este SKU, se queda la fecha más antigua de las dos.")
+                    "vence": st.column_config.TextColumn("Vence 📅 (MM/AAAA)", width="small", validate=r"^\s*(0?[1-9]|1[0-2])\s*[/\-.]\s*(\d{2}|\d{4})\s*$",
+                                                         help="Mes y año de la caja más antigua que llegó, ej. 03/2027. Si el estante ya tiene este SKU, se queda la más antigua de las dos.")
                 },
                 hide_index=True,
                 use_container_width=True,
@@ -451,6 +449,15 @@ def render_compras():
                          and r['marca_destino'] not in marcas_por_sku.get(r['sku'], [])]
             if sin_marca:
                 st.warning("🏷️ Elige la marca (columna Marca) de: " + ", ".join(sin_marca) + " — tienen varias marcas posibles.")
+            mal_vence = []
+            for _, r in filas_ok.iterrows():
+                try:
+                    venc.leer_mes_anio(r['vence'])
+                except ValueError:
+                    mal_vence.append(r['sku'])
+            if mal_vence:
+                st.warning("📅 Escribe el vencimiento como MM/AAAA (ej. 03/2027) en: " + ", ".join(mal_vence))
+                sin_marca = sin_marca + mal_vence
             if not filas_ok.empty:
                 if st.button(f"📥 Procesar {len(filas_ok)} items marcados", type="primary", disabled=bool(sin_marca)):
                     with engine.connect() as conn:
@@ -471,7 +478,7 @@ def render_compras():
                                 if row['estante_destino'] != "Sin asignar":
                                     id_d = conn.execute(text("SELECT id_ubicacion FROM Ubicaciones_Estandar WHERE nombre = :n"), {"n": row['estante_destino']}).scalar()
                                 if row['Cant. Recibida'] > 0:
-                                    venc.recibir(conn, row['sku'], id_d, row['vence'] if pd.notna(row['vence']) else None)
+                                    venc.recibir(conn, row['sku'], id_d, venc.leer_mes_anio(row['vence']))
                                 if n_trans == 0:
                                     venc.cerrar_en_camino(conn, row['sku'])
 

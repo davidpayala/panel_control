@@ -15,9 +15,61 @@ Reglas:
   · "revisado" = última vez que alguien confirmó la fecha mirando el producto
 Las filas de estantes vacíos se ignoran (siempre se une con cantidad > 0).
 """
-from datetime import date
+import calendar
+import re
+from datetime import date, datetime
 
 from sqlalchemy import text
+
+# Las fechas de vencimiento de los empaques son solo MES y AÑO (ej. 03/2027).
+# Se guardan como el ÚLTIMO día de ese mes (se puede usar hasta fin de mes) y se muestran como MM/AAAA.
+MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic"]
+ANIOS = list(range(2024, 2041))
+FORMATO_COLUMNA = "MM/YYYY"     # para st.column_config.DateColumn
+
+
+def fin_de_mes(d):
+    """Cualquier fecha → último día de su mes (None queda None)."""
+    if d is None or d != d:
+        return None
+    if isinstance(d, datetime):      # también pandas.Timestamp
+        d = d.date()
+    return date(d.year, d.month, calendar.monthrange(d.year, d.month)[1])
+
+
+def mes_anio(d):
+    """Fecha → 'MM/AAAA' ('' si no hay)."""
+    d = fin_de_mes(d)
+    return f"{d:%m/%Y}" if d else ""
+
+
+def leer_mes_anio(txt):
+    """'03/2027', '3/27', '03-2027' → date(2027, 3, 31). Vacío → None. Inválido → ValueError."""
+    s = str(txt or "").strip()
+    if not s or s.lower() in ("nan", "none", "nat"):
+        return None
+    m = re.fullmatch(r"(\d{1,2})\s*[/\-.]\s*(\d{2}|\d{4})", s)
+    if not m or not 1 <= int(m.group(1)) <= 12:
+        raise ValueError(f"'{s}' no es MM/AAAA")
+    anio = int(m.group(2))
+    anio = anio + 2000 if anio < 100 else anio
+    return fin_de_mes(date(anio, int(m.group(1)), 1))
+
+
+def selector(contenedor, etiqueta, valor=None, key=None, ayuda=None):
+    """Dos listas (mes y año). Devuelve el último día del mes elegido, o None si falta alguno."""
+    valor = fin_de_mes(valor)
+    contenedor.markdown(f"<span style='font-size:0.875rem'>{etiqueta}</span>", unsafe_allow_html=True, help=ayuda)
+    c_m, c_a = contenedor.columns(2)
+    op_m = ["Mes"] + [f"{i:02d} · {n}" for i, n in enumerate(MESES, 1)]
+    op_a = ["Año"] + [str(a) for a in ANIOS]
+    i_m = valor.month if valor else 0
+    i_a = op_a.index(str(valor.year)) if valor and str(valor.year) in op_a else 0
+    mes = c_m.selectbox("Mes", op_m, index=i_m, key=f"{key}_mes", label_visibility="collapsed")
+    anio = c_a.selectbox("Año", op_a, index=i_a, key=f"{key}_anio", label_visibility="collapsed")
+    if mes == "Mes" or anio == "Año":
+        return None
+    return fin_de_mes(date(int(anio), op_m.index(mes), 1))
 
 SIN_ESTANTE = 0          # id_ubicacion para el stock interno aún no repartido
 MESES_ALERTA = 3         # 🟠 vence en menos de esto
@@ -38,6 +90,7 @@ def fecha(conn, sku, id_ubicacion):
 
 def poner(conn, sku, id_ubicacion, vence):
     """Fecha exacta (corrección de inventario). vence=None la borra."""
+    vence = fin_de_mes(vence)
     if not vence:
         conn.execute(text("DELETE FROM Vencimiento_Ubicacion WHERE sku = :s AND id_ubicacion = :u"),
                      {"s": sku, "u": int(id_ubicacion)})
@@ -50,6 +103,7 @@ def poner(conn, sku, id_ubicacion, vence):
 
 def sumar(conn, sku, id_ubicacion, vence, habia_stock):
     """Ingreso de unidades: con stock previo en ese estante se queda la fecha más antigua; si estaba vacío, la nueva."""
+    vence = fin_de_mes(vence)
     if not vence:
         if not habia_stock:   # estante vacío y sin fecha nueva: no arrastrar la fecha de un lote que ya no está
             poner(conn, sku, id_ubicacion, None)
@@ -139,6 +193,7 @@ def asegurar_tabla_transito(conn):
 
 def anotar_en_camino(conn, sku, vence):
     """Compra registrada con fecha: si ya había otra en camino, se queda la más antigua."""
+    vence = fin_de_mes(vence)
     if not vence:
         return
     conn.execute(text("""INSERT INTO Vencimiento_Transito (sku, vence) VALUES (:s, :v)
@@ -168,9 +223,7 @@ ORDEN_SALIDA = "vu.vence ASC NULLS LAST"
 def etiqueta_vence(vence):
     if vence is None or vence != vence:
         return ""
-    if hasattr(vence, "date"):
-        vence = vence.date()
-    return f" · vence {vence:%d/%m/%Y}"
+    return f" · vence {mes_anio(vence)}"
 
 
 # ---------------------------------------------------------------- inventario por estante

@@ -529,10 +529,9 @@ def vista_productos():
                                 value=1,
                                 help=f"Solo puedes asignar hasta {disponible_para_asignar} unidades más."
                             )
-                            vence_asignar = st.date_input(
-                                "📅 Vence (la caja más antigua de estas unidades):", value=vence_libres, format="DD/MM/YYYY",
-                                min_value=date(2020, 1, 1), max_value=date(2040, 12, 31),
-                                help="Si el estante ya tiene este SKU con fecha, se queda la más antigua de las dos. Vacío = no se sabe.")
+                            vence_asignar = venc.selector(
+                                st, "📅 Vence (mes y año de la caja más antigua de estas unidades):", vence_libres, key=f"asig_vence_{sku_sel}",
+                                ayuda="Si el estante ya tiene este SKU con fecha, se queda la más antigua de las dos. Vacío = no se sabe.")
                             
                             if st.form_submit_button("💾 Guardar Ubicación", type="primary"):
                                 if cant_asignar > disponible_para_asignar:
@@ -555,7 +554,7 @@ def vista_productos():
                     if not df_reparto.empty:
                         df_reparto["Estado"] = df_reparto["Vence"].map(venc.semaforo)
                         st.dataframe(df_reparto[['Estante', 'Marca', 'Unidades', 'Vence', 'Estado', 'Última Revisión']], hide_index=True, use_container_width=True,
-                                     column_config={"Vence": st.column_config.DateColumn("Vence 📅", format="DD/MM/YYYY")})
+                                     column_config={"Vence": st.column_config.DateColumn("Vence 📅", format=venc.FORMATO_COLUMNA)})
                         if len(marcas_sku) > 1:
                             with st.expander("🏷️ Cambiar la marca de un estante"):
                                 cm_a, cm_b, cm_c = st.columns([2, 2, 1])
@@ -593,10 +592,10 @@ def vista_productos():
                             )
                             vence_actual = df_reparto[df_reparto['Estante'] == estante_a_modificar]['Vence'].values[0]
                             vence_actual = pd.to_datetime(vence_actual).date() if pd.notna(vence_actual) else None
-                            nuevo_vence = st.date_input(
-                                "📅 Vence (la caja más antigua que queda en este estante):", value=vence_actual, format="DD/MM/YYYY",
-                                min_value=date(2020, 1, 1), max_value=date(2040, 12, 31), key=f"mod_vence_{sku_sel}_{estante_a_modificar}",
-                                help="Fecha exacta: si ya se vendieron las cajas viejas, pon la del lote que queda.")
+                            nuevo_vence = venc.selector(
+                                st, "📅 Vence (mes y año de la caja más antigua que queda en este estante):", vence_actual,
+                                key=f"mod_vence_{sku_sel}_{estante_a_modificar}",
+                                ayuda="Si ya se vendieron las cajas viejas, pon la del lote que queda.")
                             
                             b_col1, b_col2 = st.columns(2)
                             if b_col1.button("💾 Sobreescribir Cantidad y Fecha", type="secondary", use_container_width=True):
@@ -701,7 +700,7 @@ def vista_productos():
                 else:
                     df_contenido["Estado"] = df_contenido["Vence"].map(venc.semaforo)
                     st.dataframe(df_contenido[['SKU', 'Producto', 'Marca', 'Unidades', 'Stock Global', 'Vence', 'Estado', 'Último Conteo']], use_container_width=True, hide_index=True,
-                                 column_config={"Vence": st.column_config.DateColumn("Vence 📅", format="DD/MM/YYYY")})
+                                 column_config={"Vence": st.column_config.DateColumn("Vence 📅", format=venc.FORMATO_COLUMNA)})
                     
                     # =========================================================
                     # CORRECCIÓN DIRECTA BLINDADA
@@ -728,10 +727,10 @@ def vista_productos():
                         )
                         vence_aud = datos_sku_sel['Vence']
                         vence_aud = pd.to_datetime(vence_aud).date() if pd.notna(vence_aud) else None
-                        nuevo_vence_aud = st.date_input(
-                            "📅 Vence (la caja más antigua de este SKU en este estante):", value=vence_aud, format="DD/MM/YYYY",
-                            min_value=date(2020, 1, 1), max_value=date(2040, 12, 31), key=f"aud_vence_{id_estante_actual}_{sku_a_corregir}",
-                            help="Mira la caja que vence primero en este estante y pon su fecha. Vacío = no se sabe.")
+                        nuevo_vence_aud = venc.selector(
+                            st, "📅 Vence (mes y año de la caja más antigua de este SKU en este estante):", vence_aud,
+                            key=f"aud_vence_{id_estante_actual}_{sku_a_corregir}",
+                            ayuda="Mira la caja que vence primero en este estante y pon su mes y año. Vacío = no se sabe.")
                         
                         b_aud1, b_aud2 = st.columns(2)
                         if b_aud1.button("💾 Actualizar este Estante (cantidad y fecha)", type="secondary", use_container_width=True):
@@ -770,7 +769,7 @@ def vista_productos():
 
                     st.download_button(
                         label=f"📥 Descargar Lista de Estante {ubi_inspeccionar} (CSV)",
-                        data=df_contenido[['SKU', 'Producto', 'Marca', 'Unidades', 'Vence', 'Último Conteo']].to_csv(index=False).encode('utf-8'),
+                        data=df_contenido[['SKU', 'Producto', 'Marca', 'Unidades', 'Vence', 'Último Conteo']].assign(Vence=lambda x: x['Vence'].map(venc.mes_anio)).to_csv(index=False).encode('utf-8'),
                         file_name=f"Inventario_Estante_{ubi_inspeccionar}.csv",
                         mime="text/csv",
                         use_container_width=True
@@ -815,11 +814,11 @@ def vista_productos():
                 d = d.sort_values(["Vence", "Estante", "SKU"], na_position="last")
                 st.dataframe(d[["Estado", "Vence", "Días", "SKU", "Producto", "Estante", "Marca", "Unidades", "Revisado"]],
                              hide_index=True, use_container_width=True,
-                             column_config={"Vence": st.column_config.DateColumn("Vence 📅", format="DD/MM/YYYY"),
+                             column_config={"Vence": st.column_config.DateColumn("Vence 📅", format=venc.FORMATO_COLUMNA),
                                             "Revisado": st.column_config.DatetimeColumn("Revisado", format="DD/MM/YYYY"),
                                             "Días": st.column_config.NumberColumn("Días", format="%d")})
                 st.download_button("📥 Descargar lista (CSV) para revisar en el almacén",
-                                   d[["Estado", "Vence", "SKU", "Producto", "Estante", "Marca", "Unidades"]].to_csv(index=False).encode("utf-8"),
+                                   d[["Estado", "Vence", "SKU", "Producto", "Estante", "Marca", "Unidades"]].assign(Vence=lambda x: x["Vence"].map(venc.mes_anio)).to_csv(index=False).encode("utf-8"),
                                    file_name=f"Vencimientos_{date.today():%Y%m%d}.csv", mime="text/csv", use_container_width=True)
 
                 with st.expander("✏️ Anotar o confirmar una fecha", expanded=False):
@@ -828,14 +827,13 @@ def vista_productos():
                     sku_v, est_v = sel.split(" · ", 1)
                     fila_v = df_v[(df_v["SKU"] == sku_v) & (df_v["Estante"] == est_v)].iloc[0]
                     actual_v = pd.to_datetime(fila_v["Vence"]).date() if pd.notna(fila_v["Vence"]) else None
-                    nueva_v = st.date_input("📅 Vence (la caja más antigua):", value=actual_v, format="DD/MM/YYYY",
-                                            min_value=date(2020, 1, 1), max_value=date(2040, 12, 31), key=f"venc_fecha_{sel}")
+                    nueva_v = venc.selector(st, "📅 Vence (mes y año de la caja más antigua):", actual_v, key=f"venc_fecha_{sel}")
                     b1, b2 = st.columns(2)
                     id_v = int(fila_v["id_ubicacion"])
                     if b1.button("💾 Guardar fecha", type="primary", use_container_width=True, key="venc_guardar"):
                         with engine.begin() as conn:
                             venc.poner(conn, sku_v, id_v, nueva_v)
-                        st.success(f"{sku_v} en {est_v}: vence {nueva_v:%d/%m/%Y}." if nueva_v else f"{sku_v} en {est_v}: fecha borrada.")
+                        st.success(f"{sku_v} en {est_v}: vence {venc.mes_anio(nueva_v)}." if nueva_v else f"{sku_v} en {est_v}: fecha borrada.")
                         st.rerun()
                     if b2.button("✅ Revisado, la fecha sigue igual", use_container_width=True, key="venc_ok", disabled=actual_v is None):
                         with engine.begin() as conn:
