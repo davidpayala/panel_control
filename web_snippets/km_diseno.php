@@ -301,10 +301,11 @@ add_filter( 'render_block_woocommerce/proceed-to-checkout-block', function ( $ht
 	return '<p class="km-aviso-contra"><strong>¿Estás en Lima?</strong> Elige «Delivery a domicilio» y paga al recibir, sin adelanto (efectivo o Yape). <a href="/envios/">Ver cobertura</a></p>' . $html;
 } );
 
-// Portada: descripción para Google con envío gratis y contraentrega en Lima.
+// Portada: descripción para Google con envío gratis y contraentrega en Lima (incluye «pupilentes»: búsqueda
+// con más impresiones, asignada a la portada por el usuario el 14-dic-2026).
 add_filter( 'rank_math/frontend/description', function ( $desc ) {
 	return is_front_page()
-		? 'Lentes de contacto naturales y de fantasía: FreshLady y Meetone con registro sanitario. Envío gratis a todo el Perú y pago contra entrega en Lima.'
+		? 'Lentes de contacto y pupilentes naturales y de fantasía: FreshLady y Meetone con registro sanitario. Envío gratis a todo el Perú; contraentrega en Lima.'
 		: $desc;
 }, 20 );
 

@@ -117,3 +117,51 @@ add_filter( 'rank_math/sitemap/entry', function ( $url, $type, $object ) {
 	}
 	return $url;
 }, 99, 3 );
+
+// 4) Marcas con página propia (decisión del usuario 14-dic-2026): la página /marca/… cede ante la página
+//    principal de la marca (canonical hacia ella y fuera del sitemap), para que no compitan en Google.
+if ( ! function_exists( 'km_marca_pagina_principal' ) ) {
+	function km_marca_pagina_principal( $slug ) {
+		$paginas = array(
+			'freshlady' => '/lentes-de-contacto-freshlady/',
+			'meetone'   => '/lentes-de-contacto-meetone/',
+		);
+		return isset( $paginas[ $slug ] ) ? home_url( $paginas[ $slug ] ) : '';
+	}
+}
+
+add_filter( 'rank_math/frontend/canonical', function ( $canonical ) {
+	$t = km_marca_actual();
+	if ( $t ) {
+		$principal = km_marca_pagina_principal( $t->slug );
+		if ( $principal ) {
+			return $principal;
+		}
+	}
+	return $canonical;
+}, 99 );
+
+add_filter( 'rank_math/sitemap/entry', function ( $url, $type, $object ) {
+	if ( 'term' === $type && $object instanceof WP_Term && 'product_brand' === $object->taxonomy
+		&& km_marca_pagina_principal( $object->slug ) ) {
+		return false;
+	}
+	return $url;
+}, 100, 3 );
+
+// 5) Direcciones con ?add-to-cart= (decisión del usuario 14-dic-2026): WooCommerce las bloquea en el
+//    robots.txt, así que Google las indexaba sin poder ver que son copias de la ficha. Se quitan esas
+//    líneas del robots.txt y esas direcciones se marcan noindex para que Google las saque.
+add_filter( 'robots_txt', function ( $salida ) {
+	$lineas = preg_split( '/\r\n|\r|\n/', (string) $salida );
+	$lineas = array_filter( $lineas, function ( $l ) {
+		return false === strpos( $l, 'add-to-cart=' );
+	} );
+	return implode( PHP_EOL, $lineas );
+}, 99 );
+
+add_action( 'send_headers', function () {
+	if ( isset( $_GET['add-to-cart'] ) ) {
+		header( 'X-Robots-Tag: noindex, follow', true );
+	}
+} );
