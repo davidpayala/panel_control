@@ -31,7 +31,8 @@ import seo_woo
 
 MEDIDA = re.compile(r"^(.+)-(\d{4})$")
 TABLAS_SKU = ["proveedor_mapeo", "historial_estados", "historial_facebook", "historialanual",
-              "stock_mensual_historico", "ubicacion_marca", "woo_permalinks"]
+              "stock_mensual_historico", "ubicacion_marca", "woo_permalinks",
+              "vencimiento_ubicacion", "vencimiento_transito"]
 META_CON_SKU = ("rank_math_", "km_", "_wc_gla")
 
 

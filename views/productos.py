@@ -6,6 +6,8 @@ from sqlalchemy import text
 from database import engine
 import utils
 import ubicaciones_marca as um
+import vencimientos as venc
+from datetime import date, timedelta
 
 # =========================================================================
 # AUTO-CREACIÓN DE TABLA MAESTRA PREVENTIVA
@@ -429,12 +431,13 @@ def vista_productos():
         try:
             with engine.begin() as conn:
                 um.asegurar_columna(conn)
+                venc.asegurar_tabla(conn)
         except Exception as e:
-            st.warning(f"No se pudo preparar la marca por ubicación: {e}")
+            st.warning(f"No se pudo preparar la marca/vencimiento por ubicación: {e}")
 
         st.subheader("📍 Control de Stock, Estantes y Auditoría")
         
-        subtab_dist, subtab_audit = st.tabs(["📦 Distribuir y Asignar Stock", "🔍 Inspeccionar Estantes y Corregir"])
+        subtab_dist, subtab_audit, subtab_venc = st.tabs(["📦 Distribuir y Asignar Stock", "🔍 Inspeccionar Estantes y Corregir", "📅 Vencimientos"])
 
         # ---------------------------------------------------------
         # SUB-PESTAÑA 1: ASIGNAR Y DISTRIBUIR STOCK
@@ -475,16 +478,19 @@ def vista_productos():
                     with engine.connect() as conn:
                         df_reparto = pd.read_sql(text("""
                             SELECT su.id_ubicacion, u.nombre as "Estante", COALESCE(um.marca, '') as "Marca", su.cantidad as "Unidades", 
+                                   vu.vence as "Vence",
                                    TO_CHAR(su.fecha_actualizacion, 'DD/MM/YYYY HH24:MI') as "Última Revisión"
                             FROM Stock_Ubicaciones su
                             JOIN Ubicaciones_Estandar u ON su.id_ubicacion = u.id_ubicacion
                             LEFT JOIN Ubicacion_Marca um ON um.sku = su.sku AND um.id_ubicacion = su.id_ubicacion
+                            LEFT JOIN Vencimiento_Ubicacion vu ON vu.sku = su.sku AND vu.id_ubicacion = su.id_ubicacion
                             WHERE su.sku = :sku AND su.cantidad > 0
                             ORDER BY u.nombre
                         """), conn, params={"sku": sku_sel})
                     
                     with engine.connect() as conn:
                         marcas_sku = um.marcas_de_sku(conn, sku_sel)
+                        vence_libres = venc.fecha(conn, sku_sel, venc.SIN_ESTANTE)
                     ya_asignado = int(df_reparto['Unidades'].sum()) if not df_reparto.empty else 0
                     disponible_para_asignar = stock_total_sku - ya_asignado
                     
@@ -492,7 +498,7 @@ def vista_productos():
                     cm1.metric("📦 Stock Total Sistema", f"{stock_total_sku} un.")
                     cm2.metric("📍 Ya en Estantes", f"{ya_asignado} un.")
                     cm3.metric("⚠️ Pendiente Asignar", f"{disponible_para_asignar} un.", delta=disponible_para_asignar if disponible_para_asignar > 0 else None)
-                    
+
                     st.divider()
 
                     # =========================================================
@@ -522,6 +528,10 @@ def vista_productos():
                                 value=1,
                                 help=f"Solo puedes asignar hasta {disponible_para_asignar} unidades más."
                             )
+                            vence_asignar = st.date_input(
+                                "📅 Vence (la caja más antigua de estas unidades):", value=vence_libres, format="DD/MM/YYYY",
+                                min_value=date(2020, 1, 1), max_value=date(2040, 12, 31),
+                                help="Si el estante ya tiene este SKU con fecha, se queda la más antigua de las dos. Vacío = no se sabe.")
                             
                             if st.form_submit_button("💾 Guardar Ubicación", type="primary"):
                                 if cant_asignar > disponible_para_asignar:
@@ -530,7 +540,9 @@ def vista_productos():
                                     try:
                                         with engine.begin() as conn:
                                             id_ubi = conn.execute(text("SELECT id_ubicacion FROM Ubicaciones_Estandar WHERE nombre = :n"), {"n": ubi_asignar}).scalar()
+                                            habia = venc.cantidad_en(conn, sku_sel, id_ubi) > 0
                                             um.sumar_en_ubicacion(conn, sku_sel, id_ubi, cant_asignar, marca_asignar)
+                                            venc.al_repartir(conn, sku_sel, id_ubi, vence_asignar, habia)
                                         st.success(f"Se sumaron {cant_asignar} unidades al estante {um.etiqueta(ubi_asignar, marca_asignar)}.")
                                         st.rerun()
                                     except ValueError as e:
@@ -540,7 +552,9 @@ def vista_productos():
                     
                     st.markdown("##### 📦 Ubicaciones registradas para este SKU:")
                     if not df_reparto.empty:
-                        st.dataframe(df_reparto[['Estante', 'Marca', 'Unidades', 'Última Revisión']], hide_index=True, use_container_width=True)
+                        df_reparto["Estado"] = df_reparto["Vence"].map(venc.semaforo)
+                        st.dataframe(df_reparto[['Estante', 'Marca', 'Unidades', 'Vence', 'Estado', 'Última Revisión']], hide_index=True, use_container_width=True,
+                                     column_config={"Vence": st.column_config.DateColumn("Vence 📅", format="DD/MM/YYYY")})
                         if len(marcas_sku) > 1:
                             with st.expander("🏷️ Cambiar la marca de un estante"):
                                 cm_a, cm_b, cm_c = st.columns([2, 2, 1])
@@ -576,18 +590,26 @@ def vista_productos():
                                 value=val_default_seguro,
                                 help="Pon el número real o usa el botón rojo para eliminar."
                             )
+                            vence_actual = df_reparto[df_reparto['Estante'] == estante_a_modificar]['Vence'].values[0]
+                            vence_actual = pd.to_datetime(vence_actual).date() if pd.notna(vence_actual) else None
+                            nuevo_vence = st.date_input(
+                                "📅 Vence (la caja más antigua que queda en este estante):", value=vence_actual, format="DD/MM/YYYY",
+                                min_value=date(2020, 1, 1), max_value=date(2040, 12, 31), key=f"mod_vence_{sku_sel}_{estante_a_modificar}",
+                                help="Fecha exacta: si ya se vendieron las cajas viejas, pon la del lote que queda.")
                             
                             b_col1, b_col2 = st.columns(2)
-                            if b_col1.button("💾 Sobreescribir Cantidad", type="secondary", use_container_width=True):
+                            if b_col1.button("💾 Sobreescribir Cantidad y Fecha", type="secondary", use_container_width=True):
                                 id_ubi_mod = df_reparto[df_reparto['Estante'] == estante_a_modificar]['id_ubicacion'].values[0]
                                 with engine.begin() as conn:
                                     if nueva_cant_estante == 0:
                                         conn.execute(text("DELETE FROM Stock_Ubicaciones WHERE sku = :sku AND id_ubicacion = :idu"), {"sku": sku_sel, "idu": int(id_ubi_mod)})
+                                        venc.poner(conn, sku_sel, id_ubi_mod, None)
                                     else:
                                         conn.execute(text("""
                                             UPDATE Stock_Ubicaciones SET cantidad = :c, fecha_actualizacion = CURRENT_TIMESTAMP
                                             WHERE sku = :sku AND id_ubicacion = :idu
                                         """), {"c": nueva_cant_estante, "sku": sku_sel, "idu": int(id_ubi_mod)})
+                                        venc.poner(conn, sku_sel, id_ubi_mod, nuevo_vence)
                                 st.success(f"Estante {estante_a_modificar} actualizado a {nueva_cant_estante} un.")
                                 st.rerun()
 
@@ -595,6 +617,7 @@ def vista_productos():
                                 id_ubi_mod = df_reparto[df_reparto['Estante'] == estante_a_modificar]['id_ubicacion'].values[0]
                                 with engine.begin() as conn:
                                     conn.execute(text("DELETE FROM Stock_Ubicaciones WHERE sku = :sku AND id_ubicacion = :idu"), {"sku": sku_sel, "idu": int(id_ubi_mod)})
+                                    venc.poner(conn, sku_sel, id_ubi_mod, None)
                                 st.success(f"SKU retirado completamente del estante {estante_a_modificar}.")
                                 st.rerun()
                     else:
@@ -636,11 +659,13 @@ def vista_productos():
                             COALESCE(um.marca, '') as "Marca",
                             su.cantidad as "Unidades",
                             v.stock_interno as "Stock Global",
+                            vu.vence as "Vence",
                             TO_CHAR(su.fecha_actualizacion, 'DD/MM/YYYY HH24:MI:SS') as "Último Conteo"
                         FROM Stock_Ubicaciones su
                         JOIN Variantes v ON su.sku = v.sku
                         JOIN Productos p ON v.id_producto = p.id_producto
                         LEFT JOIN Ubicacion_Marca um ON um.sku = su.sku AND um.id_ubicacion = su.id_ubicacion
+                        LEFT JOIN Vencimiento_Ubicacion vu ON vu.sku = su.sku AND vu.id_ubicacion = su.id_ubicacion
                         WHERE su.id_ubicacion = :idu AND su.cantidad > 0
                         ORDER BY su.fecha_actualizacion DESC, su.sku ASC
                     """), conn, params={"idu": id_estante_actual})
@@ -648,7 +673,9 @@ def vista_productos():
                 if df_contenido.empty:
                     st.warning(f"El estante **{ubi_inspeccionar}** está completamente vacío en este momento.")
                 else:
-                    st.dataframe(df_contenido[['SKU', 'Producto', 'Marca', 'Unidades', 'Stock Global', 'Último Conteo']], use_container_width=True, hide_index=True)
+                    df_contenido["Estado"] = df_contenido["Vence"].map(venc.semaforo)
+                    st.dataframe(df_contenido[['SKU', 'Producto', 'Marca', 'Unidades', 'Stock Global', 'Vence', 'Estado', 'Último Conteo']], use_container_width=True, hide_index=True,
+                                 column_config={"Vence": st.column_config.DateColumn("Vence 📅", format="DD/MM/YYYY")})
                     
                     # =========================================================
                     # CORRECCIÓN DIRECTA BLINDADA
@@ -673,33 +700,109 @@ def vista_productos():
                             value=val_audit_seguro,
                             help=f"El stock global en sistema es de {stock_global} un."
                         )
+                        vence_aud = datos_sku_sel['Vence']
+                        vence_aud = pd.to_datetime(vence_aud).date() if pd.notna(vence_aud) else None
+                        nuevo_vence_aud = st.date_input(
+                            "📅 Vence (la caja más antigua de este SKU en este estante):", value=vence_aud, format="DD/MM/YYYY",
+                            min_value=date(2020, 1, 1), max_value=date(2040, 12, 31), key=f"aud_vence_{id_estante_actual}_{sku_a_corregir}",
+                            help="Mira la caja que vence primero en este estante y pon su fecha. Vacío = no se sabe.")
                         
                         b_aud1, b_aud2 = st.columns(2)
-                        if b_aud1.button("💾 Actualizar este Estante", type="secondary", use_container_width=True):
+                        if b_aud1.button("💾 Actualizar este Estante (cantidad y fecha)", type="secondary", use_container_width=True):
                             with engine.begin() as conn:
                                 if nueva_cant_audit == 0:
                                     conn.execute(text("DELETE FROM Stock_Ubicaciones WHERE sku = :sku AND id_ubicacion = :idu"), {"sku": sku_a_corregir, "idu": id_estante_actual})
+                                    venc.poner(conn, sku_a_corregir, id_estante_actual, None)
                                 else:
                                     conn.execute(text("""
                                         UPDATE Stock_Ubicaciones SET cantidad = :c, fecha_actualizacion = CURRENT_TIMESTAMP
                                         WHERE sku = :sku AND id_ubicacion = :idu
                                     """), {"c": nueva_cant_audit, "sku": sku_a_corregir, "idu": id_estante_actual})
+                                    venc.poner(conn, sku_a_corregir, id_estante_actual, nuevo_vence_aud)
                             st.success(f"¡Corregido! Ahora hay {nueva_cant_audit} un. de {sku_a_corregir} en {ubi_inspeccionar}.")
                             st.rerun()
 
                         if b_aud2.button("🗑️ Retirar Producto del Estante", type="primary", use_container_width=True):
                             with engine.begin() as conn:
                                 conn.execute(text("DELETE FROM Stock_Ubicaciones WHERE sku = :sku AND id_ubicacion = :idu"), {"sku": sku_a_corregir, "idu": id_estante_actual})
+                                venc.poner(conn, sku_a_corregir, id_estante_actual, None)
                             st.success(f"Producto {sku_a_corregir} retirado del estante {ubi_inspeccionar}.")
                             st.rerun()
 
                     st.download_button(
                         label=f"📥 Descargar Lista de Estante {ubi_inspeccionar} (CSV)",
-                        data=df_contenido[['SKU', 'Producto', 'Marca', 'Unidades', 'Último Conteo']].to_csv(index=False).encode('utf-8'),
+                        data=df_contenido[['SKU', 'Producto', 'Marca', 'Unidades', 'Vence', 'Último Conteo']].to_csv(index=False).encode('utf-8'),
                         file_name=f"Inventario_Estante_{ubi_inspeccionar}.csv",
                         mime="text/csv",
                         use_container_width=True
                     )
+
+        # ---------------------------------------------------------
+        # SUB-PESTAÑA 3: VENCIMIENTOS (una fecha por SKU y estante: la más antigua)
+        # ---------------------------------------------------------
+        with subtab_venc:
+            st.markdown("#### 📅 Vencimientos del stock físico")
+            st.caption("Una fecha por producto y estante: la de la caja que vence primero. "
+                       "Se anota al recibir la compra y se confirma en cada inventario.")
+            with engine.connect() as conn:
+                df_v = pd.read_sql(text(venc.SQL_REPORTE), conn)
+            if df_v.empty:
+                st.info("No hay stock físico.")
+            else:
+                df_v["Estado"] = df_v["Vence"].map(venc.semaforo)
+                df_v["Días"] = (pd.to_datetime(df_v["Vence"]) - pd.Timestamp(date.today())).dt.days
+                hace = pd.Timestamp.now() - pd.Timedelta(days=venc.DIAS_REVISION)
+                df_v["Revisar"] = df_v["Revisado"].isna() | (pd.to_datetime(df_v["Revisado"]) < hace)
+
+                cats = sorted(df_v["Categoría"].dropna().unique().tolist())
+                f1, f2, f3 = st.columns([1.2, 2, 1])
+                cat_sel = f1.selectbox("Categoría:", ["Todas"] + cats, index=(cats.index("Lentes") + 1) if "Lentes" in cats else 0, key="venc_cat")
+                estados = ["🔴 Vencido", f"🟠 < {venc.MESES_ALERTA} meses", f"🟡 < {venc.MESES_AVISO} meses", "⚪ Sin fecha", "🟢 OK"]
+                est_sel = f2.multiselect("Mostrar:", estados, default=estados[:4], key="venc_est")
+                solo_rev = f3.checkbox("Sin revisar > 90 días", key="venc_rev")
+
+                d = df_v if cat_sel == "Todas" else df_v[df_v["Categoría"] == cat_sel]
+                k1, k2, k3, k4, k5 = st.columns(5)
+                for col_k, est in zip((k1, k2, k3, k4), estados[:4]):
+                    sub = d[d["Estado"] == est]
+                    col_k.metric(est, f"{int(sub['Unidades'].sum())} un.", f"{len(sub)} ubic.", delta_color="off")
+                con_fecha = d["Vence"].notna()
+                k5.metric("Con fecha", f"{int(d.loc[con_fecha, 'Unidades'].sum())}/{int(d['Unidades'].sum())} un.")
+
+                if est_sel:
+                    d = d[d["Estado"].isin(est_sel)]
+                if solo_rev:
+                    d = d[d["Revisar"]]
+                d = d.sort_values(["Vence", "Estante", "SKU"], na_position="last")
+                st.dataframe(d[["Estado", "Vence", "Días", "SKU", "Producto", "Estante", "Marca", "Unidades", "Revisado"]],
+                             hide_index=True, use_container_width=True,
+                             column_config={"Vence": st.column_config.DateColumn("Vence 📅", format="DD/MM/YYYY"),
+                                            "Revisado": st.column_config.DatetimeColumn("Revisado", format="DD/MM/YYYY"),
+                                            "Días": st.column_config.NumberColumn("Días", format="%d")})
+                st.download_button("📥 Descargar lista (CSV) para revisar en el almacén",
+                                   d[["Estado", "Vence", "SKU", "Producto", "Estante", "Marca", "Unidades"]].to_csv(index=False).encode("utf-8"),
+                                   file_name=f"Vencimientos_{date.today():%Y%m%d}.csv", mime="text/csv", use_container_width=True)
+
+                with st.expander("✏️ Anotar o confirmar una fecha", expanded=False):
+                    opciones = [f"{r.SKU} · {r.Estante}" for r in d.itertuples()] or [f"{r.SKU} · {r.Estante}" for r in df_v.itertuples()]
+                    sel = st.selectbox("Producto y estante:", opciones, key="venc_sel")
+                    sku_v, est_v = sel.split(" · ", 1)
+                    fila_v = df_v[(df_v["SKU"] == sku_v) & (df_v["Estante"] == est_v)].iloc[0]
+                    actual_v = pd.to_datetime(fila_v["Vence"]).date() if pd.notna(fila_v["Vence"]) else None
+                    nueva_v = st.date_input("📅 Vence (la caja más antigua):", value=actual_v, format="DD/MM/YYYY",
+                                            min_value=date(2020, 1, 1), max_value=date(2040, 12, 31), key=f"venc_fecha_{sel}")
+                    b1, b2 = st.columns(2)
+                    id_v = int(fila_v["id_ubicacion"])
+                    if b1.button("💾 Guardar fecha", type="primary", use_container_width=True, key="venc_guardar"):
+                        with engine.begin() as conn:
+                            venc.poner(conn, sku_v, id_v, nueva_v)
+                        st.success(f"{sku_v} en {est_v}: vence {nueva_v:%d/%m/%Y}." if nueva_v else f"{sku_v} en {est_v}: fecha borrada.")
+                        st.rerun()
+                    if b2.button("✅ Revisado, la fecha sigue igual", use_container_width=True, key="venc_ok", disabled=actual_v is None):
+                        with engine.begin() as conn:
+                            venc.marcar_revisado(conn, sku_v, id_v)
+                        st.success("Marcado como revisado hoy.")
+                        st.rerun()
 
 # ==============================================================================
 # BUSCADOR: ¿QUÉ MODELOS DE LENTES TIENEN TODAS ESTAS MEDIDAS?

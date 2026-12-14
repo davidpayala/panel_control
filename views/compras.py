@@ -8,6 +8,7 @@ from database import engine
 import threading
 from utils import sync_woo_background
 import ubicaciones_marca as um
+import vencimientos as venc
 
 def render_compras():
     st.subheader("🚢 Gestión de Importaciones y Reposición")
@@ -259,6 +260,9 @@ def render_compras():
                     c_c3, c_c4 = st.columns(2)
                     nota_pedido = c_c3.text_input("Nota / ID Pedido:", help="Ej: Pedido #81234")
                     fecha_pedido = c_c4.date_input("Fecha de Compra:", value=date.today())
+                    vence_pedido = st.date_input("📅 Vencimiento (opcional, la caja más antigua):", value=None, format="DD/MM/YYYY",
+                                                 min_value=date(2020, 1, 1), max_value=date(2040, 12, 31),
+                                                 help="Si el proveedor ya te dijo la fecha, anótala; si no, se pone al recibir la mercadería.")
                     
                     if st.form_submit_button("✈️ Registrar Compra y Costo", use_container_width=True):
                         with engine.connect() as conn:
@@ -284,6 +288,8 @@ def render_compras():
                                     "nota": nota_pedido, 
                                     "fec": fecha_pedido
                                 })
+                                venc.asegurar_tabla_transito(conn)
+                                venc.anotar_en_camino(conn, sku_pedido, vence_pedido)
                                 
                                 trans.commit()
                                 st.success("✅ Compra y costos registrados correctamente.")
@@ -301,6 +307,8 @@ def render_compras():
         try:
             with engine.begin() as conn:
                 um.asegurar_columna(conn)
+                venc.asegurar_tabla(conn)
+                venc.asegurar_tabla_transito(conn)
         except Exception:
             pass
         with engine.connect() as conn:
@@ -318,7 +326,8 @@ def render_compras():
                      WHERE su.sku = v.sku AND su.cantidad > 0) as ubicacion_nueva,
                     p.marca as marcas_producto,
                     (SELECT nota FROM Movimientos m WHERE m.sku = v.sku AND m.tipo_movimiento = 'PEDIDO_IMPORT' ORDER BY m.fecha DESC LIMIT 1) as ultima_nota,
-                    (SELECT date(fecha) FROM Movimientos m WHERE m.sku = v.sku AND m.tipo_movimiento = 'PEDIDO_IMPORT' ORDER BY m.fecha DESC LIMIT 1) as ultima_fecha
+                    (SELECT date(fecha) FROM Movimientos m WHERE m.sku = v.sku AND m.tipo_movimiento = 'PEDIDO_IMPORT' ORDER BY m.fecha DESC LIMIT 1) as ultima_fecha,
+                    (SELECT vt.vence FROM Vencimiento_Transito vt WHERE vt.sku = v.sku) as vence_camino
                 FROM Variantes v
                 JOIN Productos p ON v.id_producto = p.id_producto
                 WHERE v.stock_transito > 0
@@ -349,6 +358,10 @@ def render_compras():
                     marca_grupo = col_sel.selectbox("🏷️ Marca de este pedido (hay lentes de varias marcas):", marcas_grupo,
                                                     help="Una marca por ubicación. Se usa en los lentes que tienen varias marcas; los de una sola marca usan la suya.")
                 
+                vence_grupo = col_ubi.date_input("📅 Vence (si todo el pedido vence igual):", value=None, format="DD/MM/YYYY",
+                                                 min_value=date(2020, 1, 1), max_value=date(2040, 12, 31),
+                                                 help="Opcional. Vacío = se usa la fecha anotada al registrar cada compra (si la hay). "
+                                                      "Si cada producto vence distinto, usa la tabla de abajo.")
                 # Espacio para alinear el botón
                 col_btn.write("")
                 if col_btn.button(f"✅ Aceptar todo ({len(items_grupo)} items)", type="primary", use_container_width=True):
@@ -356,6 +369,15 @@ def render_compras():
                         trans = conn.begin()
                         try:
                             for _, row in items_grupo.iterrows():
+                                # 0. Vencimiento (antes de sumar: mira si ya había stock donde va)
+                                vence_row = vence_grupo or (row['vence_camino'] if pd.notna(row['vence_camino']) else None)
+                                id_g = None
+                                if ubi_grupo != "Sin asignar":
+                                    id_g = conn.execute(text("SELECT id_ubicacion FROM Ubicaciones_Estandar WHERE nombre = :n"), {"n": ubi_grupo}).scalar()
+                                if row['pendiente'] > 0:
+                                    venc.recibir(conn, row['sku'], id_g, vence_row)
+                                venc.cerrar_en_camino(conn, row['sku'])
+
                                 # 1. Sumar al Stock Global Físico
                                 conn.execute(text("""
                                     UPDATE Variantes
@@ -365,7 +387,6 @@ def render_compras():
                                 
                                 # 2. Asignar al nuevo estante físico (si el usuario eligió uno)
                                 if ubi_grupo != "Sin asignar" and row['pendiente'] > 0:
-                                    id_g = conn.execute(text("SELECT id_ubicacion FROM Ubicaciones_Estandar WHERE nombre = :n"), {"n": ubi_grupo}).scalar()
                                     ms = um.separar_marcas(row['marcas_producto'])
                                     um.sumar_en_ubicacion(conn, row['sku'], id_g, int(row['pendiente']),
                                                           marca_grupo if len(ms) > 1 else None)
@@ -394,9 +415,10 @@ def render_compras():
             df_transito["estante_destino"] = "Sin asignar"
             df_transito["marca_destino"] = [ms[0] if len(ms) == 1 else "" for ms in df_transito["marcas_producto"].map(um.separar_marcas)]
             df_transito["ubicacion_nueva"] = df_transito["ubicacion_nueva"].fillna("-")
+            df_transito["vence"] = pd.to_datetime(df_transito["vence_camino"]).dt.date
             
             df_editor = df_transito[[
-                "✅ Llegó?", "sku", "ultima_fecha", "ultima_nota", "nombre", "Cant. Recibida", "pendiente", "stock_actual", "ubicacion_nueva", "estante_destino", "marca_destino"
+                "✅ Llegó?", "sku", "ultima_fecha", "ultima_nota", "nombre", "Cant. Recibida", "pendiente", "stock_actual", "ubicacion_nueva", "estante_destino", "marca_destino", "vence"
             ]]
 
             cambios = st.data_editor(
@@ -413,7 +435,9 @@ def render_compras():
                     "ubicacion_nueva": st.column_config.TextColumn("Ubicación 🗄️", disabled=True, width="medium"),
                     "estante_destino": st.column_config.SelectboxColumn("Almacenar en 📥", options=opciones_estantes, width="medium"),
                     "marca_destino": st.column_config.SelectboxColumn("Marca 🏷️", options=sorted({m for x in df_transito["marcas_producto"] for m in um.separar_marcas(x)}),
-                                                                      width="small", help="Una marca por ubicación. Elige la marca si el lente tiene varias.")
+                                                                      width="small", help="Una marca por ubicación. Elige la marca si el lente tiene varias."),
+                    "vence": st.column_config.DateColumn("Vence 📅", format="DD/MM/YYYY", min_value=date(2020, 1, 1), max_value=date(2040, 12, 31),
+                                                         help="La caja más antigua que llegó. Si el estante ya tiene este SKU, se queda la fecha más antigua de las dos.")
                 },
                 hide_index=True,
                 use_container_width=True,
@@ -442,13 +466,21 @@ def render_compras():
                                     n_trans = max(0, row['pendiente'] - row['Cant. Recibida'])
                                     nota_mov = f"Manual - Ref: {row['ultima_nota']}"
                                 
+                                # 0. Vencimiento (antes de sumar: mira si ya había stock donde va)
+                                id_d = None
+                                if row['estante_destino'] != "Sin asignar":
+                                    id_d = conn.execute(text("SELECT id_ubicacion FROM Ubicaciones_Estandar WHERE nombre = :n"), {"n": row['estante_destino']}).scalar()
+                                if row['Cant. Recibida'] > 0:
+                                    venc.recibir(conn, row['sku'], id_d, row['vence'] if pd.notna(row['vence']) else None)
+                                if n_trans == 0:
+                                    venc.cerrar_en_camino(conn, row['sku'])
+
                                 # 1. Actualizar el stock global
                                 conn.execute(text("UPDATE Variantes SET stock_interno=:nm, stock_transito=:nt WHERE sku=:s"),
                                              {"nm": n_stk, "nt": n_trans, "s": row['sku']})
                                 
                                 # 2. Insertar en el nuevo estante si se eligió
                                 if row['estante_destino'] != "Sin asignar" and row['Cant. Recibida'] > 0:
-                                    id_d = conn.execute(text("SELECT id_ubicacion FROM Ubicaciones_Estandar WHERE nombre = :n"), {"n": row['estante_destino']}).scalar()
                                     um.sumar_en_ubicacion(conn, row['sku'], id_d, int(row['Cant. Recibida']), row['marca_destino'] or None)
                                 
                                 # 3. Historial
