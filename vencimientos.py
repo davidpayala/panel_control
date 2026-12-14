@@ -284,6 +284,8 @@ def hace_cuanto(dias):
 # Se aplica en Variantes.precio_rebajado (lo que sync_lentes_web manda a la web). TODO AUTOMÁTICO (decisión del
 # usuario 14-dic): durante la promo el precio es el de la regla (se ignoran rebajas manuales) y al terminar se BORRA
 # la rebaja → vuelve al precio normal. rebaja_anterior solo queda como registro. Solo stock físico (stock_interno).
+# Además, conforme se completan las fechas: si TODO el stock físico de un SKU ya tiene fecha y la más próxima vence
+# en 1 año o más, se borra cualquier rebaja manual (precio normal). Los SKUs sin fecha completa no se tocan.
 PROMO_DIAS = 365
 PROMO_LENTE_SOLES = 10
 PROMO_ESCLERA_PCT = 0.50
@@ -327,6 +329,26 @@ SQL_PROXIMO_VENCE = """
 """
 
 
+SQL_FECHA_COMPLETA = """
+    WITH fis AS (
+        SELECT su.sku, vu.vence FROM Stock_Ubicaciones su
+        LEFT JOIN Vencimiento_Ubicacion vu ON vu.sku = su.sku AND vu.id_ubicacion = su.id_ubicacion
+        WHERE su.cantidad > 0
+        UNION ALL
+        SELECT v.sku, vu.vence FROM Variantes v
+        LEFT JOIN Vencimiento_Ubicacion vu ON vu.sku = v.sku AND vu.id_ubicacion = 0
+        WHERE COALESCE(v.stock_interno, 0) > COALESCE((SELECT SUM(cantidad) FROM Stock_Ubicaciones s
+                                                       WHERE s.sku = v.sku AND s.cantidad > 0), 0)
+    )
+    SELECT v.sku, v.precio_rebajado, MIN(f.vence) FILTER (WHERE f.vence >= CURRENT_DATE) AS proxima
+    FROM fis f JOIN Variantes v ON v.sku = f.sku JOIN Productos p ON p.id_producto = v.id_producto
+    WHERE p.macro_categoria = 'Lentes' AND p.categoria IN :cats AND COALESCE(v.stock_interno, 0) > 0
+      AND COALESCE(v.precio_rebajado, 0) > 0
+    GROUP BY v.sku, v.precio_rebajado
+    HAVING COUNT(*) = COUNT(f.vence)
+"""
+
+
 def aplicar_promos(conn, skus=None, log=print, aplicar=True):
     """Activa / actualiza / quita la promoción por vencimiento. skus=None → todos. Devuelve la lista de cambios."""
     from sqlalchemy import bindparam
@@ -365,6 +387,15 @@ def aplicar_promos(conn, skus=None, log=print, aplicar=True):
         actual = num(conn.execute(text("SELECT precio_rebajado FROM Variantes WHERE sku = :s"), {"s": sku}).scalar())
         cambios.append((sku, "quitar", actual, None, None))     # vuelve al precio normal
 
+    # Fecha completa y vence en 1 año o más → sin rebaja (precio normal)
+    en_promo = {s for s, accion, *_ in cambios if accion != "quitar"} | (set(activos) - {s for s, accion, *_ in cambios if accion == "quitar"})
+    q2 = text(SQL_FECHA_COMPLETA).bindparams(bindparam("cats", expanding=True))
+    for r in conn.execute(q2, {"cats": list(CATEGORIAS_PROMO)}):
+        if (skus is not None and r.sku not in skus) or r.sku in en_promo or r.sku in cand and (cand[r.sku].vence - hoy).days < PROMO_DIAS:
+            continue
+        if r.proxima is not None and (r.proxima - hoy).days >= PROMO_DIAS:
+            cambios.append((r.sku, "precio normal", num(r.precio_rebajado), None, None))
+
     if len(cambios) > PROMO_MAX_CAMBIOS:
         log(f"⚠️ Promo por vencimiento: {len(cambios)} cambios de golpe (máx {PROMO_MAX_CAMBIOS}); no se aplicó nada.")
         return cambios
@@ -373,6 +404,8 @@ def aplicar_promos(conn, skus=None, log=print, aplicar=True):
             conn.execute(text("UPDATE Variantes SET precio_rebajado = :p WHERE sku = :s"), {"p": nuevo, "s": sku})
             if accion == "quitar":
                 conn.execute(text("DELETE FROM Promo_Vencimiento WHERE sku = :s"), {"s": sku})
+            elif accion == "precio normal":
+                pass
             else:
                 conn.execute(text("""INSERT INTO Promo_Vencimiento (sku, rebaja_anterior, precio_promo, vence, tipo)
                                      VALUES (:s, :ra, :pp, :v, :t)
