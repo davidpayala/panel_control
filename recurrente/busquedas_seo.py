@@ -40,8 +40,16 @@ from database import engine  # noqa: E402
 
 SITIO = "https://kmlentes.pe"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36"
-MIN_IMPRESIONES = 15          # un tema o búsqueda suelta entra al análisis desde aquí (28 días)
+MIN_IMPRESIONES = 15          # avisos generales (p. ej. URLs ?add-to-cart=) desde aquí (28 días)
+MIN_TEMA = 1                  # los temas se siguen siempre, aunque tengan pocas impresiones (pedido 14-dic)
+MIN_SUELTA = 3                # búsquedas de lentes sin tema: se listan desde 3 impresiones en 28 días
 PALABRAS_LENTES = r"lente|lentilla|pupilente|contact|circle|esclera|sclera|estuche|freshlady|fresh lady|meetone"
+# Búsquedas que no son del negocio (lentes de medida para anteojos, etc.) o demasiado cortas: se ignoran.
+IGNORAR = r"oftalm|lunas|anteojo|gafas|lentes de sol|^lentes? de$|^lentes$"
+# Palabras genéricas: si al quitarlas queda otra palabra y Google ya muestra una ficha, es un modelo concreto.
+GENERICAS = (r"lentes?|lentillas?|pupilentes?|de|contacto|color(es)?|para|los|las|el|la|en|y|con|sin|medida|"
+             r"natural(es)?|peru|lima|precio|comprar|mujer|hombre|ojos|marron|miel|gris|grises|verdes?|azul(es)?|"
+             r"negros?|blancos?|rojos?|rosados?|morados?|violeta|amarillos?|naranja|celestes?")
 # Búsqueda de un modelo concreto (marca + nombre de modelo, o código): va sola a la ficha de producto.
 MARCAS = r"fresh ?lady|meetone|fancylook|magister|freshgo|medidevice|uyaai|eyeshare|visua?l?show|urbanlayer"
 
@@ -63,7 +71,7 @@ MAPA_INICIAL = [
      "Artículo creado el 14-dic-2026 a pedido del usuario."),
     ("pupilentes (genérico)", r"pupilente", "/", "pupilentes", "confirmado",
      "El usuario eligió la portada (14-dic-2026)."),
-    ("miel", r"\bmiel\b", "/lentes-naturales/lentes-de-contacto-de-color-miel/", "lentes de contacto color miel", "confirmado", ""),
+    ("miel", r"\bmiel\b|\bhoney\b", "/lentes-naturales/lentes-de-contacto-de-color-miel/", "lentes de contacto color miel", "confirmado", ""),
     ("verdes", r"verde", "/lentes-naturales/lentes-de-contacto-verdes/", "lentes de contacto verdes", "confirmado", ""),
     ("azules", r"azul|celeste", "/lentes-naturales/lentes-de-contacto-azules/", "lentes de contacto azules", "confirmado", ""),
     ("grises", r"\bgris", "/gris/", "lentes de contacto grises", "confirmado", ""),
@@ -162,16 +170,18 @@ def _revisar_pagina(url, termino):
             "veces_en_texto": cuerpo.count(term)}
 
 
-def analizar(min_imp=MIN_IMPRESIONES):
+def analizar(min_tema=MIN_TEMA, min_suelta=MIN_SUELTA):
     filas, periodo = busquedas_gsc()
     temas = mapa()
     por_tema = defaultdict(lambda: {"imp": 0, "clics": 0, "pos_x_imp": 0.0, "paginas": Counter(), "busquedas": Counter()})
     sueltas = defaultdict(lambda: {"imp": 0, "clics": 0, "paginas": Counter()})
+    consultas = Counter()   # todas las búsquedas de lentes (para detectar las nuevas la próxima semana)
     for f in filas:
         q, pag = f["keys"][0], f["keys"][1].replace(SITIO, "") or "/"
         qn = _norm(q)
-        if not re.search(PALABRAS_LENTES, qn) or _es_modelo(q):
+        if not re.search(PALABRAS_LENTES, qn) or re.search(IGNORAR, qn) or _es_modelo(q):
             continue
+        consultas[qn] += f["impressions"]
         tema = next((t for t in temas if re.search(t["patron"], qn)), None)
         if tema:
             d = por_tema[tema["tema"]]
@@ -188,7 +198,7 @@ def analizar(min_imp=MIN_IMPRESIONES):
     resultado = []
     for t in temas:
         d = por_tema.get(t["tema"])
-        if not d or d["imp"] < min_imp:
+        if not d or d["imp"] < min_tema:
             continue
         total = sum(d["paginas"].values()) or 1
         fila = {
@@ -201,12 +211,43 @@ def analizar(min_imp=MIN_IMPRESIONES):
             fila["destino_pct"] = round(d["paginas"].get(t["url"], 0) * 100 / total)
             fila["pagina"] = _revisar_pagina(t["url"], t["termino"])
         resultado.append(fila)
+    def _modelo_por_ficha(q, s):
+        pag = s["paginas"].most_common(1)[0][0]
+        resto = re.sub(r"\b(" + GENERICAS + r")\b", " ", _norm(q)).split()
+        return pag.startswith("/product/") and len(resto) >= 1
     sin_tema = sorted(((q, s["imp"], s["clics"], s["paginas"].most_common(1)[0][0]) for q, s in sueltas.items()
-                       if s["imp"] >= min_imp), key=lambda x: -x[1])
+                       if s["imp"] >= min_suelta and not _modelo_por_ficha(q, s)), key=lambda x: -x[1])
     carrito = [f for f in filas if "add-to-cart=" in f["keys"][1]]
-    return {"periodo": periodo, "temas": resultado, "sin_tema": sin_tema[:15],
+    return {"periodo": periodo, "temas": resultado, "sin_tema": sin_tema[:30], "consultas": dict(consultas),
             "urls_add_to_cart": {"filas": len(carrito), "impresiones": sum(f["impressions"] for f in carrito),
                                  "urls": len({f["keys"][1] for f in carrito})}}
+
+
+def seguimiento(actual, anterior):
+    """Compara cada tema con la semana anterior: ¿llega más a su página destino? ¿mejora la posición?
+    También marca las búsquedas nuevas (no aparecían la semana pasada). Modifica `actual` y lo devuelve."""
+    prev = {t["tema"]: t for t in (anterior or {}).get("temas", [])}
+    for t in actual.get("temas", []):
+        p = prev.get(t["tema"])
+        if not p:
+            t["cambio"] = "nuevo"
+            continue
+        t["antes"] = {k: p.get(k) for k in ("impresiones", "clics", "posicion", "destino_pct")}
+        d_ant, d_act = p.get("destino_pct"), t.get("destino_pct")
+        pos_ant, pos_act = p.get("posicion") or 0, t.get("posicion") or 0
+        if d_act is not None and d_ant is not None and d_act >= d_ant + 10 or (pos_ant and pos_act <= pos_ant - 1.5):
+            t["cambio"] = "mejora"
+        elif d_act is not None and d_ant is not None and d_act <= d_ant - 10 or (pos_ant and pos_act >= pos_ant + 3):
+            t["cambio"] = "empeora"
+        else:
+            t["cambio"] = "igual"
+    previas = set((anterior or {}).get("consultas", {}) or {})
+    if previas:
+        actual["nuevas"] = sorted(((q, n) for q, n in actual.get("consultas", {}).items()
+                                   if q not in previas and n >= 2), key=lambda x: -x[1])[:30]
+        nuevas = {q for q, _ in actual["nuevas"]}
+        actual["sin_tema"] = [list(x) + [_norm(x[0]) in nuevas] for x in actual.get("sin_tema", [])]
+    return actual
 
 
 def acciones(a):
@@ -216,24 +257,52 @@ def acciones(a):
         base = f"«{t['tema']}» ({t['impresiones']} impresiones en 28 días, posición {t['posicion']})"
         if t["estado"] == "confirmado" and t.get("pagina"):
             pg = t["pagina"]
-            falta = [x for x, ok in (("título", pg["en_titulo"]), ("H1", pg["en_h1"]),
-                                     ("descripción", pg["en_descripcion"])) if not ok]
-            if falta or t.get("destino_pct", 100) < 50:
+            # Se adapta solo si el término falta en título o descripción (el H1 es opcional) y el tema tiene
+            # algo de volumen; si la página ya está preparada, lo que queda es esperar y seguirlo.
+            falta = [x for x, ok in (("título", pg["en_titulo"]), ("descripción", pg["en_descripcion"])) if not ok]
+            if falta and t["impresiones"] >= 5:
                 claude.append(f"Adaptar {t['url']} para {base}: el término «{t['termino']}» falta en "
-                              f"{', '.join(falta) or '—'}; Google muestra esa página en el {t.get('destino_pct')} % "
+                              f"{', '.join(falta)}; Google muestra esa página en el {t.get('destino_pct')} % "
                               f"de las impresiones del tema.")
         elif t["estado"] == "propuesto":
             usuario.append(f"¿Confirmas {t['url']} como la página para {base}? {t['nota']}")
         elif t["estado"] == "preguntar":
             usuario.append(f"¿Qué página debe atraer {base}? {t['nota']}")
     ac = a.get("urls_add_to_cart") or {}
-    if ac.get("impresiones", 0) >= MIN_IMPRESIONES:
+    try:
+        robots_bloquea = "add-to-cart" in requests.get(f"{SITIO}/robots.txt", headers={"User-Agent": UA}, timeout=30).text
+    except Exception:
+        robots_bloquea = None
+    if ac.get("impresiones", 0) >= MIN_IMPRESIONES and robots_bloquea is False:
+        claude.append(f"Seguimiento: Google todavía muestra {ac['urls']} direcciones con «?add-to-cart=» "
+                      f"({ac['impresiones']} impresiones en 28 días). El robots.txt ya está corregido (14-dic) y llevan "
+                      "noindex: deberían ir bajando semana a semana.")
+    elif ac.get("impresiones", 0) >= MIN_IMPRESIONES:
         usuario.append(f"Google muestra {ac['urls']} direcciones con «?add-to-cart=» ({ac['impresiones']} impresiones en "
                        "28 días). El robots.txt las bloquea y por eso Google no ve que son copias de la ficha. "
                        "Cómo: Rank Math → Configuración general → Editar robots.txt → borrar las 2 líneas "
                        "«Disallow: /*?add-to-cart=» y «Disallow: /*?*add-to-cart=» (o pídeselo a Claude).")
-    for q, imp, cl, pag in a.get("sin_tema", []):
-        usuario.append(f"Búsqueda sin página asignada: «{q}» ({imp} impresiones, hoy muestra {pag}). ¿Qué página debería ser?")
+    for t in a.get("temas", []):
+        if t.get("cambio") == "empeora" and t["estado"] == "confirmado":
+            ant = t.get("antes") or {}
+            claude.append(f"«{t['tema']}» empeoró vs la semana pasada: llega a {t['url']} en el {t.get('destino_pct')} % "
+                          f"(antes {ant.get('destino_pct')} %), posición {t['posicion']} (antes {ant.get('posicion')}). "
+                          "Investigar la causa.")
+    # Preguntas agrupadas: variantes en singular/plural o con/sin "lentes de contacto" van juntas.
+    grupos = defaultdict(lambda: {"busquedas": [], "imp": 0, "pag": None, "nueva": False})
+    for x in a.get("sin_tema", []):
+        q, imp, cl, pag = x[:4]
+        clave = " ".join(sorted(w.rstrip("s") for w in re.sub(r"\b(lentes?|de|contacto|color)\b", " ", _norm(q)).split()))
+        g = grupos[clave or _norm(q)]
+        g["busquedas"].append(q)
+        g["imp"] += imp
+        g["pag"] = g["pag"] or pag
+        g["nueva"] = g["nueva"] or (len(x) > 4 and bool(x[4]))
+    for g in sorted(grupos.values(), key=lambda g: -g["imp"]):
+        nueva = " (nueva esta semana)" if g["nueva"] else ""
+        lista = ", ".join(f"«{b}»" for b in g["busquedas"][:4])
+        usuario.append(f"Búsquedas sin página asignada{nueva}: {lista} ({g['imp']} impresiones en 28 días; hoy Google "
+                       f"muestra {g['pag']}). ¿Qué página debería atraerlas?")
     return {"claude": claude, "usuario": usuario}
 
 

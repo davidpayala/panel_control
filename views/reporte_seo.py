@@ -116,8 +116,17 @@ def render_reporte_seo():
             st.markdown(f"**Búsquedas de Google → página destino** ({bq.get('periodo', '')})")
             st.dataframe(pd.DataFrame([{"Tema": t["tema"], "Estado": t["estado"], "Página destino": t["url"] or "¿?",
                                         "Impresiones": t["impresiones"], "Clics": t["clics"], "Posición": t["posicion"],
+                                        "Llega a destino": f"{t.get('destino_pct', '—')} %",
+                                        "Antes": (f"{(t.get('antes') or {}).get('destino_pct', '—')} % · pos "
+                                                  f"{(t.get('antes') or {}).get('posicion', '—')}") if t.get("antes") else "—",
+                                        "Cambio": {"mejora": "⬆️ mejora", "empeora": "⬇️ empeora", "igual": "＝",
+                                                   "nuevo": "nuevo"}.get(t.get("cambio"), "—"),
                                         "Google muestra": ", ".join(f"{p} ({n} %)" for p, n in t["paginas_google"][:2])}
                                        for t in bq["temas"]]).astype(str), hide_index=True, use_container_width=True)
+        if bq.get("nuevas"):
+            st.markdown("**Búsquedas de lentes nuevas esta semana** (no aparecían la semana pasada)")
+            st.dataframe(pd.DataFrame(bq["nuevas"], columns=["Búsqueda", "Impresiones (28 días)"]),
+                         hide_index=True, use_container_width=True)
         pags = ((det.get("auditoria") or {}).get("navegador") or {}).get("paginas") or {}
         if pags:
             st.markdown("**Velocidad en celular (4G, CPU media)**")

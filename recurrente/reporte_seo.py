@@ -341,6 +341,11 @@ def construir_acciones(d, anterior):
     if s_act is not None and s_ant and s_ant >= 20 and s_act < s_ant * 0.7:
         claude.append(f"Los clics de Shopping bajaron de {s_ant} a {s_act}: revisar productos que perdieron visibilidad.")
     if d.get("busquedas") and not d["busquedas"].get("error"):
+        prev_b = None
+        if anterior is not None and getattr(anterior, "detalle", None):
+            det_ant = anterior.detalle if isinstance(anterior.detalle, dict) else json.loads(anterior.detalle)
+            prev_b = det_ant.get("busquedas")
+        busquedas_seo.seguimiento(d["busquedas"], prev_b)
         extra = busquedas_seo.acciones(d["busquedas"])
         claude += extra["claude"]
         usuario += extra["usuario"]
