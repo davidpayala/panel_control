@@ -296,6 +296,13 @@ def sync_inventario_completo():
         # Precio, rebaja, contorno, color, marca y diámetro de los lentes: el panel manda
         try:
             sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "recurrente"))
+            try:
+                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+                import vencimientos
+                with engine.begin() as conn_promo:
+                    vencimientos.aplicar_promos(conn_promo, log=log_woo)
+            except Exception as e:
+                log_woo(f"⚠️ Promo por vencimiento falló: {e}")
             from sync_lentes_web import sincronizar as sincronizar_datos_lentes
             sincronizar_datos_lentes(aplicar=True, log=log_woo)
         except Exception as e:

@@ -433,6 +433,7 @@ def vista_productos():
                 um.asegurar_columna(conn)
                 venc.asegurar_tabla(conn)
                 venc.asegurar_tabla_revisiones(conn)
+                venc.asegurar_tabla_promo(conn)
         except Exception as e:
             st.warning(f"No se pudo preparar la marca/vencimiento por ubicación: {e}")
 
@@ -781,7 +782,9 @@ def vista_productos():
         with subtab_venc:
             st.markdown("#### 📅 Vencimientos del stock físico")
             st.caption("Una fecha por producto y estante: la de la caja que vence primero. "
-                       "Se anota al recibir la compra y se confirma en cada inventario.")
+                       "Se anota al recibir la compra y se confirma en cada inventario. "
+                       f"🏷️ Promo automática si vence en menos de 1 año: lentes S/ {venc.PROMO_LENTE_SOLES} menos, "
+                       f"escleras (SL) {int(venc.PROMO_ESCLERA_PCT * 100)} % menos.")
             with engine.connect() as conn:
                 df_v = pd.read_sql(text(venc.SQL_REPORTE), conn)
             if df_v.empty:
@@ -812,11 +815,13 @@ def vista_productos():
                 if solo_rev:
                     d = d[d["Revisar"]]
                 d = d.sort_values(["Vence", "Estante", "SKU"], na_position="last")
-                st.dataframe(d[["Estado", "Vence", "Días", "SKU", "Producto", "Estante", "Marca", "Unidades", "Revisado"]],
+                st.dataframe(d[["Estado", "Vence", "Días", "SKU", "Producto", "Estante", "Marca", "Unidades", "Precio", "Promo", "Revisado"]],
                              hide_index=True, use_container_width=True,
                              column_config={"Vence": st.column_config.DateColumn("Vence 📅", format=venc.FORMATO_COLUMNA),
                                             "Revisado": st.column_config.DatetimeColumn("Revisado", format="DD/MM/YYYY"),
-                                            "Días": st.column_config.NumberColumn("Días", format="%d")})
+                                            "Días": st.column_config.NumberColumn("Días", format="%d"),
+                                            "Precio": st.column_config.NumberColumn("Precio", format="S/ %.2f"),
+                                            "Promo": st.column_config.NumberColumn("🏷️ Promo", format="S/ %.2f")})
                 st.download_button("📥 Descargar lista (CSV) para revisar en el almacén",
                                    d[["Estado", "Vence", "SKU", "Producto", "Estante", "Marca", "Unidades"]].assign(Vence=lambda x: x["Vence"].map(venc.mes_anio)).to_csv(index=False).encode("utf-8"),
                                    file_name=f"Vencimientos_{date.today():%Y%m%d}.csv", mime="text/csv", use_container_width=True)

@@ -397,6 +397,7 @@ def render_compras():
                                     "s": row['sku'], "c": row['pendiente'], "ant": row['stock_actual'],
                                     "nue": row['stock_actual'] + row['pendiente'], "nota": f"Ingreso Grupal: {nota_seleccionada}"
                                 })
+                            venc.aplicar_promos(conn, items_grupo['sku'].tolist(), log=lambda *a: None)
                             trans.commit()
                             st.success(f"✅ Pedido '{nota_seleccionada}' ingresado al inventario.")
                             time.sleep(1.5)
@@ -494,6 +495,7 @@ def render_compras():
                                 conn.execute(text("INSERT INTO Movimientos (sku, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, nota) VALUES (:s,'RECEPCION_IMPORT',:c,:ant,:nue,:n)"),
                                              {"s": row['sku'], "c": int(row['Cant. Recibida']), "ant": row['stock_actual'], "nue": n_stk, "n": nota_mov})
                             
+                            venc.aplicar_promos(conn, filas_ok['sku'].tolist(), log=lambda *a: None)
                             trans.commit()
 
                             skus_a_sincronizar = []

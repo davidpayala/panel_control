@@ -94,11 +94,21 @@ def poner(conn, sku, id_ubicacion, vence):
     if not vence:
         conn.execute(text("DELETE FROM Vencimiento_Ubicacion WHERE sku = :s AND id_ubicacion = :u"),
                      {"s": sku, "u": int(id_ubicacion)})
-        return
-    conn.execute(text("""INSERT INTO Vencimiento_Ubicacion (sku, id_ubicacion, vence, revisado)
-                         VALUES (:s, :u, :v, NOW())
-                         ON CONFLICT (sku, id_ubicacion) DO UPDATE SET vence = EXCLUDED.vence, revisado = NOW()"""),
-                 {"s": sku, "u": int(id_ubicacion), "v": vence})
+    else:
+        conn.execute(text("""INSERT INTO Vencimiento_Ubicacion (sku, id_ubicacion, vence, revisado)
+                             VALUES (:s, :u, :v, NOW())
+                             ON CONFLICT (sku, id_ubicacion) DO UPDATE SET vence = EXCLUDED.vence, revisado = NOW()"""),
+                     {"s": sku, "u": int(id_ubicacion), "v": vence})
+    _promo_sku(conn, sku)
+
+
+def _promo_sku(conn, sku):
+    """Recalcula la promoción por vencimiento de un SKU (no rompe el guardado si falla)."""
+    try:
+        with conn.begin_nested():
+            aplicar_promos(conn, [sku], log=lambda *a: None)
+    except Exception as e:
+        print(f"promo vencimiento {sku}: {e}")
 
 
 def sumar(conn, sku, id_ubicacion, vence, habia_stock):
@@ -114,6 +124,7 @@ def sumar(conn, sku, id_ubicacion, vence, habia_stock):
                              ON CONFLICT (sku, id_ubicacion) DO UPDATE
                              SET vence = LEAST(Vencimiento_Ubicacion.vence, EXCLUDED.vence), revisado = NOW()"""),
                      {"s": sku, "u": int(id_ubicacion), "v": vence})
+        _promo_sku(conn, sku)
     else:
         poner(conn, sku, id_ubicacion, vence)
 
@@ -175,11 +186,13 @@ SQL_REPORTE = """
            COALESCE(p.modelo || ' ' || p.nombre, v.nombre_variante, '') AS "Producto",
            p.macro_categoria AS "Categoría",
            f.estante AS "Estante", COALESCE(um.marca, '') AS "Marca", f.cantidad AS "Unidades",
-           vu.vence AS "Vence", vu.revisado AS "Revisado"
+           vu.vence AS "Vence", vu.revisado AS "Revisado",
+           v.precio AS "Precio", pv.precio_promo AS "Promo"
     FROM filas f
     JOIN Variantes v ON v.sku = f.sku JOIN Productos p ON p.id_producto = v.id_producto
     LEFT JOIN Ubicacion_Marca um ON um.sku = f.sku AND um.id_ubicacion = f.id_ubicacion
     LEFT JOIN Vencimiento_Ubicacion vu ON vu.sku = f.sku AND vu.id_ubicacion = f.id_ubicacion
+    LEFT JOIN Promo_Vencimiento pv ON pv.sku = f.sku
     WHERE f.cantidad > 0
 """
 
@@ -262,3 +275,116 @@ def hace_cuanto(dias):
         return "nunca"
     dias = int(dias)
     return "hoy" if dias == 0 else ("ayer" if dias == 1 else f"hace {dias} días")
+
+
+# ---------------------------------------------------------------- promoción por vencimiento
+# Regla del usuario (14-dic-2026): si al lente le falta MENOS DE UN AÑO para vencer →
+#   · lente de contacto (Estilo Natural / Estilo Fantasía): S/ 10 menos
+#   · esclera (SKU SL...): 50 % de descuento
+# Se aplica en Variantes.precio_rebajado (lo que sync_lentes_web manda a la web). Si ya había una rebaja manual,
+# queda la más baja; al terminar la condición se devuelve la rebaja anterior. Solo stock físico (stock_interno).
+PROMO_DIAS = 365
+PROMO_LENTE_SOLES = 10
+PROMO_ESCLERA_PCT = 0.50
+CATEGORIAS_PROMO = ("Estilo Natural", "Estilo Fantasía")
+PROMO_MAX_CAMBIOS = 150      # freno: más que esto de golpe = algo raro, no se toca nada
+
+
+def es_esclera(sku):
+    return str(sku or "").upper().startswith("SL")
+
+
+def precio_promo(sku, precio):
+    precio = float(precio or 0)
+    if precio <= 0:
+        return None
+    p = precio * (1 - PROMO_ESCLERA_PCT) if es_esclera(sku) else precio - PROMO_LENTE_SOLES
+    return round(p, 2) if p > 0 else None
+
+
+def asegurar_tabla_promo(conn):
+    conn.execute(text("""CREATE TABLE IF NOT EXISTS Promo_Vencimiento (
+        sku VARCHAR(50) PRIMARY KEY, rebaja_anterior NUMERIC(10,2), precio_promo NUMERIC(10,2),
+        vence DATE, tipo VARCHAR(20), desde TIMESTAMP DEFAULT NOW())"""))
+
+
+SQL_PROXIMO_VENCE = """
+    SELECT v.sku, v.precio, v.precio_rebajado, MIN(x.vence) AS vence
+    FROM Variantes v JOIN Productos p ON p.id_producto = v.id_producto
+    JOIN (
+        SELECT vu.sku, vu.vence FROM Vencimiento_Ubicacion vu
+        JOIN Stock_Ubicaciones su ON su.sku = vu.sku AND su.id_ubicacion = vu.id_ubicacion AND su.cantidad > 0
+        UNION ALL
+        SELECT vu.sku, vu.vence FROM Vencimiento_Ubicacion vu JOIN Variantes v2 ON v2.sku = vu.sku
+        WHERE vu.id_ubicacion = 0
+          AND COALESCE(v2.stock_interno, 0) > COALESCE((SELECT SUM(cantidad) FROM Stock_Ubicaciones s
+                                                        WHERE s.sku = v2.sku AND s.cantidad > 0), 0)
+    ) x ON x.sku = v.sku
+    WHERE p.macro_categoria = 'Lentes' AND p.categoria IN :cats
+      AND COALESCE(v.stock_interno, 0) > 0 AND x.vence >= CURRENT_DATE
+    GROUP BY v.sku, v.precio, v.precio_rebajado
+"""
+
+
+def aplicar_promos(conn, skus=None, log=print, aplicar=True):
+    """Activa / actualiza / quita la promoción por vencimiento. skus=None → todos. Devuelve la lista de cambios."""
+    from sqlalchemy import bindparam
+    asegurar_tabla_promo(conn)
+    hoy = date.today()
+    q = text(SQL_PROXIMO_VENCE).bindparams(bindparam("cats", expanding=True))
+    cand = {r.sku: r for r in conn.execute(q, {"cats": list(CATEGORIAS_PROMO)})}
+    activos = {r.sku: r for r in conn.execute(text("SELECT * FROM Promo_Vencimiento"))}
+    if skus is not None:
+        skus = set(skus)
+        cand = {k: v for k, v in cand.items() if k in skus}
+        activos = {k: v for k, v in activos.items() if k in skus}
+
+    def num(x):
+        return float(x) if x is not None else None
+
+    cambios = []   # (sku, accion, rebajado_antes, rebajado_nuevo, fila_promo|None)
+    for sku, c in cand.items():
+        if (c.vence - hoy).days >= PROMO_DIAS:
+            continue
+        promo = precio_promo(sku, c.precio)
+        if promo is None:
+            continue
+        actual = num(c.precio_rebajado)
+        act = activos.get(sku)
+        if act is None:
+            manual = actual
+        elif actual is not None and num(act.precio_promo) is not None and abs(actual - num(act.precio_promo)) < 0.005:
+            manual = num(act.rebaja_anterior)
+        else:
+            manual = actual            # alguien cambió la rebaja a mano mientras había promo: esa es la nueva "manual"
+        manual_valida = manual if (manual and 0 < manual < float(c.precio)) else None
+        final = min(promo, manual_valida) if manual_valida else promo
+        fila = {"s": sku, "ra": manual, "pp": final, "v": c.vence, "t": "esclera" if es_esclera(sku) else "lente"}
+        if act is None or actual is None or abs((actual or 0) - final) >= 0.005 or act.vence != c.vence:
+            cambios.append((sku, "activar" if act is None else "actualizar", actual, final, fila))
+
+    for sku, act in activos.items():
+        c = cand.get(sku)
+        if c is not None and (c.vence - hoy).days < PROMO_DIAS and precio_promo(sku, c.precio) is not None:
+            continue
+        actual = num(conn.execute(text("SELECT precio_rebajado FROM Variantes WHERE sku = :s"), {"s": sku}).scalar())
+        nuevo = num(act.rebaja_anterior) if (actual is not None and num(act.precio_promo) is not None
+                                            and abs(actual - num(act.precio_promo)) < 0.005) else actual
+        cambios.append((sku, "quitar", actual, nuevo, None))
+
+    if len(cambios) > PROMO_MAX_CAMBIOS:
+        log(f"⚠️ Promo por vencimiento: {len(cambios)} cambios de golpe (máx {PROMO_MAX_CAMBIOS}); no se aplicó nada.")
+        return cambios
+    if aplicar:
+        for sku, accion, antes, nuevo, fila in cambios:
+            conn.execute(text("UPDATE Variantes SET precio_rebajado = :p WHERE sku = :s"), {"p": nuevo, "s": sku})
+            if accion == "quitar":
+                conn.execute(text("DELETE FROM Promo_Vencimiento WHERE sku = :s"), {"s": sku})
+            else:
+                conn.execute(text("""INSERT INTO Promo_Vencimiento (sku, rebaja_anterior, precio_promo, vence, tipo)
+                                     VALUES (:s, :ra, :pp, :v, :t)
+                                     ON CONFLICT (sku) DO UPDATE SET rebaja_anterior = EXCLUDED.rebaja_anterior,
+                                         precio_promo = EXCLUDED.precio_promo, vence = EXCLUDED.vence, tipo = EXCLUDED.tipo"""), fila)
+    for sku, accion, antes, nuevo, _ in cambios:
+        log(f"🏷️ Promo vencimiento · {accion} {sku}: rebaja {antes if antes is not None else '—'} → {nuevo if nuevo is not None else '—'}")
+    return cambios

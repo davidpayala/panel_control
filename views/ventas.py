@@ -177,8 +177,10 @@ def render_nueva_venta():
                 with engine.connect() as conn:
                     # --- MEJORA 2: BÚSQUEDA AMPLIA FILTRANDO SOLO LOS QUE TIENEN STOCK (>0) ---
                     res = pd.read_sql(text("""
-                        SELECT v.sku, p.modelo, p.nombre as color, v.medida, v.stock_interno, v.precio, COALESCE(p.macro_categoria, 'Lentes') as macro_categoria
+                        SELECT v.sku, p.modelo, p.nombre as color, v.medida, v.stock_interno, COALESCE(pv.precio_promo, v.precio) as precio,
+                               pv.precio_promo, pv.vence as vence_promo, COALESCE(p.macro_categoria, 'Lentes') as macro_categoria
                         FROM Variantes v JOIN Productos p ON v.id_producto = p.id_producto
+                        LEFT JOIN Promo_Vencimiento pv ON pv.sku = v.sku
                         WHERE (v.sku ILIKE :sku OR p.nombre ILIKE :sku OR p.modelo ILIKE :sku)
                           AND v.stock_interno > 0
                         LIMIT 15
@@ -195,6 +197,8 @@ def render_nueva_venta():
                         
                     nombre_full = f"{prod['modelo']} {prod['color']} ({prod['medida']})"
                     st.success(f"✅ Stock Físico Total: {prod['stock_interno']}")
+                    if pd.notna(prod.get('precio_promo')):
+                        st.info(f"🏷️ Promo por vencimiento ({venc.mes_anio(prod['vence_promo'])}): S/ {float(prod['precio_promo']):.2f}")
                     st.markdown(f"**{nombre_full}**")
                     
                     with engine.connect() as conn:
