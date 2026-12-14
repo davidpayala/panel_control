@@ -281,8 +281,9 @@ def hace_cuanto(dias):
 # Regla del usuario (14-dic-2026): si al lente le falta MENOS DE UN AÑO para vencer →
 #   · lente de contacto (Estilo Natural / Estilo Fantasía): S/ 10 menos
 #   · esclera (SKU SL...): 50 % de descuento
-# Se aplica en Variantes.precio_rebajado (lo que sync_lentes_web manda a la web). Si ya había una rebaja manual,
-# queda la más baja; al terminar la condición se devuelve la rebaja anterior. Solo stock físico (stock_interno).
+# Se aplica en Variantes.precio_rebajado (lo que sync_lentes_web manda a la web). TODO AUTOMÁTICO (decisión del
+# usuario 14-dic): durante la promo el precio es el de la regla (se ignoran rebajas manuales) y al terminar se BORRA
+# la rebaja → vuelve al precio normal. rebaja_anterior solo queda como registro. Solo stock físico (stock_interno).
 PROMO_DIAS = 365
 PROMO_LENTE_SOLES = 10
 PROMO_ESCLERA_PCT = 0.50
@@ -351,15 +352,9 @@ def aplicar_promos(conn, skus=None, log=print, aplicar=True):
             continue
         actual = num(c.precio_rebajado)
         act = activos.get(sku)
-        if act is None:
-            manual = actual
-        elif actual is not None and num(act.precio_promo) is not None and abs(actual - num(act.precio_promo)) < 0.005:
-            manual = num(act.rebaja_anterior)
-        else:
-            manual = actual            # alguien cambió la rebaja a mano mientras había promo: esa es la nueva "manual"
-        manual_valida = manual if (manual and 0 < manual < float(c.precio)) else None
-        final = min(promo, manual_valida) if manual_valida else promo
-        fila = {"s": sku, "ra": manual, "pp": final, "v": c.vence, "t": "esclera" if es_esclera(sku) else "lente"}
+        final = promo                  # el precio de la regla, sin mirar rebajas manuales
+        anterior = actual if act is None else num(act.rebaja_anterior)
+        fila = {"s": sku, "ra": anterior, "pp": final, "v": c.vence, "t": "esclera" if es_esclera(sku) else "lente"}
         if act is None or actual is None or abs((actual or 0) - final) >= 0.005 or act.vence != c.vence:
             cambios.append((sku, "activar" if act is None else "actualizar", actual, final, fila))
 
@@ -368,9 +363,7 @@ def aplicar_promos(conn, skus=None, log=print, aplicar=True):
         if c is not None and (c.vence - hoy).days < PROMO_DIAS and precio_promo(sku, c.precio) is not None:
             continue
         actual = num(conn.execute(text("SELECT precio_rebajado FROM Variantes WHERE sku = :s"), {"s": sku}).scalar())
-        nuevo = num(act.rebaja_anterior) if (actual is not None and num(act.precio_promo) is not None
-                                            and abs(actual - num(act.precio_promo)) < 0.005) else actual
-        cambios.append((sku, "quitar", actual, nuevo, None))
+        cambios.append((sku, "quitar", actual, None, None))     # vuelve al precio normal
 
     if len(cambios) > PROMO_MAX_CAMBIOS:
         log(f"⚠️ Promo por vencimiento: {len(cambios)} cambios de golpe (máx {PROMO_MAX_CAMBIOS}); no se aplicó nada.")
