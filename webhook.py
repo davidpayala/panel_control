@@ -562,8 +562,15 @@ def procesar_evento(evento):
                     if otras:
                         # el historial guardado con el LID pasa al teléfono real
                         conn.execute(text("UPDATE mensajes SET telefono = :n WHERE telefono = :lid"), {"n": telefono_num, "lid": wspid_lid})
+                    # El cliente puede tener el mismo teléfono repetido (ej. una fila inactiva antigua): el LID va en
+                    # UNA sola fila. Antes se ponía en todas, chocaba con la llave única y el mensaje se perdía.
                     conn.execute(text("""
-                        UPDATE telefonoscliente SET lid = :lid WHERE id_cliente = :id AND telefono = :t
+                        UPDATE telefonoscliente SET lid = :lid
+                        WHERE id_telefono = (SELECT id_telefono FROM telefonoscliente
+                                             WHERE id_cliente = :id AND telefono = :t
+                                             ORDER BY (lid IS NOT DISTINCT FROM :lid) DESC, activo DESC, es_principal DESC, id_telefono DESC
+                                             LIMIT 1)
+                          AND lid IS DISTINCT FROM :lid
                     """), {"lid": wspid_lid, "id": id_cliente_final, "t": telefono_num})
 
             elif cliente_lid:
