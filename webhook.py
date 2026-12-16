@@ -28,6 +28,18 @@ def _dic(valor):
     return valor if isinstance(valor, dict) else {}
 
 
+def padre_hd(payload):
+    """Si el mensaje es la versión HD de una foto/video ya enviado (WhatsApp manda primero la versión normal y luego
+    la HD como un segundo mensaje enlazado; en el celular se ven como uno solo), devuelve el ID del mensaje original."""
+    m = _dic(_dic(payload.get('_data')).get('Message'))
+    a = _dic(_dic(m.get('messageContextInfo')).get('messageAssociation'))
+    pid = _dic(a.get('parentMessageKey')).get('ID')
+    # associationType 1 = álbum (fotos distintas): esas sí son mensajes aparte
+    if pid and a.get('associationType') not in (None, 1) and 'associatedChildMessage' in m:
+        return str(pid)
+    return None
+
+
 def log_info(msg):
     print(f"[INFO] {msg}", file=sys.stdout, flush=True)
 
@@ -472,6 +484,26 @@ def procesar_evento(evento):
 
     reply_id = _dic(payload.get('replyTo')).get('id')
     reply_content = _dic(payload.get('replyTo')).get('body')
+
+    # Versión HD de una foto ya guardada: se reemplaza la foto del mensaje original en vez de crear otro
+    pid_hd = padre_hd(payload) if archivo_bytes else None
+    if pid_hd:
+        try:
+            with engine.begin() as conn:
+                if grupo_id:
+                    n = conn.execute(text("UPDATE mensajes_grupo SET archivo_data = :d WHERE grupo_id = :g AND msg_uid = :u"),
+                                     {"d": archivo_bytes, "g": grupo_id, "u": pid_hd}).rowcount
+                else:
+                    n = conn.execute(text("""UPDATE mensajes SET archivo_data = :d
+                                             WHERE whatsapp_id LIKE :p AND fecha > NOW() - INTERVAL '1 day'"""),
+                                     {"d": archivo_bytes, "p": f"%\\_{pid_hd}%"}).rowcount
+                if n:
+                    conn.execute(text("UPDATE sync_estado SET version = version + 1 WHERE id = 1"))
+            if n:
+                log_info(f"🖼️ Foto HD unida a su mensaje original ({pid_hd}); no se duplica.")
+                return
+        except Exception as e:
+            log_error(f"Error uniendo foto HD con su original: {e}")
 
     if grupo_id:
         try:
