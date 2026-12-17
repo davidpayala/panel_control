@@ -6,7 +6,7 @@ Por cada pedido nuevo de la web:
      El stock se descuenta primero del interno; lo que falte se toma del proveedor (stock_externo).
   2. Le escribe al cliente por WhatsApp (sesión de KM Lentes) con el resumen y, en el delivery de Lima sin adelanto,
      le pide que responda "SÍ" para confirmar.
-  3. Te avisa por WhatsApp (número en Ventas → Pedidos web) con alarmas de stock:
+  3. Te avisa en el grupo de WhatsApp «Pedidos web» (respaldo: número en Ventas → Pedidos web) con alarmas de stock:
      🟠 no hay en tu stock pero sí en el proveedor (hay que pedirlo)  ·  🔴 no hay ni en el proveedor.
 Lleva a la web el estado que marcas en el panel: cliente «En camino» → pedido «Procesando»; cliente «Sin empezar» →
 «Completado» (venta en pie) o «Cancelado» (venta anulada).
@@ -158,12 +158,16 @@ def clave_envio(pedido):
     return "", ""
 
 
+GRUPO_AVISOS = "120363434927950608@g.us"   # grupo WhatsApp «Pedidos web» (17-dic-2026); el número del panel queda de respaldo
+
+
 def avisar_dueno(mensaje):
     tel = ajuste("pedidos_web_alerta_tel", ALERTA_TEL_DEFECTO)
     if SIN_WSP:
         log(f"(sin WhatsApp) aviso al dueño:\n{mensaje}")
         return True
-    return enviar_mensaje_whatsapp(tel, mensaje, session=ajuste("pedidos_web_sesion_aviso", SESION_AVISO_DEFECTO))
+    import grupos_wsp
+    return grupos_wsp.enviar_a_grupo(GRUPO_AVISOS, mensaje, ajuste("pedidos_web_sesion_aviso", SESION_AVISO_DEFECTO), tel)
 
 
 def escribir_cliente(tel, mensaje):

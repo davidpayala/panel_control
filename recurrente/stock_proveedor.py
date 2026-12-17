@@ -21,7 +21,7 @@ el panel (Inventario → Importar Stock Externo).
 
 Es el único proveedor: los SKUs que su hoja no lista (o sin SKU en el diccionario) quedan con stock_externo = 0.
 Si la descarga falla o la hoja cambió de forma (faltan pestañas, columnas movidas, muchos menos productos),
-no actualiza nada y avisa en el panel (alertas de la barra lateral) y por WhatsApp. También avisa cuando
+no actualiza nada y avisa en el panel (alertas de la barra lateral) y en el grupo de WhatsApp «Inventario». También avisa cuando
 el proveedor agrega modelos que todavía no tienen código KM.
 
 Uso:
@@ -60,7 +60,8 @@ FIJOS = {"7751030000173": 10, "7751030000494": 10}  # solución de líquido
 MINIMO_SKUS = 200  # con menos que esto la hoja vino rota: no se toca nada
 CAIDA_MAXIMA = 0.30          # si salen 30 % menos SKUs que en la última corrida buena, algo cambió en la hoja
 MAX_ESTADOS_RAROS = 15       # muchos estados que no se entienden = columnas movidas
-ALERTA_TEL = "51986203398"   # WhatsApp que recibe los avisos (desde la sesión "principal")
+ALERTA_TEL = "51986203398"   # respaldo si el grupo falla (desde la sesión "principal")
+GRUPO_AVISOS = "120363434936845671@g.us"   # grupo WhatsApp «Inventario»
 ALERTA_SESION = "principal"
 
 
@@ -91,8 +92,8 @@ def alertar(clave, mensaje, aplicar, repetir_cada_horas=20):
     except Exception as e:
         print(f"   no se pudo guardar el aviso en el panel: {e}")
     try:
-        from utils import enviar_mensaje_whatsapp
-        ok = enviar_mensaje_whatsapp(ALERTA_TEL, texto, session=ALERTA_SESION)
+        import grupos_wsp      # grupo «Inventario» (17-dic-2026); el número queda de respaldo
+        ok = grupos_wsp.enviar_a_grupo(GRUPO_AVISOS, texto, ALERTA_SESION, ALERTA_TEL)
         print("   WhatsApp enviado" if ok else "   ⚠️ WhatsApp no se pudo enviar")
     except Exception as e:
         print(f"   ⚠️ WhatsApp no se pudo enviar: {e}")

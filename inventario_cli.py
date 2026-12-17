@@ -1,0 +1,115 @@
+#!/home/panel-control/panel-control/.venv/bin/python
+"""
+inventario_cli.py — Acciones de inventario para el agente del grupo «Inventario».
+
+Es lo ÚNICO que Claude puede ejecutar desde el grupo. El stock del proveedor lo actualiza solo
+recurrente/stock_proveedor.py (7:40); los movimientos de stock propio se hacen en el panel.
+
+    ./inventario_cli.py stock TEXTO            # stock propio, del proveedor y en tránsito (SKU, modelo o color)
+    ./inventario_cli.py proveedor              # última actualización del proveedor y modelos sin código KM
+    ./inventario_cli.py mapeo TEXTO            # cómo se traduce un modelo del proveedor a SKU KM
+    ./inventario_cli.py mapear TIPO "CLAVE" SKU   # asigna un modelo nuevo del proveedor a un SKU KM existente
+    ./inventario_cli.py vencimientos [--meses N]  # productos en estante que vencen en menos de N meses (por defecto 6)
+"""
+import argparse
+import os
+import sys
+from datetime import date, timedelta
+
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.getcwd())
+
+from sqlalchemy import text
+
+from database import engine
+
+
+def stock(a):
+    q = f"%{a.texto.strip()}%"
+    with engine.connect() as c:
+        filas = c.execute(text("""
+            SELECT v.sku, COALESCE(p.marca, '') || ' ' || COALESCE(p.modelo, '') || ' ' || COALESCE(p.nombre, '') AS prod,
+                   v.medida, v.stock_interno, v.stock_externo, v.stock_transito, v.precio, p.publicado
+            FROM variantes v JOIN productos p USING (id_producto)
+            WHERE v.sku ILIKE :q OR p.nombre ILIKE :q OR p.modelo ILIKE :q OR p.color_principal ILIKE :q OR v.nombre_variante ILIKE :q
+            ORDER BY v.sku LIMIT 40"""), {"q": q}).fetchall()
+    if not filas:
+        print("Sin resultados.")
+    for f in filas:
+        print(f"  {f.sku} · {f.prod.strip()}{' · medida ' + str(f.medida) if f.medida not in (None, '', 0) else ''} · propio {f.stock_interno or 0}"
+              f" · proveedor {f.stock_externo or 0} · en camino {f.stock_transito or 0} · S/{f.precio}"
+              + ("" if f.publicado in (None, True) else " · oculto en la web"))
+
+
+def proveedor(_a):
+    log = os.path.expanduser("~/logs_proveedor/stock_proveedor.log")
+    if os.path.exists(log):
+        lineas = open(log, encoding="utf-8", errors="replace").read().splitlines()
+        print("ÚLTIMA ACTUALIZACIÓN (log):")
+        print("\n".join(lineas[-25:]))
+    with engine.connect() as c:
+        nm = c.execute(text("SELECT * FROM proveedor_no_mapeados ORDER BY visto DESC")).mappings().fetchall()
+    print(f"\nMODELOS DEL PROVEEDOR SIN CÓDIGO KM ({len(nm)}):")
+    for r in nm:
+        print(f"  tipo {r['tipo']} · clave «{r['clave']}» · {r['codigo'] or ''} {r['modelo'] or ''} {r['color'] or ''} · {r['estado'] or ''} · visto {r['visto']}")
+
+
+def mapeo(a):
+    q = f"%{a.texto.strip()}%"
+    with engine.connect() as c:
+        for r in c.execute(text("SELECT * FROM proveedor_mapeo WHERE clave ILIKE :q OR sku ILIKE :q OR modelo ILIKE :q "
+                                "OR color ILIKE :q ORDER BY tipo, clave LIMIT 30"), {"q": q}).mappings():
+            print(f"  {r['tipo']} · «{r['clave']}» → {r['sku']}")
+
+
+def mapear(a):
+    with engine.begin() as c:
+        nm = c.execute(text("SELECT * FROM proveedor_no_mapeados WHERE tipo = :t AND clave = :k"),
+                       {"t": a.tipo, "k": a.clave}).mappings().fetchone()
+        existe = c.execute(text("SELECT 1 FROM variantes WHERE sku = :s"), {"s": a.sku}).scalar()
+        if not existe:
+            sys.exit(f"El SKU {a.sku} no existe en el panel. Crear productos nuevos se hace en el panel.")
+        ya = c.execute(text("SELECT sku FROM proveedor_mapeo WHERE tipo = :t AND clave = :k"), {"t": a.tipo, "k": a.clave}).scalar()
+        if ya and not nm:
+            sys.exit(f"Esa clave ya está asignada a {ya}. Si hay que cambiarla, que lo vea David en el panel.")
+        if not nm:
+            sys.exit("No encuentro ese modelo entre los no asignados: revisa tipo y clave con «proveedor».")
+        c.execute(text("""INSERT INTO proveedor_mapeo (tipo, clave, sku, codigo, modelo, color)
+                          VALUES (:t, :k, :s, :co, :m, :col) ON CONFLICT DO NOTHING"""),
+                  {"t": a.tipo, "k": a.clave, "s": a.sku, "co": nm["codigo"], "m": nm["modelo"], "col": nm["color"]})
+        c.execute(text("DELETE FROM proveedor_no_mapeados WHERE tipo = :t AND clave = :k"), {"t": a.tipo, "k": a.clave})
+    print(f"«{a.clave}» ({a.tipo}) → {a.sku}. Su stock se toma en la próxima actualización del proveedor (7:40).")
+
+
+def vencimientos(a):
+    limite = date.today() + timedelta(days=int(a.meses * 30.5))
+    with engine.connect() as c:
+        filas = c.execute(text("""
+            SELECT vu.sku, vu.vence, u.nombre AS estante, COALESCE(su.cantidad, 0) AS cant,
+                   COALESCE(p.modelo || ' ' || p.nombre, '') AS prod
+            FROM vencimiento_ubicacion vu
+            JOIN variantes v ON v.sku = vu.sku JOIN productos p ON p.id_producto = v.id_producto
+            LEFT JOIN ubicaciones_estandar u ON u.id_ubicacion = vu.id_ubicacion
+            LEFT JOIN stock_ubicaciones su ON su.sku = vu.sku AND su.id_ubicacion = vu.id_ubicacion
+            WHERE vu.vence IS NOT NULL AND vu.vence <= :l AND COALESCE(su.cantidad, v.stock_interno, 0) > 0
+            ORDER BY vu.vence"""), {"l": limite}).fetchall()
+    print(f"VENCEN ANTES DE {limite:%d-%m-%Y} ({len(filas)}):")
+    for f in filas:
+        print(f"  {f.vence:%m-%Y} · {f.sku} · {f.prod} · {f.estante or 'sin estante'} · {f.cant} u."
+              + (" · VENCIDO" if f.vence < date.today() else ""))
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Acciones de inventario")
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    p = sp.add_parser("stock"); p.add_argument("texto"); p.set_defaults(f=stock)
+    sp.add_parser("proveedor").set_defaults(f=proveedor)
+    p = sp.add_parser("mapeo"); p.add_argument("texto"); p.set_defaults(f=mapeo)
+    p = sp.add_parser("mapear"); p.add_argument("tipo"); p.add_argument("clave"); p.add_argument("sku"); p.set_defaults(f=mapear)
+    p = sp.add_parser("vencimientos"); p.add_argument("--meses", type=float, default=6); p.set_defaults(f=vencimientos)
+    a = ap.parse_args()
+    a.f(a)
+
+
+if __name__ == "__main__":
+    main()

@@ -104,6 +104,29 @@ AGENTES = {
             "clientes se responden en Meta Business Suite; cambios de cómo se publica o se arma el video los ve David con "
             "Claude Code (anótalo en tu respuesta)."),
     },
+    "Pedidos web": {
+        "id": "120363434927950608@g.us",
+        "herramienta": "./pedidos_cli.py",
+        "objetivo": (
+            "Pedidos de la tienda web kmlentes.pe: su registro automático en el panel, la confirmación del cliente por "
+            "WhatsApp, las alertas de stock del pedido, los datos para el courier y la lista de clientes con adelanto."),
+        "notas": (
+            "- Los pedidos se registran solos cada 5 min; desde aquí no se crean, anulan ni editan ventas (eso en el panel).\n"
+            "- «confirmar» solo si el usuario dice que el cliente confirmó (por llamada u otro medio); muestra los datos para "
+            "el courier que devuelve.\n"
+            "- Para escribirle al cliente o cancelar, indícale que lo haga desde el chat del panel."),
+    },
+    "Inventario": {
+        "id": "120363434936845671@g.us",
+        "herramienta": "./inventario_cli.py",
+        "objetivo": (
+            "Inventario de KM Lentes: stock propio, stock del proveedor (actualización diaria 7:40 desde su hoja), "
+            "modelos nuevos del proveedor sin código KM y fechas de vencimiento en los estantes."),
+        "notas": (
+            "- «mapear» solo cuando el usuario diga a qué SKU corresponde un modelo nuevo del proveedor (o lo confirme si "
+            "tú lo propones con «stock»/«mapeo»). Crear productos nuevos o mover stock propio se hace en el panel.\n"
+            "- Stock «proveedor» = lo que el proveedor tiene (10 = disponible); «propio» = lo que hay en la tienda."),
+    },
     "SUNAT": {
         "herramienta": "./sunat_cli.py",
         "objetivo": (
