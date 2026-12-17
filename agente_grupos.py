@@ -74,6 +74,20 @@ AGENTES = {
             "«fijar-busqueda» usando el tema exacto que da «busquedas».\n"
             "- «publicar»/«programar» solo para artículos ya escritos y solo si lo piden."),
     },
+    "Revisión Eservice": {
+        "herramienta": "./eservice_cli.py",
+        "objetivo": (
+            "E-service, el courier motorizado de KM Lentes (grupo «K&M Ventas Virtuales Sac - E-service»): sus entregas, "
+            "lo que cobró, los cuadres diarios, los pagos y abonos entre E-service y la tienda, y el saldo."),
+        "notas": (
+            "- Solo E-service: otros couriers (InDriver, Shalom…) no se ven aquí.\n"
+            "- Desde aquí NO se escribe al grupo del motorizado ni a clientes. El agradecimiento al cliente lo manda el "
+            "proceso automático cuando una entrega queda OK; «entrega-ok» solo si el usuario confirma que se entregó y cobró.\n"
+            "- «sin-accion» si el usuario pide no tocar una venta o no escribir al cliente.\n"
+            "- «pago» solo para pagos/abonos que no tienen captura en el grupo de E-service (si la captura existe, ya cuenta).\n"
+            "- «corte» solo si el usuario confirma expresamente cuál es el saldo real; muestra el antes y el después.\n"
+            "- Saldo positivo = E-service nos debe; negativo = debemos pagarle (a Iván Alarco, 978023938)."),
+    },
     "SUNAT": {
         "herramienta": "./sunat_cli.py",
         "objetivo": (
@@ -94,7 +108,7 @@ AGENTES = {
 }
 
 # Grupos de avisos de Claude sin agente (por ahora): también quedan leídos en KM y LENTES
-GRUPOS_SOLO_LEER = ["Revisión Eservice", "Guías agencias"]
+GRUPOS_SOLO_LEER = ["Guías agencias"]
 
 PROMPT = """Eres el asistente de KM Lentes dentro del grupo de WhatsApp «{grupo}». Respondes en el grupo desde la línea de la empresa.
 
