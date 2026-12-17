@@ -127,6 +127,19 @@ AGENTES = {
             "tú lo propones con «stock»/«mapeo»). Crear productos nuevos o mover stock propio se hace en el panel.\n"
             "- Stock «proveedor» = lo que el proveedor tiene (10 = disponible); «propio» = lo que hay en la tienda."),
     },
+    "Revisión Yape": {
+        "id": "120363433064282398@g.us",
+        "herramienta": "./yape_cli.py",
+        "objetivo": (
+            "Pagos Yape que llegan al 986 203 398: a qué venta corresponde cada uno, de dónde viene si no está claro, "
+            "y cuáles no son del negocio (se ignoran)."),
+        "notas": (
+            "- Cada Yape se avisa solo con su número (#id). Si el usuario responde a un aviso, el #id está en el mensaje citado.\n"
+            "- «es de la venta X» → «asociar»; «descuéntalo»/«sí, cóbralo» → «cobrar» (baja el saldo pendiente de la venta); "
+            "«ignóralo»/«es personal» → «ignorar». Si responde «sí» a un «Posible», asocia esa venta.\n"
+            "- Si no te dicen el #id y hay varios pendientes, pregunta cuál.\n"
+            "- Para investigar usa clientes, ventas, chats, pedidos-web y eservice."),
+    },
     "SUNAT": {
         "herramienta": "./sunat_cli.py",
         "objetivo": (
