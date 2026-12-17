@@ -1,4 +1,4 @@
-"""Seguimiento → 🧾 GUÍAS SHALOM: guías leídas de las fotos del grupo «Guías agencias».
+"""Seguimiento → 🧾 GUÍAS SHALOM: guías leídas de las fotos del grupo «Seguimiento shalom».
 
 - Por revisar: las que el proceso automático no pudo enviar solo (con la venta a elegir a mano).
 - Por pagar en Shalom: Nro. de orden y código listos para copiar (paso 7, manual).
@@ -307,7 +307,7 @@ def render_guias():
     render_registro()
     render_seguimiento_envios()
     st.markdown("#### 🧾 Guías")
-    st.caption("Sube la foto de la guía al grupo de WhatsApp «Guías agencias». En menos de un minuto se lee, se envía "
+    st.caption("Sube la foto de la guía al grupo de WhatsApp «Seguimiento shalom». En menos de un minuto se lee, se envía "
                "al cliente con su clave (y el recordatorio si es contraentrega), se cambia su estado y te avisa en el grupo. "
                "Si algo no cuadra, aparece aquí abajo para revisarlo.")
 

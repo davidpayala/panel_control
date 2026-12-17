@@ -2,7 +2,9 @@
 guias_shalom.py — Envío automático de guías Shalom al cliente (pasos 6, 8, 9 y 10 del despacho por agencia).
 
 Flujo:
-  1. Se sube la foto de la guía al grupo de WhatsApp «Guías agencias» (como siempre).
+  1. Se sube la foto de la guía al grupo de WhatsApp «Seguimiento shalom» (desde 17-dic; el grupo viejo
+     «Guías agencias» se sigue leyendo por si alguien sube ahí). Los avances se informan en «Seguimiento shalom»,
+     donde además Claude atiende lo que se le escriba (agente_grupos.py + shalom_cli.py).
   2. Este proceso (cron cada minuto) toma las fotos nuevas del grupo y se las pasa a Claude Haiku
      (CLI `claude -p`) para leer Nro. de orden, código y los datos del destinatario.
   3. Busca la venta por agencia con el DNI y el teléfono del destinatario.
@@ -38,7 +40,8 @@ from waha_motor import url_waha, headers_waha
 
 CLAUDE = os.path.expanduser("~/.local/bin/claude")
 MODELO = "haiku"
-NOMBRE_GRUPO = "Guías agencias"
+NOMBRE_GRUPO = "Seguimiento shalom"      # avisos y fotos de guías
+GRUPOS_FOTOS = [NOMBRE_GRUPO, "Guías agencias"]   # el viejo se sigue leyendo
 DIAS_VENTA = 21          # se buscan ventas por agencia de los últimos N días
 MAX_INTENTOS = 3         # lecturas fallidas antes de dejarla «por revisar»
 
@@ -105,9 +108,9 @@ def _ajuste(conn, clave):
     return conn.execute(text("SELECT valor FROM ajustes WHERE clave = :k"), {"k": clave}).scalar()
 
 
-def grupo_guias(conn):
+def grupo_guias(conn, nombre=NOMBRE_GRUPO):
     return conn.execute(text("SELECT grupo_id FROM grupos_wsp WHERE nombre = :n ORDER BY session_name DESC LIMIT 1"),
-                        {"n": NOMBRE_GRUPO}).scalar()
+                        {"n": nombre}).scalar()
 
 
 # ==========================================
@@ -295,7 +298,7 @@ def _hay_registros(conn):
 
 
 def avisar_grupo(conn_grupo_id, texto):
-    """Confirmación en el grupo «Guías agencias» (solo están tú y la línea KM)."""
+    """Avance en el grupo «Seguimiento shalom» (lo escribe la línea KM)."""
     try:
         requests.post(f"{url_waha('enviar_texto')}/api/sendText",
                       json={"session": "principal", "chatId": conn_grupo_id, "text": texto},
@@ -384,7 +387,7 @@ def procesar_foto(id_guia, foto, grupo_id):
     if motivo:
         with engine.begin() as conn:
             conn.execute(text("UPDATE guias_agencia SET estado = 'revisar', motivo = :m WHERE id = :i"), {"m": motivo, "i": id_guia})
-        avisar_grupo(grupo_id, f"⚠️ Guía {nro or '?'} (código {codigo or '?'}): {motivo}. Revísala en el panel → Seguimiento → Guías Shalom.")
+        avisar_grupo(grupo_id, f"⚠️ Guía {nro or '?'} (código {codigo or '?'}): {motivo}. Revísala en el panel → Seguimiento → Guías Shalom o dime aquí a qué venta corresponde.")
         return
     try:
         avisar_grupo(grupo_id, enviar_guia(id_guia, cands[0]["id_venta"]))
@@ -392,7 +395,7 @@ def procesar_foto(id_guia, foto, grupo_id):
         with engine.begin() as conn:
             conn.execute(text("UPDATE guias_agencia SET estado = 'revisar', motivo = :m WHERE id = :i"),
                          {"m": f"Falló el envío: {e}"[:500], "i": id_guia})
-        avisar_grupo(grupo_id, f"⚠️ Guía {nro}: no se pudo enviar al cliente ({e}). Revísala en el panel.")
+        avisar_grupo(grupo_id, f"⚠️ Guía {nro}: no se pudo enviar al cliente ({e}). Revísala en el panel o dime aquí qué hacer.")
 
 
 def procesar():
@@ -404,14 +407,15 @@ def procesar():
             return
         desde = _ajuste(conn, "guias_shalom_desde")
         # registra las fotos nuevas del grupo (las anteriores a la instalación se ignoran)
+        ids_fotos = [g for g in (grupo_guias(conn, n) for n in GRUPOS_FOTOS) if g]
         conn.execute(text("""
             INSERT INTO guias_agencia (id_mensaje_grupo)
             SELECT id_mensaje FROM mensajes_grupo
-            WHERE grupo_id = :g AND archivo_data IS NOT NULL AND fecha >= CAST(:desde AS TIMESTAMP)
+            WHERE grupo_id = ANY(:gs) AND archivo_data IS NOT NULL AND fecha >= CAST(:desde AS TIMESTAMP)
               AND length(archivo_data) > 5000
               AND substring(archivo_data from 1 for 2) = '\\xffd8'::bytea
             ON CONFLICT (id_mensaje_grupo) DO NOTHING
-        """), {"g": grupo_id, "desde": desde})
+        """), {"gs": ids_fotos, "desde": desde})
         pendientes = conn.execute(text("""
             SELECT g.id, m.archivo_data FROM guias_agencia g JOIN mensajes_grupo m ON m.id_mensaje = g.id_mensaje_grupo
             WHERE g.estado = 'pendiente' ORDER BY g.id

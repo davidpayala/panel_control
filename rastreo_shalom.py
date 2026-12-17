@@ -329,7 +329,7 @@ def agradecer(r, simular):
 
 
 def avisar_codigo_malo(r):
-    """Shalom a veces cambia el N° de orden / código de un envío: se avisa una vez en el grupo de guías."""
+    """Shalom a veces cambia el N° de orden / código de un envío: se avisa una vez en el grupo «Seguimiento shalom»."""
     try:
         import guias_shalom
         with engine.connect() as conn:
@@ -385,7 +385,7 @@ def actualizar_codigo(nro_viejo, nro_nuevo, codigo_nuevo, verificar=True):
 # ==========================================
 def revisar_pagos(simular=False):
     """Consulta «Págalo» los envíos aún no pagados (incluidos los ya entregados) y, si hay pendientes, avisa
-    en el grupo «Guías agencias» en cada revisión hasta que se paguen."""
+    en el grupo «Seguimiento shalom» en cada revisión hasta que se paguen."""
     with engine.connect() as conn:
         lista = [dict(r) for r in conn.execute(text(f"""
             SELECT r.nro_orden, r.codigo, r.pago_estado, c.nombre_corto

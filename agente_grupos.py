@@ -1,0 +1,262 @@
+"""
+agente_grupos.py — Claude atiende grupos de WhatsApp de trabajo (cron cada minuto).
+
+Idea: los avances e información de cada proceso se mandan a un grupo propio. Las líneas KM (principal)
+y LENTES (default) son «Claude»; cualquier otro participante es un humano. Cuando un humano escribe:
+  1. Todos los mensajes nuevos del grupo se marcan como leídos (en la base y en el celular de cada línea).
+  2. Si hay texto, Claude (CLI `claude -p`) lo lee con el contexto del grupo, ejecuta SOLO las acciones
+     de ese grupo (una herramienta de línea de comandos propia, p. ej. shalom_cli.py) y responde en el
+     grupo desde la línea KM. Lo que no tenga que ver con el objetivo del grupo se rechaza con amabilidad.
+  Las fotos sin texto no pasan por aquí: las procesa el proceso del grupo (p. ej. guias_shalom.py).
+
+Para sumar un grupo nuevo: agregarlo a AGENTES con su objetivo y su herramienta.
+
+Tablas: agente_grupos (último mensaje atendido por grupo), agente_grupos_log (pedido, respuesta, costo).
+
+Uso:
+    python agente_grupos.py                 # lo que corre el cron
+    python agente_grupos.py --probar "Seguimiento shalom" "¿qué guías faltan pagar?"   # sin tocar el grupo
+"""
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime
+
+import requests
+from dotenv import load_dotenv
+from sqlalchemy import text
+
+RAIZ = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(RAIZ, ".env"))
+
+from database import engine
+from waha_motor import url_waha, headers_waha
+import grupos_wsp
+
+CLAUDE = os.path.expanduser("~/.local/bin/claude")
+MODELO = "sonnet"
+SESIONES = ["principal", "default"]
+LINEA_RESPUESTA = "principal"
+HISTORIAL = 30                 # mensajes previos del grupo que ve Claude
+TIMEOUT = 900                  # registrar en Shalom tarda ~1 min por venta
+SIN_TEXTO = ("📷 Archivo Multimedia", "🎥", "🎵", "📄", "🖼")
+
+AGENTES = {
+    "Seguimiento shalom": {
+        "herramienta": "./shalom_cli.py",
+        "objetivo": (
+            "Envíos por agencia Shalom de KM Lentes: guías (fotos de la guía que se suben al grupo; se leen solas y se "
+            "envían al cliente con su clave), registro de envíos en Shalom PRO, rastreo (en destino / entregado), "
+            "pago del flete en Shalom, códigos/N° de orden y agencias de destino de los clientes."),
+        "notas": (
+            "- Las fotos de guías las procesa otro proceso cada minuto: si alguien sube una foto, no hagas nada con ella; "
+            "el resultado (enviada o «por revisar» con el motivo) aparece en el grupo.\n"
+            "- «enviar-guia» le escribe al cliente (foto + clave + recordatorio): úsalo solo si te lo piden y estás "
+            "seguro de la venta; si hay varias posibles, pregunta.\n"
+            "- «registrar» crea el envío en Shalom de verdad (1 min aprox., y luego el aviso llega solo al grupo). "
+            "Antes revisa con «plan»; si el plan tiene problemas, dilos en vez de registrar.\n"
+            "- «cambiar-codigo» verifica en Shalom antes de guardar.\n"
+            "- Para nombres de agencias usa siempre el nombre exacto que devuelve «agencias»."),
+    },
+}
+
+PROMPT = """Eres el asistente de KM Lentes dentro del grupo de WhatsApp «{grupo}». Respondes en el grupo desde la línea de la empresa.
+
+OBJETIVO DEL GRUPO (solo atiendes esto): {objetivo}
+
+Si te piden algo que no tiene que ver con este objetivo, no lo hagas: responde en una línea que en este grupo solo ves {tema} y que lo pidan por el canal correspondiente.
+
+Puedes consultar y actuar ÚNICAMENTE con esta herramienta (ejecútala con Bash, desde la carpeta actual, sin pipes ni otros comandos):
+{herramienta} --help  y  {herramienta} COMANDO --help
+
+{ayuda}
+
+Notas:
+{notas}
+- Consulta antes de afirmar algo (por ejemplo «{herramienta} estado» o «buscar»). No inventes datos.
+- Haz solo lo que se pidió; si falta un dato o hay ambigüedad que pueda afectar a un cliente, pregunta en vez de adivinar.
+- Si te piden cambiar código del sistema o algo que la herramienta no permite, dilo: lo verá David con Claude Code.
+
+CONVERSACIÓN RECIENTE DEL GRUPO («Tú» = tus mensajes anteriores y avisos automáticos):
+{historial}
+
+MENSAJES NUEVOS A ATENDER:
+{nuevos}
+
+Tu respuesta final es el mensaje que se publicará en el grupo: español, breve y claro, formato WhatsApp (*negrita*, listas con •), sin
+mencionar comandos ni detalles técnicos. Si los mensajes no necesitan respuesta (un «ok», «gracias», un saludo ya respondido), responde exactamente: -"""
+
+
+# ==========================================
+# Tablas
+# ==========================================
+def asegurar_tablas():
+    with engine.begin() as c:
+        c.execute(text("""CREATE TABLE IF NOT EXISTS agente_grupos (
+            grupo_id TEXT PRIMARY KEY, nombre TEXT, ultimo_id INTEGER NOT NULL DEFAULT 0, actualizado TIMESTAMP DEFAULT NOW())"""))
+        c.execute(text("""CREATE TABLE IF NOT EXISTS agente_grupos_log (
+            id SERIAL PRIMARY KEY, grupo_id TEXT, ids_mensajes INTEGER[], pedido TEXT, respuesta TEXT,
+            error TEXT, costo_usd NUMERIC, segundos NUMERIC, creado TIMESTAMP DEFAULT NOW())"""))
+
+
+def grupo_id(c, nombre):
+    return c.execute(text("SELECT grupo_id FROM grupos_wsp WHERE nombre = :n ORDER BY actualizado DESC LIMIT 1"),
+                     {"n": nombre}).scalar()
+
+
+# ==========================================
+# Mensajes
+# ==========================================
+def es_nuestro(m):
+    return m["tipo"] != "ENTRANTE" or grupos_wsp.linea_de(m["participante"], m["participante_tel"]) is not None
+
+
+def tiene_texto(m):
+    t = (m["contenido"] or "").strip()
+    return bool(t) and not t.startswith(SIN_TEXTO)
+
+
+def linea_texto(m):
+    quien = "Tú" if es_nuestro(m) else (m["participante_nombre"] or m["participante_tel"] or "?")
+    t = (m["contenido"] or "").strip()
+    if not tiene_texto(m):
+        t = "[foto/archivo]" + (f" {t}" if t and not t.startswith(SIN_TEXTO) else "")
+    if m["reply_content"]:
+        t = f"(respondiendo a: «{m['reply_content'][:150]}») {t}"
+    return f"[{m['fecha']:%d/%m %H:%M}] {quien}: {t[:1500]}"
+
+
+def marcar_leido(gid, ids):
+    with engine.begin() as c:
+        c.execute(text("UPDATE mensajes_grupo SET leido = TRUE WHERE grupo_id = :g AND id_mensaje = ANY(:ids)"),
+                  {"g": gid, "ids": ids})
+    for s in SESIONES:
+        try:
+            requests.post(f"{url_waha('marcar_leido')}/api/sendSeen", json={"session": s, "chatId": gid},
+                          headers=headers_waha(), timeout=10)
+        except Exception as e:
+            print(f"[agente] sendSeen {s}: {e}")
+
+
+# ==========================================
+# Claude
+# ==========================================
+def ayuda(herramienta):
+    try:
+        r = subprocess.run([herramienta, "--help"], capture_output=True, text=True, timeout=60, cwd=RAIZ)
+        doc = subprocess.run([sys.executable, "-c", f"import ast;print(ast.get_docstring(ast.parse(open('{herramienta}').read())))"],
+                             capture_output=True, text=True, timeout=30, cwd=RAIZ).stdout
+        return (doc.strip() + "\n\n" + r.stdout.strip()).strip()
+    except Exception as e:
+        return f"(no se pudo leer la ayuda: {e})"
+
+
+def preguntar_claude(nombre, cfg, historial, nuevos):
+    herr = cfg["herramienta"]
+    tema = cfg["objetivo"].split(":")[0].lower()
+    prompt = PROMPT.format(grupo=nombre, objetivo=cfg["objetivo"], tema=tema, herramienta=herr, ayuda=ayuda(herr),
+                           notas=cfg.get("notas", ""), historial="\n".join(historial) or "(vacío)", nuevos="\n".join(nuevos))
+    permitido = f"Bash({herr}:*)"
+    r = subprocess.run([CLAUDE, "-p", prompt, "--model", MODELO, "--output-format", "json",
+                        "--tools", "Bash", "--allowedTools", permitido, "--permission-mode", "dontAsk",
+                        "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"],
+                       capture_output=True, text=True, timeout=TIMEOUT, cwd=RAIZ)
+    if r.returncode != 0 and not r.stdout.strip():
+        raise RuntimeError(f"claude terminó con código {r.returncode}: {(r.stderr or r.stdout)[-400:]}")
+    salida = json.loads(r.stdout)
+    if salida.get("is_error"):
+        raise RuntimeError(f"claude devolvió error: {str(salida.get('result'))[:400]}")
+    return (salida.get("result") or "").strip(), salida.get("total_cost_usd")
+
+
+# ==========================================
+# Proceso
+# ==========================================
+def atender(nombre, cfg):
+    with engine.begin() as c:
+        gid = grupo_id(c, nombre)
+        if not gid:
+            return
+        ultimo = c.execute(text("SELECT ultimo_id FROM agente_grupos WHERE grupo_id = :g"), {"g": gid}).scalar()
+        if ultimo is None:      # primera vez: no se responde a lo anterior
+            maximo = c.execute(text("SELECT COALESCE(MAX(id_mensaje), 0) FROM mensajes_grupo WHERE grupo_id = :g"), {"g": gid}).scalar()
+            c.execute(text("INSERT INTO agente_grupos (grupo_id, nombre, ultimo_id) VALUES (:g, :n, :u)"),
+                      {"g": gid, "n": nombre, "u": maximo})
+            print(f"[agente] {nombre}: empieza desde el mensaje {maximo}")
+            return
+        nuevos = c.execute(text("""SELECT id_mensaje, tipo, participante, participante_tel, participante_nombre, contenido,
+                                          reply_content, fecha FROM mensajes_grupo
+                                   WHERE grupo_id = :g AND id_mensaje > :u ORDER BY id_mensaje"""),
+                           {"g": gid, "u": ultimo}).mappings().fetchall()
+    if not nuevos:
+        return
+    humanos = [m for m in nuevos if not es_nuestro(m)]
+    if humanos:
+        marcar_leido(gid, [m["id_mensaje"] for m in nuevos])
+    con_texto = [m for m in humanos if tiene_texto(m)]
+    # se marca como atendido antes de llamar a Claude: si falla, no se repite en bucle cada minuto
+    with engine.begin() as c:
+        c.execute(text("UPDATE agente_grupos SET ultimo_id = :u, actualizado = NOW() WHERE grupo_id = :g"),
+                  {"u": nuevos[-1]["id_mensaje"], "g": gid})
+    if not con_texto:
+        return
+
+    with engine.connect() as c:
+        previos = c.execute(text("""SELECT * FROM (
+                                        SELECT id_mensaje, tipo, participante, participante_tel, participante_nombre, contenido,
+                                               reply_content, fecha FROM mensajes_grupo
+                                        WHERE grupo_id = :g AND id_mensaje < :p ORDER BY id_mensaje DESC LIMIT :n) x
+                                    ORDER BY id_mensaje"""),
+                            {"g": gid, "p": con_texto[0]["id_mensaje"], "n": HISTORIAL}).mappings().fetchall()
+    historial = [linea_texto(m) for m in previos] + [linea_texto(m) for m in nuevos if m["id_mensaje"] < con_texto[0]["id_mensaje"]]
+    pedido = [linea_texto(m) for m in nuevos if m["id_mensaje"] >= con_texto[0]["id_mensaje"]]
+    print(f"[agente] {datetime.now():%d/%m %H:%M:%S} {nombre}: {len(con_texto)} mensaje(s) → Claude")
+
+    t0, respuesta, error, costo = datetime.now(), None, None, None
+    # mientras Claude trabaja, el grupo ve «escribiendo…»
+    try:
+        requests.post(f"{url_waha('enviar_texto')}/api/startTyping", json={"session": LINEA_RESPUESTA, "chatId": gid},
+                      headers=headers_waha(), timeout=5)
+    except Exception:
+        pass
+    try:
+        respuesta, costo = preguntar_claude(nombre, cfg, historial, pedido)
+    except Exception as e:
+        error = str(e)[:1000]
+        respuesta = "⚠️ No pude procesar el mensaje ahora (falló Claude). Inténtalo de nuevo en unos minutos."
+        print(f"[agente] error: {error}")
+    finally:
+        try:
+            requests.post(f"{url_waha('enviar_texto')}/api/stopTyping", json={"session": LINEA_RESPUESTA, "chatId": gid},
+                          headers=headers_waha(), timeout=5)
+        except Exception:
+            pass
+    if respuesta and respuesta.strip() != "-":
+        ok, err = grupos_wsp.enviar_texto_grupo(gid, respuesta, LINEA_RESPUESTA)
+        if not ok:
+            error = (error or "") + f" · no se pudo responder: {err}"[:300]
+    with engine.begin() as c:
+        c.execute(text("""INSERT INTO agente_grupos_log (grupo_id, ids_mensajes, pedido, respuesta, error, costo_usd, segundos)
+                          VALUES (:g, :ids, :p, :r, :e, :c, :s)"""),
+                  {"g": gid, "ids": [m["id_mensaje"] for m in con_texto], "p": "\n".join(pedido), "r": respuesta,
+                   "e": error, "c": costo, "s": (datetime.now() - t0).total_seconds()})
+    print(f"[agente] respuesta ({(datetime.now() - t0).seconds}s, US${costo}): {(respuesta or '')[:200]}")
+
+
+def procesar():
+    asegurar_tablas()
+    for nombre, cfg in AGENTES.items():
+        try:
+            atender(nombre, cfg)
+        except Exception as e:
+            print(f"[agente] {nombre}: {type(e).__name__}: {e}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 3 and sys.argv[1] == "--probar":
+        nombre = sys.argv[2]
+        resp, costo = preguntar_claude(nombre, AGENTES[nombre], [], [f"[{datetime.now():%d/%m %H:%M}] David: {sys.argv[3]}"])
+        print(resp, f"\n(US${costo})")
+    else:
+        procesar()
