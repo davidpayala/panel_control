@@ -85,6 +85,9 @@ AGENTES = {
             "- «Por revisar» = falló justo tras pulsar Emitir y no se sabe si salió. Si el usuario dice que sí salió y da el "
             "número (EB01-…), usa «boleta-emitida»; si dice que no salió, «no-salio».\n"
             "- Cambia límites con «config» solo si te lo piden con el valor claro; confirma el antes y el después.\n"
+            "- Declaración mensual: desde el día 5 se recuerda cada día hasta que el usuario diga que ya la hizo. Si lo dice "
+            "(«ya la declaré», «listo lo de SUNAT»), usa «declaracion-hecha» (con el periodo AAAA-MM si nombra un mes; sin "
+            "periodo marca todas las pendientes) y confírmale qué mes quedó.\n"
             "- Las ventas con «el detalle suma … y el total es …» o «sin productos con precio» se corrigen en el panel "
             "(Ventas): explica qué no cuadra."),
     },

@@ -42,7 +42,7 @@ import sys
 import time
 import traceback
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -216,6 +216,48 @@ def avisar_saltadas(saltar, hoy, cfg, est):
                     f"Se llegó al máximo del mes (S/{est['mes']:.2f} de S/{cfg['max_mes']:.0f}). "
                     f"{len(por_limite)} ventas (S/{total:.2f}) quedan sin boleta y se emiten desde el próximo mes. "
                     "Si quieres subir el límite, dímelo aquí.")
+
+
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+         "noviembre", "diciembre"]
+DIA_DECLARACION = 5     # desde este día del mes se recuerda declarar el mes anterior (pedido del usuario, 17-dic-2026)
+
+
+def _tabla_declaraciones(conn):
+    conn.execute(text("""CREATE TABLE IF NOT EXISTS sunat_declaraciones (
+        periodo CHAR(7) PRIMARY KEY,          -- AAAA-MM del mes declarado
+        avisos INTEGER DEFAULT 0, ultimo_aviso TIMESTAMP, hecha TIMESTAMP, nota TEXT)"""))
+
+
+def nombre_periodo(periodo):
+    a, m = periodo.split("-")
+    return f"{MESES[int(m) - 1]} {a}"
+
+
+def recordar_declaracion():
+    """Desde el día 5, cada día: recuerda en el grupo SUNAT registrar la declaración mensual del mes anterior
+    (y de cualquier mes anterior que siga sin marcar) hasta que el usuario responda que ya la hizo."""
+    hoy = hoy_lima()
+    anterior = (hoy.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    with engine.begin() as conn:
+        _tabla_declaraciones(conn)
+        if hoy.day >= DIA_DECLARACION:
+            conn.execute(text("INSERT INTO sunat_declaraciones (periodo) VALUES (:p) ON CONFLICT DO NOTHING"), {"p": anterior})
+        pend = [r[0] for r in conn.execute(text(
+            "SELECT periodo FROM sunat_declaraciones WHERE hecha IS NULL AND (ultimo_aviso IS NULL OR "
+            "CAST(ultimo_aviso AS date) < CAST(NOW() - INTERVAL '5 hours' AS date)) ORDER BY periodo"))]
+    if not pend:
+        print("declaración: nada que recordar")
+        return
+    meses = ", ".join(nombre_periodo(p) for p in pend)
+    texto = (f"🧾 *Recordatorio SUNAT*\nRegistra la declaración mensual de *{meses}*.\n"
+             "Cuando la hayas hecho, respóndeme aquí «ya la declaré» y dejo de recordártelo; si no, te lo vuelvo a "
+             "recordar mañana.")
+    if avisar_grupo(texto):
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE sunat_declaraciones SET avisos = avisos + 1, ultimo_aviso = NOW() - INTERVAL '5 hours' "
+                              "WHERE periodo = ANY(:p)"), {"p": pend})
+    print(f"declaración: recordado {meses}")
 
 
 def vigilar():
@@ -687,9 +729,13 @@ def main():
     ap.add_argument("--max", type=int)
     ap.add_argument("--origen", default="manual")
     ap.add_argument("--vigilar", action="store_true", help="avisa si la corrida automática de hoy no corrió")
+    ap.add_argument("--recordar-declaracion", action="store_true", help="recordatorio diario desde el día 5 (cron)")
     a = ap.parse_args()
     if a.vigilar:
         vigilar()
+        return 0
+    if a.recordar_declaracion:
+        recordar_declaracion()
         return 0
 
     lock = open(LOCK, "w")

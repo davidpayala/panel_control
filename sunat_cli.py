@@ -10,6 +10,8 @@ Es lo ÚNICO que Claude puede ejecutar desde el grupo. No emite boletas: eso lo 
     ./sunat_cli.py corrida [FECHA AAAA-MM-DD]   # detalle de la corrida de ese día (por defecto la última)
     ./sunat_cli.py boleta-emitida ID_VENTA EBxx-nnn   # «sí salió»: guarda el número en la venta (caso por revisar)
     ./sunat_cli.py no-salio ID_VENTA            # «no salió»: la venta vuelve a la cola de emisión
+    ./sunat_cli.py declaraciones               # declaraciones mensuales: pendientes y hechas
+    ./sunat_cli.py declaracion-hecha [AAAA-MM] [--nota TEXTO]   # el usuario ya la registró (por defecto, todas las pendientes)
     ./sunat_cli.py config [CLAVE VALOR]         # ver o cambiar límites: activo (1/0), monto_max, max_dia, max_mes, espera_seg
 """
 import argparse
@@ -127,6 +129,34 @@ def no_salio(a):
     print(f"La venta {a.id_venta} vuelve a la cola: se emitirá en la próxima corrida si cumple las reglas.")
 
 
+def declaraciones(_a):
+    with engine.begin() as c:
+        bs._tabla_declaraciones(c)
+        filas = c.execute(text("SELECT * FROM sunat_declaraciones ORDER BY periodo DESC LIMIT 12")).mappings().fetchall()
+    if not filas:
+        print("Aún no hay declaraciones registradas.")
+    for f in filas:
+        est = f"HECHA {f['hecha']:%d/%m/%Y}" if f["hecha"] else f"PENDIENTE (recordada {f['avisos']} veces)"
+        print(f"  {bs.nombre_periodo(f['periodo'])} ({f['periodo']}): {est}" + (f" · {f['nota']}" if f["nota"] else ""))
+    print(f"Recordatorio: cada día desde el día {bs.DIA_DECLARACION} del mes (8:47) hasta que se marque como hecha.")
+
+
+def declaracion_hecha(a):
+    with engine.begin() as c:
+        bs._tabla_declaraciones(c)
+        if a.periodo:
+            if not re.fullmatch(r"\d{4}-\d{2}", a.periodo):
+                sys.exit("El periodo debe ser AAAA-MM.")
+            c.execute(text("INSERT INTO sunat_declaraciones (periodo) VALUES (:p) ON CONFLICT DO NOTHING"), {"p": a.periodo})
+        filas = c.execute(text("UPDATE sunat_declaraciones SET hecha = NOW() - INTERVAL '5 hours', nota = :n "
+                               "WHERE hecha IS NULL" + (" AND periodo = :p" if a.periodo else "") + " RETURNING periodo"),
+                          {"p": a.periodo, "n": a.nota}).fetchall()
+    if filas:
+        print("Marcada como hecha: " + ", ".join(bs.nombre_periodo(f[0]) for f in filas) + ". Ya no se recordará.")
+    else:
+        print("No había declaraciones pendientes" + (f" de {a.periodo}" if a.periodo else "") + ".")
+
+
 def config(a):
     with engine.begin() as c:
         bs.preparar_tablas(c)
@@ -156,6 +186,9 @@ def main():
     p = sp.add_parser("corrida"); p.add_argument("fecha", nargs="?"); p.set_defaults(f=corrida)
     p = sp.add_parser("boleta-emitida"); p.add_argument("id_venta", type=int); p.add_argument("numero"); p.set_defaults(f=boleta_emitida)
     p = sp.add_parser("no-salio"); p.add_argument("id_venta", type=int); p.set_defaults(f=no_salio)
+    sp.add_parser("declaraciones").set_defaults(f=declaraciones)
+    p = sp.add_parser("declaracion-hecha"); p.add_argument("periodo", nargs="?"); p.add_argument("--nota")
+    p.set_defaults(f=declaracion_hecha)
     p = sp.add_parser("config"); p.add_argument("clave", nargs="?"); p.add_argument("valor", nargs="?"); p.set_defaults(f=config)
     a = ap.parse_args()
     a.f(a)
