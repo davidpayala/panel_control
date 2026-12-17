@@ -43,8 +43,11 @@ Yape muestra el nombre enmascarado: nombre + primeras letras del apellido («Ang
 Investiga de dónde viene SOLO con esta herramienta (sin pipes ni otros comandos):
 {ayuda}
 
-Pistas: ventas con ese monto (total o saldo) en los días cercanos; clientes con ese nombre; mensajes de clientes
-alrededor de la hora del pago (captura de Yape = imagen, «ya te yapeé», etc.); pedidos web esperando pago; E-service.
+Revisa SIEMPRE, con estas ventanas exactas:
+  • clientes con ese nombre;
+  • ventas desde {v_desde} hasta {v_hasta} (con y sin --monto);
+  • chats desde {c_desde} hasta {c_hasta} (3 h antes y 2 h después: la captura del Yape suele llegar minutos después);
+  • pedidos web esperando pago y E-service.
 Un pago con nombre que no es de ningún cliente, sin venta ni chat relacionado, probablemente es personal (ajeno).
 
 Responde SOLO un JSON:
@@ -107,8 +110,11 @@ def por_claude(p):
     permitidos = [f"Bash(./yape_cli.py {c}:*)" for c in CONSULTAS]
     ayuda = subprocess.run(["./yape_cli.py", "--help"], capture_output=True, text=True, cwd=RAIZ).stdout
     doc = (yc.__doc__ or "").split("Acciones:")[0]
-    prompt = PROMPT.format(id=p["id_wp"], fecha=f"{p['recibido']:%d-%m-%Y %H:%M}", nombre=p["nombre"], monto=_monto(p["monto"]),
-                           ayuda=doc + "\n" + ayuda)
+    t = p["recibido"]
+    f = lambda x: x.strftime("%Y-%m-%dT%H:%M")
+    prompt = PROMPT.format(id=p["id_wp"], fecha=f"{t:%d-%m-%Y %H:%M}", nombre=p["nombre"], monto=_monto(p["monto"]),
+                           ayuda=doc + "\n" + ayuda, v_desde=f(t - dt.timedelta(days=10)), v_hasta=f(t + dt.timedelta(days=1)),
+                           c_desde=f(t - dt.timedelta(hours=3)), c_hasta=f(t + dt.timedelta(hours=2)))
     r = subprocess.run([CLAUDE, "-p", prompt, "--model", "sonnet", "--output-format", "json", "--tools", "Bash",
                         "--allowedTools", *permitidos, "--permission-mode", "dontAsk", "--strict-mcp-config",
                         "--setting-sources", "", "--no-session-persistence"],
