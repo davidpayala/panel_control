@@ -19,6 +19,10 @@ Acciones:
     ./yape_cli.py asociar ID_YAPE ID_VENTA [--nota T]   # el Yape es de esa venta (solo lo registra)
     ./yape_cli.py cobrar ID_YAPE                   # descuenta el Yape del saldo pendiente de su venta asociada
     ./yape_cli.py ignorar ID_YAPE [--nota T]       # no es del negocio (personal, familia, otra cosa)
+    ./yape_cli.py ignorar-siempre "NOMBRE" [--nota T]   # sus Yapes futuros se ignoran sin avisar (tal como lo muestra
+                                                   #   Yape, p. ej. «Angel Rey*»); también marca los ya recibidos
+    ./yape_cli.py ignorados                        # nombres que siempre se ignoran
+    ./yape_cli.py quitar-ignorado "NOMBRE"         # vuelve a revisarlos
 """
 import argparse
 import datetime as dt
@@ -205,6 +209,53 @@ def ignorar(a):
     print(f"Yape #{a.id_yape} marcado como ajeno al negocio: se ignora.")
 
 
+def _norm(n):
+    return " ".join(tokens(n))
+
+
+def asegurar_ignorados():
+    with engine.begin() as c:
+        c.execute(text("""CREATE TABLE IF NOT EXISTS yape_ignorar (
+            nombre TEXT PRIMARY KEY, nota TEXT, creado TIMESTAMP DEFAULT NOW())"""))
+
+
+def es_ignorado(nombre):
+    """Devuelve la nota si el nombre está en la lista de «siempre ignorar» (comparado sin tildes, mayúsculas ni *)."""
+    asegurar_ignorados()
+    with engine.connect() as c:
+        for n, nota in c.execute(text("SELECT nombre, nota FROM yape_ignorar")):
+            if _norm(n) == _norm(nombre):
+                return nota or "en la lista de ignorados"
+    return None
+
+
+def ignorar_siempre(a):
+    asegurar_ignorados()
+    asegurar()
+    with engine.begin() as c:
+        c.execute(text("INSERT INTO yape_ignorar (nombre, nota) VALUES (:n, :o) ON CONFLICT (nombre) DO UPDATE SET nota = EXCLUDED.nota"),
+                  {"n": a.nombre.strip(), "o": a.nota or "pedido del usuario"})
+        ids = [r[0] for r in c.execute(text("SELECT id_wp, nombre FROM yape_pagos WHERE es_pago")) if _norm(r[1]) == _norm(a.nombre)]
+        for i in ids:
+            c.execute(text("""UPDATE yape_pagos SET revision = 'ajeno', revisado = NOW(), avisado = COALESCE(avisado, NOW()),
+                              revision_nota = :n WHERE id_wp = :i"""), {"n": f"siempre se ignora ({a.nota or 'pedido del usuario'})", "i": i})
+    print(f"«{a.nombre}» se ignorará siempre, sin avisar." + (f" Marcados como ajenos: {', '.join('#' + str(i) for i in ids)}." if ids else ""))
+
+
+def ignorados(_a):
+    asegurar_ignorados()
+    with engine.connect() as c:
+        filas = c.execute(text("SELECT * FROM yape_ignorar ORDER BY creado")).fetchall()
+    print("\n".join(f"  {f.nombre} · {f.nota or ''} · desde {f.creado:%d-%m-%Y}" for f in filas) or "La lista está vacía.")
+
+
+def quitar_ignorado(a):
+    asegurar_ignorados()
+    with engine.begin() as c:
+        n = c.execute(text("DELETE FROM yape_ignorar WHERE nombre = :n"), {"n": a.nombre.strip()}).rowcount
+    print(f"«{a.nombre}» ya no se ignora." if n else "No estaba en la lista (usa «ignorados» para ver el nombre exacto).")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Pagos Yape")
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -221,6 +272,9 @@ def main():
     p.set_defaults(f=asociar)
     p = sp.add_parser("cobrar"); p.add_argument("id_yape", type=int); p.set_defaults(f=cobrar)
     p = sp.add_parser("ignorar"); p.add_argument("id_yape", type=int); p.add_argument("--nota"); p.set_defaults(f=ignorar)
+    p = sp.add_parser("ignorar-siempre"); p.add_argument("nombre"); p.add_argument("--nota"); p.set_defaults(f=ignorar_siempre)
+    sp.add_parser("ignorados").set_defaults(f=ignorados)
+    p = sp.add_parser("quitar-ignorado"); p.add_argument("nombre"); p.set_defaults(f=quitar_ignorado)
     a = ap.parse_args()
     a.f(a)
 

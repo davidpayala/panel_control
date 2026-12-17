@@ -173,6 +173,13 @@ def procesar(ver=None):
                                       ORDER BY recibido"""), {"d": ajuste_desde(), "e": ESPERA_MIN}).mappings().fetchall()
     import grupos_wsp
     for p in filas:
+        nota_ign = yc.es_ignorado(p["nombre"])
+        if nota_ign and not ver:     # lista «siempre ignorar» (pedido del usuario): se registra sin avisar
+            yc.marcar(p["id_wp"], "ajeno", f"siempre se ignora ({nota_ign})")
+            with engine.begin() as c:
+                c.execute(text("UPDATE yape_pagos SET avisado = NOW() WHERE id_wp = :i"), {"i": p["id_wp"]})
+            print(f"[yape] #{p['id_wp']} {p['nombre']} S/{p['monto']}: ignorado (lista)")
+            continue
         with engine.connect() as c:
             d = por_datos(c, p)
         if not d:

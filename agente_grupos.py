@@ -137,6 +137,8 @@ AGENTES = {
             "- Cada Yape se avisa solo con su número (#id). Si el usuario responde a un aviso, el #id está en el mensaje citado.\n"
             "- «es de la venta X» → «asociar»; «descuéntalo»/«sí, cóbralo» → «cobrar» (baja el saldo pendiente de la venta); "
             "«ignóralo»/«es personal» → «ignorar». Si responde «sí» a un «Posible», asocia esa venta.\n"
+            "- «siempre ignora a X» / «X nunca es del negocio» → «ignorar-siempre» con el nombre tal como lo muestra Yape "
+            "(sus Yapes ya no se avisan).\n"
             "- Si no te dicen el #id y hay varios pendientes, pregunta cuál.\n"
             "- Para investigar usa clientes, ventas, chats, pedidos-web y eservice."),
     },
