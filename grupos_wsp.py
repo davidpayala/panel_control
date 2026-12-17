@@ -343,6 +343,23 @@ def enviar_texto_grupo(grupo_id, texto, session_name):
         return False, str(e)
 
 
+def enviar_a_grupo(nombre, texto, session_name="principal", respaldo_tel=None):
+    """Avisos de los procesos a su grupo de trabajo (por nombre). Si el grupo no existe o WAHA falla y se da
+    respaldo_tel, el aviso va a ese WhatsApp. Devuelve True si salió por algún lado."""
+    with engine.connect() as conn:
+        gid = conn.execute(text("SELECT grupo_id FROM grupos_wsp WHERE nombre ILIKE :n AND activo "
+                                "ORDER BY actualizado DESC LIMIT 1"), {"n": nombre}).scalar()
+    if gid:
+        ok, err = enviar_texto_grupo(gid, texto, session_name)
+        if ok:
+            return True
+        print(f"[grupos] el grupo «{nombre}» no recibió el aviso: {err[:200]}")
+    if respaldo_tel:
+        from utils import enviar_mensaje_whatsapp
+        return bool(enviar_mensaje_whatsapp(respaldo_tel, texto, session=session_name))
+    return False
+
+
 def marcar_grupo_leido(grupo_id, sesiones):
     """Marca como leído en la base y (en segundo plano) en el celular de cada línea del grupo."""
     with engine.begin() as conn:

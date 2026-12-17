@@ -88,6 +88,19 @@ AGENTES = {
             "- «corte» solo si el usuario confirma expresamente cuál es el saldo real; muestra el antes y el después.\n"
             "- Saldo positivo = E-service nos debe; negativo = debemos pagarle (a Iván Alarco, 978023938)."),
     },
+    "Tiktok": {
+        "herramienta": "./tiktok_cli.py",
+        "objetivo": (
+            "TikTok de KM Lentes (@km.lentes): los 2 borradores automáticos diarios (naturales en la mañana, fantasía en la "
+            "tarde) que llegan a la bandeja para publicarlos a mano, sus textos sugeridos y horarios, y las métricas de los videos."),
+        "notas": (
+            "- TikTok está en modo borrador: Claude no puede publicar; el usuario publica desde la app con el texto sugerido.\n"
+            "- Si piden el texto para copiar, responde SOLO con el texto (sin nada más) para que sea fácil de copiar.\n"
+            "- Cambiar texto, hora o apagar los borradores solo si lo piden; muestra el antes y el después.\n"
+            "- Los videos con publicidad pagada se excluyen del análisis: márcalos con «promocionado» si el usuario lo dice.\n"
+            "- Facebook/Instagram, estados de WhatsApp o cambios en cómo se arma el video no son de este grupo: los cambios "
+            "de plantilla los ve David con Claude Code."),
+    },
     "SUNAT": {
         "herramienta": "./sunat_cli.py",
         "objetivo": (

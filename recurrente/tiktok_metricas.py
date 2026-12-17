@@ -166,12 +166,10 @@ def enviar_resumen():
     if not msg:
         log('Sin datos para el resumen de TikTok.')
         return
-    from utils import enviar_mensaje_whatsapp
     with engine.connect() as conn:
-        tel = (tk.config(conn).get('tiktok_aviso_tel') or '').strip()
-    if tel:
-        enviar_mensaje_whatsapp(tel, msg, session='default')
-        log('📨 Resumen de TikTok enviado.')
+        cfg = tk.config(conn)
+    if tk.avisar_grupo(cfg, msg):
+        log('📨 Resumen de TikTok enviado al grupo.')
     else:
         print(msg)
 

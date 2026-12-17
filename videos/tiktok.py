@@ -245,17 +245,23 @@ def texto_sugerido(cfg, caso):
     return cfg.get('tiktok_texto_naturales' if caso == 'tiktok_naturales' else 'tiktok_texto_fantasia', '')
 
 
+GRUPO_AVISOS = 'Tiktok'      # grupo de WhatsApp de TikTok (17-dic-2026); el teléfono del panel queda de respaldo
+
+
+def avisar_grupo(cfg, texto):
+    """Aviso al grupo «Tiktok» (línea LENTES); si no se puede, al WhatsApp configurado en el panel."""
+    import grupos_wsp
+    return grupos_wsp.enviar_a_grupo(GRUPO_AVISOS, texto, 'default', (cfg.get('tiktok_aviso_tel') or '').strip() or None)
+
+
 def avisar(cfg, caso, texto_post):
-    tel = (cfg.get('tiktok_aviso_tel') or '').strip()
-    if not tel:
-        return
     try:
-        from utils import enviar_mensaje_whatsapp
         nombre = 'naturales' if caso == 'tiktok_naturales' else 'fantasía'
         msg = (f"🎵 *TikTok:* ya está en tu bandeja el video de lentes {nombre}.\n"
                "Ábrelo en TikTok (notificaciones o borradores), pega este texto y publícalo 👇")
-        enviar_mensaje_whatsapp(tel, msg, session='default')
-        enviar_mensaje_whatsapp(tel, texto_post, session='default')
+        if avisar_grupo(cfg, msg):
+            time.sleep(1)
+            avisar_grupo(cfg, texto_post)   # aparte, para copiarlo fácil
     except Exception as e:
         print('aviso WhatsApp TikTok falló:', e)
 
@@ -308,6 +314,12 @@ def enviar_pendientes(engine, log=print, max_intentos=3):
                 log(f'🎵 ⏳ TikTok: video «{f.caso}» subido, TikTok aún lo procesa ({st}); se avisará cuando llegue a la bandeja.')
         else:
             log(f'🎵 ❌ TikTok: no se pudo enviar «{f.caso}»: {res}')
+            with engine.connect() as conn:
+                n = conn.execute(text("SELECT intentos FROM tiktok_publicaciones WHERE id = :i"), {'i': f.id}).scalar()
+            if n is not None and n >= max_intentos:
+                avisar_grupo(cfg, f"⚠️ *TikTok:* no pude dejar en tu bandeja el video de lentes "
+                                  f"{'naturales' if f.caso == 'tiktok_naturales' else 'fantasía'} de hoy "
+                                  f"(lo intenté {n} veces). Motivo: {res[:200]}")
     return hechos
 
 
