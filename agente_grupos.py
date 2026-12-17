@@ -138,14 +138,23 @@ AGENTES = {
             "Si una captura muestra varios lentes (listado de la tienda) y no está claro cuál quiere, NO lo sumes: va en "
             "--confirmar. Si mandó el mismo lente dos veces, súmalo UNA vez y pregunta en --confirmar si quiere dos; igual si el lente tiene versión con medida y "
             "no dijo medida (se cotiza sin medida).\n"
-            "- Lentes con medida: el código base (NL001C) es sin medida; con medida es NL001C-0150 (-1.50).\n"
+            "- SIEMPRE sin medida salvo que el cliente diga la medida: el código base (NL001C) es sin medida; con medida "
+            "es NL001C-0150 (-1.50).\n"
+            "- Excel (David manda al cliente solo las columnas A–E): debajo de la lista va el resumen por PRECIO BASE "
+            "(precio regular, no el rebajado): una fila por precio con la cantidad sumada, el precio por mayor y el total "
+            "(cantidad × precio), y el TOTAL general (suma). P. ej. 16 lentes de S/55 a S/33 = 528; si además hay 1 esclera "
+            "de otro precio base a S/70, otra fila → TOTAL 598. El precio por mayor lo da David («déjale a 33») → "
+            "--precio-mayor 55=33 (uno por cada precio base). Si no lo dio, manda el Excel sin él (celda amarilla) y "
+            "pregúntale el precio para cada precio base; cuando lo dé, vuelve a mandar el Excel completo.\n"
             "- Cuando tengas la lista, manda SIEMPRE el Excel con «enviar-excel» (cliente, teléfono, destino si se sabe, "
             "cada --item SKU:CANT, lo dudoso con --confirmar y las observaciones con --obs). Tu respuesta final es el "
             "mensaje que acompaña al Excel: la lista con • (una línea por lente: código lente · nuestro N · prov ✅/❌ → cómo se cubre; NUNCA tablas con |, WhatsApp no las muestra), "
-            "el resumen (cuántos de nuestro stock, cuántos pedir al proveedor con sus códigos, agotados) y las observaciones.\n"
+            "el resumen (cuántos de nuestro stock, cuántos pedir al proveedor con sus códigos, agotados), el total por mayor "
+            "(cantidad × precio por cada precio base y el TOTAL) y las observaciones.\n"
             "- Las fotos que suban al grupo también se pueden mirar con Read (la ruta aparece en la conversación).\n"
-            "- No vendes, no reservas stock y no escribes al cliente: solo armas la lista. Precios: el precio web es "
-            "referencia; el precio por mayor lo define David."),
+            "- No vendes, no reservas stock y no escribes al cliente: solo armas la lista. El precio por mayor lo define "
+            "David; si en el grupo corrige la lista (agrega/quita lentes, cambia cantidades o precio), vuelve a mandar el "
+            "Excel completo con los cambios."),
     },
 }
 

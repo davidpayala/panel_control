@@ -13,7 +13,11 @@ y no escribe a clientes. Lo único que publica es el Excel en el grupo de cotiza
             # (NL001C) = sin medida (-0000); para una medida: NL001C-0150
     ./cotizacion_cli.py enviar-excel --cliente NOMBRE [--telefono T] [--destino D]
             --item SKU:CANT [--item ...] [--confirmar SKU:MOTIVO ...] [--obs TEXTO ...] [--no-enviar]
-            # arma el Excel (hoja Pedido + hoja Por confirmar) y lo manda al grupo como documento
+            [--precio-mayor 55=33 ...]
+            # arma el Excel (hoja Pedido + hoja Por confirmar) y lo manda al grupo como documento.
+            # Columnas A–E = lo que se manda al cliente; debajo, resumen por precio base (no rebajado):
+            # cantidad · detalle · precio x mayor · total (= cantidad × precio) y TOTAL (suma). F en adelante es interno.
+            # Lentes siempre SIN medida (base → -0000) salvo que el cliente diga la medida.
 
 Disponibilidad: «Stock propio» si tenemos ≥ cantidad; si no, «Pedir al proveedor» (lo que falte) si el proveedor lo
 tiene (hoja del proveedor de cada día a las 07:40); si no, «Agotado».
@@ -155,57 +159,93 @@ def cmd_chat(a):
 # ==========================================
 # Excel
 # ==========================================
-def armar_excel(cliente, telefono, destino, items, confirmar, obs):
+def precio_base(v):
+    """Precio regular (no rebajado): es el que agrupa la cotización por mayor."""
+    return float(v["precio"] or 0)
+
+
+def armar_excel(cliente, telefono, destino, items, confirmar, obs, precios_mayor=None):
+    """Hoja «Pedido»: A–E es lo que David manda al cliente (#, código, lente, categoría, cantidad y debajo el
+    resumen por precio base: cantidad · detalle · precio x mayor · total); F en adelante es interno."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
+    precios_mayor = precios_mayor or {}
     wb = Workbook()
+    wb.calculation.fullCalcOnLoad = True
     ws = wb.active
     ws.title = "Pedido"
     negrita, borde = Font(bold=True), Border(*(Side(style="thin", color="BBBBBB"),) * 4)
     cab = PatternFill("solid", fgColor="1F3864")
+    interno = PatternFill("solid", fgColor="7F7F7F")
     colores = {"Stock propio": "E2EFDA", "Pedir al proveedor": "FFF2CC"}
     ws.append([f"Cotización por mayor — {cliente}"])
     ws["A1"].font = Font(bold=True, size=14)
     ws.append([f"Teléfono: {telefono or '—'}   ·   Destino: {destino or '—'}   ·   Fecha: {dt.date.today():%d/%m/%Y}"])
     ws.append([])
-    columnas = ["#", "Código", "Lente", "Categoría", "Cantidad", "Precio web (S/)", "Subtotal (S/)",
-                "Stock propio", "Proveedor", "Cómo se cubre"]
-    ws.append(columnas)
+    ws.append(["#", "Código", "Lente", "Categoría", "Cantidad",
+               "Precio base (S/)", "Stock propio", "Proveedor", "Cómo se cubre"])
     for celda in ws[4]:
-        celda.font, celda.fill, celda.border = Font(bold=True, color="FFFFFF"), cab, borde
+        celda.font, celda.border = Font(bold=True, color="FFFFFF"), borde
+        celda.fill = cab if celda.column <= 5 else interno
         celda.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     resumen = {"propio": 0, "proveedor": 0, "agotado": 0}
-    total_pares = total = 0
+    grupos = {}                         # precio base → cantidad
     for i, (v, cant) in enumerate(items, 1):
         como, propio, falta = disponibilidad(v, cant)
-        usa_propio = min(propio, cant)
-        resumen["propio"] += usa_propio
+        resumen["propio"] += min(propio, cant)
         if falta:
             resumen["proveedor" if v["prov_disponible"] else "agotado"] += falta
-        pu = precio(v)
-        total_pares += cant
-        total += pu * cant
-        ws.append([i, v["sku"], v["descripcion"], v["categoria"] or "", cant, pu, pu * cant, v["stock_interno"],
+        pb = precio_base(v)
+        grupos[pb] = grupos.get(pb, 0) + cant
+        ws.append([i, v["sku"], v["descripcion"], v["categoria"] or "", cant, pb, v["stock_interno"],
                    "Disponible" if v["prov_disponible"] else (v["prov_estado"] or "No").capitalize(), como])
         fila = ws.max_row
-        relleno = PatternFill("solid", fgColor=colores.get(como, "FCE4D6" if "gotado" in como else "FFF2CC"))
         for celda in ws[fila]:
             celda.border = borde
-        ws.cell(fila, 10).fill = relleno
-        for col in (6, 7):
-            ws.cell(fila, col).number_format = "#,##0.00"
+        ws.cell(fila, 5).alignment = Alignment(horizontal="center")
+        ws.cell(fila, 6).number_format = "#,##0.00"
+        ws.cell(fila, 9).fill = PatternFill("solid", fgColor=colores.get(como, "FCE4D6" if "gotado" in como else "FFF2CC"))
+
+    # resumen por precio base (dentro de A–E)
     ws.append([])
-    ws.append(["", "", "TOTAL", "", total_pares, "", total])
-    for col in (3, 5, 7):
-        ws.cell(ws.max_row, col).font = negrita
-    ws.cell(ws.max_row, 7).number_format = "#,##0.00"
-    ws.append([])
-    ws.append(["", "", f"De nuestro stock: {resumen['propio']} · Pedir al proveedor: {resumen['proveedor']}"
-               + (f" · Agotados: {resumen['agotado']}" if resumen["agotado"] else "")])
-    ws.append(["", "", "Precio web unitario como referencia; el precio por mayor se define aparte."])
-    ws.cell(ws.max_row, 3).font = Font(italic=True, color="666666")
-    for col, ancho in zip("ABCDEFGHIJ", (5, 14, 38, 15, 10, 14, 14, 12, 14, 30)):
+    ws.append(["", "Cantidad", "Detalle", "Precio x mayor (S/)", "Total (S/)"])
+    fila_cab = ws.max_row
+    for col in range(2, 6):
+        c = ws.cell(fila_cab, col)
+        c.font, c.fill, c.border = Font(bold=True, color="FFFFFF"), cab, borde
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    primera = fila_cab + 1
+    total_pares, total, faltan_precios = 0, 0.0, []
+    for pb in sorted(grupos, reverse=True):
+        cant, pm = grupos[pb], precios_mayor.get(pb)
+        ws.append(["", cant, f"Lentes de S/ {pb:.2f} c/u (precio regular)", pm])
+        f = ws.max_row
+        ws.cell(f, 5).value = f"=B{f}*D{f}"
+        for col in range(2, 6):
+            ws.cell(f, col).border = borde
+        ws.cell(f, 2).alignment = Alignment(horizontal="center")
+        for col in (4, 5):
+            ws.cell(f, col).number_format = "#,##0.00"
+        if pm is None:
+            ws.cell(f, 4).fill = PatternFill("solid", fgColor="FFFF00")
+            faltan_precios.append(pb)
+        else:
+            total += cant * pm
+        total_pares += cant
+    ultima = ws.max_row
+    ws.append(["", f"=SUM(B{primera}:B{ultima})", "", "TOTAL", f"=SUM(E{primera}:E{ultima})"])
+    f = ws.max_row
+    for col in (2, 4, 5):
+        ws.cell(f, col).font, ws.cell(f, col).border = negrita, borde
+    ws.cell(f, 2).alignment = Alignment(horizontal="center")
+    ws.cell(f, 5).number_format = "#,##0.00"
+    # notas internas (fuera de A–E)
+    ws.cell(fila_cab, 7, f"De nuestro stock: {resumen['propio']} · Pedir al proveedor: {resumen['proveedor']}"
+            + (f" · Agotados: {resumen['agotado']}" if resumen["agotado"] else "")).font = Font(italic=True, color="666666")
+    if faltan_precios:
+        ws.cell(fila_cab + 1, 7, "Falta el precio por mayor (celda amarilla)").font = Font(bold=True, color="C00000")
+    for col, ancho in zip("ABCDEFGHI", (5, 14, 40, 16, 12, 14, 12, 14, 30)):
         ws.column_dimensions[col].width = ancho
     ws.freeze_panes = "A5"
 
@@ -228,7 +268,7 @@ def armar_excel(cliente, telefono, destino, items, confirmar, obs):
             fila[2].alignment = Alignment(wrap_text=True, vertical="top")
     buf = io.BytesIO()
     wb.save(buf)
-    return buf.getvalue(), resumen, total_pares, total
+    return buf.getvalue(), resumen, total_pares, total, grupos, faltan_precios
 
 
 def cmd_enviar_excel(a):
@@ -250,18 +290,31 @@ def cmd_enviar_excel(a):
             sku, _, motivo = it.partition(":")
             v = info_sku(c, sku)
             confirmar.append((v, motivo.strip() if v else f"{sku}: {motivo}".strip()))
+    precios_mayor = {}
+    for pm in a.precio_mayor or []:
+        base, _, valor = pm.partition("=")
+        try:
+            precios_mayor[float(base)] = float(valor)
+        except ValueError:
+            errores.append(f"precio por mayor inválido «{pm}» (usa BASE=PRECIO, p. ej. 55=33)")
     if errores:
         sys.exit("No se armó el Excel: " + "; ".join(errores))
     if not items:
         sys.exit("No hay ítems (--item SKU:CANT).")
-    datos, resumen, pares, total = armar_excel(a.cliente, a.telefono, a.destino, items, confirmar, a.obs or [])
+    datos, resumen, pares, total, grupos, faltan = armar_excel(a.cliente, a.telefono, a.destino, items, confirmar,
+                                                               a.obs or [], precios_mayor)
     nombre = re.sub(r"[^\w\-]+", "_", f"Cotizacion_{a.cliente}_{dt.date.today():%Y-%m-%d}").strip("_") + ".xlsx"
     os.makedirs(CARPETA_FOTOS, exist_ok=True)
     ruta = os.path.join(CARPETA_FOTOS, nombre)
     with open(ruta, "wb") as f:
         f.write(datos)
-    print(f"Excel: {ruta} · {pares} pares · S/{total:.2f} a precio web · propio {resumen['propio']} · "
-          f"proveedor {resumen['proveedor']} · agotado {resumen['agotado']}")
+    print(f"Excel: {ruta} · {pares} pares · propio {resumen['propio']} · proveedor {resumen['proveedor']} · "
+          f"agotado {resumen['agotado']}")
+    for pb in sorted(grupos, reverse=True):
+        pm = precios_mayor.get(pb)
+        print(f"  precio base S/{pb:.2f}: {grupos[pb]} pares × " + (f"S/{pm:.2f} = S/{grupos[pb] * pm:.2f}" if pm is not None
+                                                                     else "FALTA precio por mayor"))
+    print(f"  TOTAL por mayor: S/{total:.2f}" + (" (incompleto: faltan precios)" if faltan else ""))
     for v, cant in items:
         print(f"  {v['sku']} x{cant}: {disponibilidad(v, cant)[0]}")
     if a.no_enviar or os.getenv("COTIZACION_PRUEBA"):
@@ -297,6 +350,8 @@ def main():
     p.add_argument("--item", action="append", help="SKU:CANT (repetible)")
     p.add_argument("--confirmar", action="append", help="SKU:MOTIVO de lo que hay que confirmar con el cliente")
     p.add_argument("--obs", action="append", help="observación general (repetible)")
+    p.add_argument("--precio-mayor", action="append",
+                   help="PRECIO_BASE=PRECIO_MAYOR por grupo de precio regular, p. ej. 55=33 (repetible). Sin él, la celda queda en amarillo")
     p.add_argument("--no-enviar", action="store_true", help="solo arma el archivo")
     p.set_defaults(f=cmd_enviar_excel)
     a = ap.parse_args()
