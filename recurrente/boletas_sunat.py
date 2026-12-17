@@ -67,6 +67,7 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 URL_LOGIN = "https://e-menu.sunat.gob.pe/cl-ti-itmenu/MenuInternet.htm"
 ALERTA_TEL = "51986203398"
 ALERTA_SESION = "principal"
+GRUPO_PATRON = "%sunat%"     # grupo de WhatsApp de avisos (17-dic-2026)
 
 CONFIG_DEFECTO = {
     "activo": "1",            # 0 = el cron no emite nada
@@ -143,10 +144,94 @@ def alertar(mensaje, clave):
             conn.execute(text("INSERT INTO webhook_logs (session_name, event_type, payload) "
                               "VALUES ('sunat', 'ALERTA_CRITICA', :p)"),
                          {"p": json.dumps({"mensaje": texto.replace("*", ""), "clave": clave}, ensure_ascii=False)})
-        from utils import enviar_mensaje_whatsapp
-        enviar_mensaje_whatsapp(ALERTA_TEL, texto, session=ALERTA_SESION)
+        avisar_grupo(texto)
     except Exception as e:
         print(f"   ⚠️ no se pudo avisar: {e}")
+
+
+def grupo_sunat():
+    with engine.connect() as conn:
+        return conn.execute(text(f"SELECT grupo_id FROM grupos_wsp WHERE nombre ILIKE :n AND activo "
+                                 "ORDER BY actualizado DESC LIMIT 1"), {"n": GRUPO_PATRON}).scalar()
+
+
+def avisar_grupo(texto):
+    """Avisos al grupo de WhatsApp «SUNAT» (desde 17-dic-2026); si el grupo aún no existe, al WhatsApp del dueño."""
+    import requests
+    from waha_motor import url_waha, headers_waha
+    gid = None
+    try:
+        gid = grupo_sunat()
+    except Exception as e:
+        print(f"   ⚠️ no se pudo buscar el grupo SUNAT: {e}")
+    if gid:
+        r = requests.post(f"{url_waha('enviar_texto')}/api/sendText", headers=headers_waha(), timeout=20,
+                          json={"session": ALERTA_SESION, "chatId": gid, "text": texto})
+        if r.status_code in (200, 201):
+            return True
+        print(f"   ⚠️ el grupo SUNAT no recibió el aviso ({r.status_code}); va al WhatsApp del dueño")
+    from utils import enviar_mensaje_whatsapp
+    return enviar_mensaje_whatsapp(ALERTA_TEL, texto, session=ALERTA_SESION)
+
+
+def aviso_unico(clave, texto):
+    """Avisa una sola vez por clave (tabla sunat_avisos): problemas de datos de una venta, límite del mes…"""
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS sunat_avisos (clave TEXT PRIMARY KEY, fecha TIMESTAMP DEFAULT NOW())"))
+        nueva = conn.execute(text("INSERT INTO sunat_avisos (clave) VALUES (:c) ON CONFLICT DO NOTHING RETURNING clave"),
+                             {"c": clave}).scalar()
+    if nueva:
+        try:
+            avisar_grupo(f"🧾 *Boletas SUNAT*\n{texto}")
+        except Exception as e:
+            print(f"   ⚠️ no se pudo avisar: {e}")
+            with engine.begin() as conn:      # que se intente de nuevo en la próxima corrida
+                conn.execute(text("DELETE FROM sunat_avisos WHERE clave = :c"), {"c": clave})
+
+
+# Motivos de salto que son normales (reglas del usuario, nada que corregir); los demás son problemas de datos
+MOTIVOS_NORMALES = ("pago pendiente", "mismo monto", "pasaría el máximo del mes", "supera el máximo por venta")
+
+
+def avisar_saltadas(saltar, hoy, cfg, est):
+    """Ventas que no se pueden emitir por un problema de datos (cada una se avisa una vez) y, una vez al mes,
+    que se llegó al máximo mensual con ventas aún sin boleta."""
+    problemas = [(v, m) for v, m in saltar if not m.startswith(MOTIVOS_NORMALES)]
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS sunat_avisos (clave TEXT PRIMARY KEY, fecha TIMESTAMP DEFAULT NOW())"))
+        avisadas = {r[0] for r in conn.execute(text("SELECT clave FROM sunat_avisos WHERE clave LIKE 'datos-%'"))}
+    nuevos = [(v, m) for v, m in problemas if f"datos-{v['id_venta']}-{m}" not in avisadas]
+    if nuevos:
+        lineas = "\n".join(f"• Venta {v['id_venta']} · {nombre_cliente(v)} · S/{v['total_venta']}: {m}" for v, m in nuevos)
+        aviso_unico(f"lote-{datetime.now(LIMA):%Y%m%d%H%M%S}",
+                    f"Estas ventas no se pueden emitir hasta corregirlas en el panel:\n{lineas}")
+        with engine.begin() as conn:
+            for v, m in nuevos:
+                conn.execute(text("INSERT INTO sunat_avisos (clave) VALUES (:c) ON CONFLICT DO NOTHING"),
+                             {"c": f"datos-{v['id_venta']}-{m}"})
+    por_limite = [v for v, m in saltar if m.startswith("pasaría el máximo del mes")]
+    if por_limite:
+        total = sum(Decimal(v["total_venta"] or 0) for v in por_limite)
+        aviso_unico(f"limite-mes-{hoy:%Y-%m}",
+                    f"Se llegó al máximo del mes (S/{est['mes']:.2f} de S/{cfg['max_mes']:.0f}). "
+                    f"{len(por_limite)} ventas (S/{total:.2f}) quedan sin boleta y se emiten desde el próximo mes. "
+                    "Si quieres subir el límite, dímelo aquí.")
+
+
+def vigilar():
+    """06:30: si la corrida automática de las 05:00 no dejó rastro hoy, avisa (servidor caído, cron, error al iniciar)."""
+    hoy = hoy_lima()
+    with engine.connect() as conn:
+        preparar_tablas(conn)
+        cfg = leer_config(conn)
+        hubo = conn.execute(text("SELECT 1 FROM sunat_boletas_log WHERE origen = 'cron' AND CAST(fecha AS date) = :h LIMIT 1"),
+                            {"h": hoy}).scalar()
+    if cfg["activo"] and not hubo:
+        aviso_unico(f"sin-corrida-{hoy}", "⚠️ La emisión automática de las 5:00 no corrió hoy (no dejó registro). "
+                                          "Revisa ~/logs_sunat/boletas.log o pídeme que la revise.")
+        print("aviso: no hubo corrida hoy")
+    else:
+        print("ok")
 
 
 def hoy_lima():
@@ -601,7 +686,11 @@ def main():
     ap.add_argument("--venta", type=int)
     ap.add_argument("--max", type=int)
     ap.add_argument("--origen", default="manual")
+    ap.add_argument("--vigilar", action="store_true", help="avisa si la corrida automática de hoy no corrió")
     a = ap.parse_args()
+    if a.vigilar:
+        vigilar()
+        return 0
 
     lock = open(LOCK, "w")
     try:
@@ -641,6 +730,10 @@ def main():
     if a.aplicar and not a.preliminar:
         for v, motivo in saltar:
             registrar(corrida, a.origen, v["id_venta"], v["total_venta"], "SALTADA", motivo)
+        try:
+            avisar_saltadas(saltar, hoy, cfg, est)
+        except Exception as e:
+            print(f"   ⚠️ no se pudieron avisar las saltadas: {e}")
     if not emitir:
         registrar(corrida, a.origen, None, None, "INFO", "no hay ventas para emitir hoy (límites o sin pendientes)")
         return 0
@@ -664,6 +757,9 @@ def main():
                     documento, dni = s.preparar(v)
                 except ValueError as e:      # no cuadra el total: se cancela esta y se sigue con la próxima
                     registrar(corrida, a.origen, vid, total, "ERROR", str(e))
+                    if not a.preliminar:
+                        aviso_unico(f"error-venta-{vid}-{hoy}", f"⚠️ La venta {vid} (S/{total}) no se pudo emitir: {e}. "
+                                                               "Se siguió con las demás.")
                     s.cancelar()
                     continue
                 if a.preliminar:

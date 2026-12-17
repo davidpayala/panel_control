@@ -74,6 +74,20 @@ AGENTES = {
             "«fijar-busqueda» usando el tema exacto que da «busquedas».\n"
             "- «publicar»/«programar» solo para artículos ya escritos y solo si lo piden."),
     },
+    "SUNAT": {
+        "herramienta": "./sunat_cli.py",
+        "objetivo": (
+            "Boletas electrónicas SUNAT de KM Lentes: la emisión automática diaria (5:00) en SEE-SOL, sus límites, "
+            "las ventas sin boleta y los problemas de registro (boletas por revisar, errores, ventas que no cuadran)."),
+        "notas": (
+            "- Desde aquí NO se emiten boletas: las emite la corrida de las 5:00 o el botón del panel "
+            "(Ventas → Facturación Individual → Boletas automáticas).\n"
+            "- «Por revisar» = falló justo tras pulsar Emitir y no se sabe si salió. Si el usuario dice que sí salió y da el "
+            "número (EB01-…), usa «boleta-emitida»; si dice que no salió, «no-salio».\n"
+            "- Cambia límites con «config» solo si te lo piden con el valor claro; confirma el antes y el después.\n"
+            "- Las ventas con «el detalle suma … y el total es …» o «sin productos con precio» se corrigen en el panel "
+            "(Ventas): explica qué no cuadra."),
+    },
 }
 
 PROMPT = """Eres el asistente de KM Lentes dentro del grupo de WhatsApp «{grupo}». Respondes en el grupo desde la línea de la empresa.
@@ -199,7 +213,13 @@ def atender(nombre, cfg):
             c.execute(text("INSERT INTO agente_grupos (grupo_id, nombre, ultimo_id) VALUES (:g, :n, :u)"),
                       {"g": gid, "n": nombre, "u": maximo})
             print(f"[agente] {nombre}: empieza desde el mensaje {maximo}")
-            return
+            primera = True
+        else:
+            primera = False
+    if primera:     # lo escrito antes de activar el agente queda leído, sin respuesta
+        grupos_wsp.marcar_grupo_leido(gid, SESIONES)
+        return
+    with engine.connect() as c:
         nuevos = c.execute(text("""SELECT id_mensaje, tipo, participante, participante_tel, participante_nombre, contenido,
                                           reply_content, fecha FROM mensajes_grupo
                                    WHERE grupo_id = :g AND id_mensaje > :u ORDER BY id_mensaje"""),
