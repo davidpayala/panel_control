@@ -13,10 +13,11 @@ y no escribe a clientes. Lo único que publica es el Excel en el grupo de cotiza
             # (NL001C) = sin medida (-0000); para una medida: NL001C-0150
     ./cotizacion_cli.py enviar-excel --cliente NOMBRE [--telefono T] [--destino D]
             --item SKU:CANT [--item ...] [--confirmar SKU:MOTIVO ...] [--obs TEXTO ...] [--no-enviar]
-            [--precio-mayor 55=33 ...]
+            [--precio-mayor 55=33 ...] [--pregunta TEXTO ...] [--envio-cliente]
             # arma el Excel (hoja Pedido + hoja Por confirmar) y el PDF para el cliente (A–E) y los manda al grupo.
             # Imprime las líneas «* Xu Nombre proveedor» de lo que hay que pedir (Nombre Proveedor de Compras o,
-            # si está vacío, «Producto - SKU») y las de lo que no tiene nadie.
+            # si está vacío, «Producto - SKU») y las de lo que no tiene nadie. Al final manda aparte al grupo el
+            # mensaje para reenviar al cliente (saludo, pares, precio, total, envío, pago adelantado, Yape, datos).
             # Columnas A–E = lo que se manda al cliente; debajo, resumen por precio base (no rebajado):
             # cantidad · detalle · precio x mayor · total (= cantidad × precio) y TOTAL (suma). F en adelante es interno.
             # Lentes siempre SIN medida (base → -0000) salvo que el cliente diga la medida.
@@ -322,6 +323,44 @@ def armar_pdf(cliente, telefono, destino, items, grupos, precios_mayor):
     return buf.getvalue()
 
 
+YAPE = "986203398 (David Perez Ayala)"
+
+
+def saludo():
+    h = dt.datetime.now().hour
+    return "Buenos días" if h < 12 else "Buenas tardes" if h < 19 else "Buenas noches"
+
+
+def mensaje_cliente(cliente, destino, grupos, precios_mayor, envio_gratis=True, preguntas=()):
+    """Mensaje para reenviar al cliente junto con el PDF (plantilla aprobada por David el 17-dic)."""
+    nombre = (cliente or "").split()[0] if cliente else ""
+    pares = sum(grupos.values())
+    lineas = [f"{saludo()}{', ' + nombre if nombre else ''} 😊", "",
+              "Le enviamos la cotización de su pedido por mayor (PDF adjunto):",
+              f"• {pares} {'par' if pares == 1 else 'pares'} de lentes de contacto *sin medida*"]
+    total, falta = 0.0, False
+    for pb in sorted(grupos, reverse=True):
+        pm = precios_mayor.get(pb)
+        if pm is None:
+            falta = True
+            continue
+        total += grupos[pb] * pm
+        lineas.append(f"• {grupos[pb]} × S/ {pm:.2f} c/u (precio regular S/ {pb:.2f})")
+    lineas.append(f"• *Total: S/ {total:,.2f}*" + (" (falta precio por mayor)" if falta else ""))
+    if destino:
+        lineas.append(f"• Envío a {destino}: " + ("*gratis*, lo asumimos nosotros 🚚" if envio_gratis
+                                                    else "el flete se paga al recoger en la agencia"))
+    lineas += ["", "Para envíos por agencia trabajamos con *pago adelantado*. Una vez confirmado el pago, despachamos "
+               "su pedido *al día siguiente* y le enviamos la guía/clave para que lo recoja.",
+               "", f"Puede pagar por *Yape al {YAPE}* o por transferencia (si lo prefiere, le pasamos las cuentas). "
+               "Envíenos la captura del pago por aquí 📸",
+               "", "Para el envío necesitamos el *nombre completo, DNI y celular* de quien recogerá en la agencia."]
+    if preguntas:
+        lineas += ["", "Antes de cerrar, una consulta:"] + [f"• {q}" for q in preguntas]
+    lineas += ["", "Por favor revise la lista y confírmenos si está conforme. ¡Quedamos atentos! 🙌"]
+    return "\n".join(lineas)
+
+
 def enviar_archivo_grupo(datos, nombre, mimetype, caption):
     from waha_motor import url_waha, headers_waha
     r = requests.post(f"{url_waha('enviar_imagen')}/api/sendFile", headers=headers_waha(), timeout=60, json={
@@ -391,11 +430,17 @@ def cmd_enviar_excel(a):
         f.write(pdf)
     print(f"PDF: {os.path.join(CARPETA_FOTOS, nombre_pdf)}")
     if a.no_enviar or os.getenv("COTIZACION_PRUEBA"):
+        print("MENSAJE PARA EL CLIENTE:\n" + mensaje_cliente(a.cliente, a.destino, grupos, precios_mayor,
+                                                             not a.envio_cliente, a.pregunta or []))
         return
     enviar_archivo_grupo(datos, nombre, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                          f"📋 Lista de {a.cliente}")
     enviar_archivo_grupo(pdf, nombre_pdf, "application/pdf", f"📄 Para el cliente ({a.cliente})")
-    print("Excel y PDF enviados al grupo.")
+    msg = mensaje_cliente(a.cliente, a.destino, grupos, precios_mayor, not a.envio_cliente, a.pregunta or [])
+    print("MENSAJE PARA EL CLIENTE (enviado aparte al grupo para reenviarlo):\n" + msg)
+    import grupos_wsp
+    grupos_wsp.enviar_texto_grupo(GRUPO, msg, LINEA)
+    print("Excel, PDF y mensaje para el cliente enviados al grupo.")
 
 
 def main():
@@ -419,6 +464,9 @@ def main():
     p.add_argument("--item", action="append", help="SKU:CANT (repetible)")
     p.add_argument("--confirmar", action="append", help="SKU:MOTIVO de lo que hay que confirmar con el cliente")
     p.add_argument("--obs", action="append", help="observación general (repetible)")
+    p.add_argument("--pregunta", action="append",
+                   help="pregunta para el CLIENTE en su mensaje (p. ej. «California Brown y Green los envió dos veces: ¿1 o 2 pares?»)")
+    p.add_argument("--envio-cliente", action="store_true", help="el flete lo paga el cliente (por defecto el envío es gratis)")
     p.add_argument("--precio-mayor", action="append",
                    help="PRECIO_BASE=PRECIO_MAYOR por grupo de precio regular, p. ej. 55=33 (repetible). Sin él, la celda queda en amarillo")
     p.add_argument("--no-enviar", action="store_true", help="solo arma el archivo")
