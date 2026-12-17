@@ -357,6 +357,19 @@ def construir_acciones(d, anterior):
         extra = auditoria_web.acciones(d["auditoria"], prev)
         claude += extra["claude"]
         usuario += extra["usuario"]
+    # Grupo de WhatsApp «SEO» (17-dic-2026): pedidos del usuario y pendientes que ya cerró
+    try:
+        import seo_grupo
+        for p in seo_grupo.abiertos("claude"):
+            claude.append(f"Pedido del usuario en el grupo SEO (#{p['id']}, {p['creado']:%d-%m}): {p['texto']}. "
+                          f"Hazlo dentro de los límites (o propónselo) y luego: ./seo_cli.py hecho {p['id']} --nota \"qué hiciste\"")
+        cerr = seo_grupo.cerrados()
+        if cerr:
+            usuario = [u for u in usuario if not ("Acceder con Google" in u and any("Acceder con Google" in c for c in cerr))]
+            claude.append("Pendientes que el usuario ya cerró en el grupo SEO (no se los vuelvas a pedir salvo datos nuevos): "
+                          + " | ".join(cerr))
+    except Exception as e:
+        log(f"⚠️ No se pudieron leer los pedidos del grupo SEO: {e}")
     return {"claude": claude, "usuario": usuario}
 
 

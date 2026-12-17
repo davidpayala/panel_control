@@ -59,6 +59,21 @@ AGENTES = {
             "- «cambiar-codigo» verifica en Shalom antes de guardar.\n"
             "- Para nombres de agencias usa siempre el nombre exacto que devuelve «agencias»."),
     },
+    "SEO": {
+        "herramienta": "./seo_cli.py",
+        "objetivo": (
+            "SEO y presencia en Google de kmlentes.pe: revisión semanal (velocidad, Search Console, Shopping/Merchant "
+            "Center, reseñas), blog, búsquedas de Google → página que debe atraerlas, y los pendientes de SEO del usuario."),
+        "notas": (
+            "- Los pendientes tienen número (#id). Si el usuario dice que hizo uno («el #3 ya está», «ya subí las fotos de "
+            "Himalaya»), márcalo con «hecho»; si no queda claro cuál es, pregunta mostrando la lista.\n"
+            "- Desde aquí NO se cambia la web (páginas, títulos, artículos nuevos, snippets, productos). Si piden algo así, "
+            "anótalo con «pedir» y responde que lo hará la revisión del sábado y avisará en el grupo. Si es urgente, "
+            "dilo: David puede pedírmelo directamente en Claude Code.\n"
+            "- Si responde a una pregunta sobre búsquedas («pupilentes baratos → la página de precios»), regístralo con "
+            "«fijar-busqueda» usando el tema exacto que da «busquedas».\n"
+            "- «publicar»/«programar» solo para artículos ya escritos y solo si lo piden."),
+    },
 }
 
 PROMPT = """Eres el asistente de KM Lentes dentro del grupo de WhatsApp «{grupo}». Respondes en el grupo desde la línea de la empresa.

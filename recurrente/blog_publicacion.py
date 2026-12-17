@@ -1,8 +1,8 @@
 """
 blog_publicacion.py — Publicación de artículos del blog de kmlentes.pe y aviso por WhatsApp.
 
-Desde el 13-dic-2026 Claude se encarga de publicar los artículos (decisión del usuario) y le manda
-el enlace por WhatsApp para que lo revise.
+Desde el 13-dic-2026 Claude se encarga de publicar los artículos (decisión del usuario) y avisa con el
+enlace para que lo revise: desde el 17-dic en el grupo de WhatsApp «SEO» (seo_grupo.py); si falla, al 986203398.
 
   python recurrente/blog_publicacion.py --publicar ID [ID…]   publica ya (fecha de hoy) y avisa
   python recurrente/blog_publicacion.py --programar ID AAAA-MM-DD[THH:MM]   deja el artículo programado
@@ -67,7 +67,12 @@ def avisar(s, post):
             imagen = m.json().get("source_url")
     msg = (f"📝 *Nuevo artículo en el blog de kmlentes.pe*\n\n*{titulo}*\n\n{post['link']}\n\n"
            "Revísalo cuando puedas. Si quieres cambiar algo, dime qué y lo corrijo.")
-    ok = enviar_mensaje_whatsapp(AVISO_TEL, msg, url_imagen=imagen, session=AVISO_SESION)
+    try:
+        import seo_grupo
+        ok = seo_grupo.enviar(msg, url_imagen=imagen)
+    except Exception as e:
+        log(f"No se pudo avisar en el grupo SEO ({e}); se avisa al WhatsApp del dueño")
+        ok = enviar_mensaje_whatsapp(AVISO_TEL, msg, url_imagen=imagen, session=AVISO_SESION)
     if ok:
         with engine.begin() as c:
             _tabla(c)
