@@ -93,6 +93,9 @@ AGENTES = {
     },
 }
 
+# Grupos de avisos de Claude sin agente (por ahora): también quedan leídos en KM y LENTES
+GRUPOS_SOLO_LEER = ["Revisión Eservice", "Guías agencias"]
+
 PROMPT = """Eres el asistente de KM Lentes dentro del grupo de WhatsApp «{grupo}». Respondes en el grupo desde la línea de la empresa.
 
 OBJETIVO DEL GRUPO (solo atiendes esto): {objetivo}
@@ -159,10 +162,14 @@ def linea_texto(m):
     return f"[{m['fecha']:%d/%m %H:%M}] {quien}: {t[:1500]}"
 
 
-def marcar_leido(gid, ids):
+def marcar_leido(gid, ids=None):
+    """Leído en la base y en el celular de KM y LENTES (sin hilos: el cron termina enseguida)."""
     with engine.begin() as c:
-        c.execute(text("UPDATE mensajes_grupo SET leido = TRUE WHERE grupo_id = :g AND id_mensaje = ANY(:ids)"),
-                  {"g": gid, "ids": ids})
+        if ids is None:
+            c.execute(text("UPDATE mensajes_grupo SET leido = TRUE WHERE grupo_id = :g AND leido = FALSE"), {"g": gid})
+        else:
+            c.execute(text("UPDATE mensajes_grupo SET leido = TRUE WHERE grupo_id = :g AND id_mensaje = ANY(:ids)"),
+                      {"g": gid, "ids": ids})
     for s in SESIONES:
         try:
             requests.post(f"{url_waha('marcar_leido')}/api/sendSeen", json={"session": s, "chatId": gid},
@@ -220,7 +227,7 @@ def atender(nombre, cfg):
         else:
             primera = False
     if primera:     # lo escrito antes de activar el agente queda leído, sin respuesta
-        grupos_wsp.marcar_grupo_leido(gid, SESIONES)
+        marcar_leido(gid)
         return
     with engine.connect() as c:
         nuevos = c.execute(text("""SELECT id_mensaje, tipo, participante, participante_tel, participante_nombre, contenido,
@@ -230,8 +237,8 @@ def atender(nombre, cfg):
     if not nuevos:
         return
     humanos = [m for m in nuevos if not es_nuestro(m)]
-    if humanos:
-        marcar_leido(gid, [m["id_mensaje"] for m in nuevos])
+    # todo mensaje nuevo (también los avisos que manda KM) queda leído en las dos líneas
+    marcar_leido(gid, [m["id_mensaje"] for m in nuevos])
     con_texto = [m for m in humanos if tiene_texto(m)]
     # se marca como atendido antes de llamar a Claude: si falla, no se repite en bucle cada minuto
     with engine.begin() as c:
@@ -282,8 +289,29 @@ def atender(nombre, cfg):
     print(f"[agente] respuesta ({(datetime.now() - t0).seconds}s, US${costo}): {(respuesta or '')[:200]}")
 
 
+def solo_leer(nombre):
+    """Grupos de avisos sin agente: todo mensaje nuevo queda leído en las dos líneas."""
+    with engine.begin() as c:
+        gid = grupo_id(c, nombre)
+        if not gid:
+            return
+        ultimo = c.execute(text("SELECT ultimo_id FROM agente_grupos WHERE grupo_id = :g"), {"g": gid}).scalar()
+        maximo = c.execute(text("SELECT COALESCE(MAX(id_mensaje), 0) FROM mensajes_grupo WHERE grupo_id = :g"), {"g": gid}).scalar()
+        if ultimo is not None and maximo <= ultimo:
+            return
+        c.execute(text("""INSERT INTO agente_grupos (grupo_id, nombre, ultimo_id) VALUES (:g, :n, :u)
+                          ON CONFLICT (grupo_id) DO UPDATE SET ultimo_id = EXCLUDED.ultimo_id, actualizado = NOW()"""),
+                  {"g": gid, "n": nombre, "u": maximo})
+    marcar_leido(gid)
+
+
 def procesar():
     asegurar_tablas()
+    for nombre in GRUPOS_SOLO_LEER:
+        try:
+            solo_leer(nombre)
+        except Exception as e:
+            print(f"[agente] {nombre}: {type(e).__name__}: {e}")
     for nombre, cfg in AGENTES.items():
         try:
             atender(nombre, cfg)
