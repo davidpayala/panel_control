@@ -14,7 +14,9 @@ y no escribe a clientes. Lo único que publica es el Excel en el grupo de cotiza
     ./cotizacion_cli.py enviar-excel --cliente NOMBRE [--telefono T] [--destino D]
             --item SKU:CANT [--item ...] [--confirmar SKU:MOTIVO ...] [--obs TEXTO ...] [--no-enviar]
             [--precio-mayor 55=33 ...]
-            # arma el Excel (hoja Pedido + hoja Por confirmar) y lo manda al grupo como documento.
+            # arma el Excel (hoja Pedido + hoja Por confirmar) y el PDF para el cliente (A–E) y los manda al grupo.
+            # Imprime las líneas «* Xu Nombre proveedor» de lo que hay que pedir (Nombre Proveedor de Compras o,
+            # si está vacío, «Producto - SKU») y las de lo que no tiene nadie.
             # Columnas A–E = lo que se manda al cliente; debajo, resumen por precio base (no rebajado):
             # cantidad · detalle · precio x mayor · total (= cantidad × precio) y TOTAL (suma). F en adelante es interno.
             # Lentes siempre SIN medida (base → -0000) salvo que el cliente diga la medida.
@@ -58,7 +60,7 @@ def info_sku(c, sku):
     """Datos de un SKU (acepta base de lente con medidas → -0000). None si no existe."""
     sku = sku.strip().upper()
     q = """SELECT v.sku, v.nombre_variante, v.stock_interno, v.stock_externo, v.stock_transito, v.precio,
-                  v.precio_rebajado, p.marca, p.modelo, p.categoria, p.nombre, p.publicado
+                  v.precio_rebajado, v.medida, p.marca, p.modelo, p.categoria, p.nombre, p.publicado, p.nombre_proveedor
            FROM variantes v JOIN productos p USING (id_producto) WHERE UPPER(v.sku) = :s"""
     v = c.execute(text(q), {"s": sku}).mappings().fetchone()
     if not v:
@@ -75,6 +77,9 @@ def info_sku(c, sku):
     v["prov_estado"] = (pp[1] if pp else None) or ("no lo trae" if pp is None else "")
     v["tiene_medidas"] = bool(c.execute(text("SELECT 1 FROM variantes WHERE sku LIKE :b AND sku <> :s LIMIT 1"),
                                         {"b": (m.group(1) if m else v["sku"]) + "-%", "s": v["sku"]}).fetchone())
+    # como en Compras: «Nombre Proveedor»; si está vacío, «Producto - SKU» (Producto = marca modelo - nombre (medida))
+    v["nombre_compra"] = (v["nombre_proveedor"] or "").strip() or (
+        f"{v['marca'] or ''} {v['modelo'] or ''} - {v['nombre'] or ''} ({v['medida'] or ''}) - {v['sku']}")
     v["descripcion"] = " ".join(x for x in [v["marca"] and v["marca"].split(",")[0].strip(), v["modelo"], v["nombre_variante"]] if x)
     return v
 
@@ -271,6 +276,61 @@ def armar_excel(cliente, telefono, destino, items, confirmar, obs, precios_mayor
     return buf.getvalue(), resumen, total_pares, total, grupos, faltan_precios
 
 
+def armar_pdf(cliente, telefono, destino, items, grupos, precios_mayor):
+    """Lo mismo que las columnas A–E del Excel (lo que va al cliente), con los totales ya calculados."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.units import cm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=1.5 * cm, rightMargin=1.5 * cm, topMargin=1.5 * cm,
+                            bottomMargin=1.5 * cm, title=f"Cotización por mayor — {cliente}")
+    est = getSampleStyleSheet()
+    azul = colors.HexColor("#1F3864")
+    gris = colors.HexColor("#BBBBBB")
+    partes = [Paragraph(f"<b>Cotización por mayor — {cliente}</b>", est["Title"]),
+              Paragraph(f"Teléfono: {telefono or '—'} · Destino: {destino or '—'} · Fecha: {dt.date.today():%d/%m/%Y}",
+                        est["Normal"]), Spacer(1, 0.4 * cm)]
+    filas = [["#", "Código", "Lente", "Categoría", "Cantidad"]]
+    filas += [[i, v["sku"], v["descripcion"], v["categoria"] or "", cant] for i, (v, cant) in enumerate(items, 1)]
+    t = Table(filas, colWidths=[1 * cm, 2.8 * cm, 8 * cm, 3.2 * cm, 2 * cm], repeatRows=1)
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), azul), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                           ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("GRID", (0, 0), (-1, -1), 0.5, gris),
+                           ("FONTSIZE", (0, 0), (-1, -1), 9), ("ALIGN", (0, 0), (0, -1), "CENTER"),
+                           ("ALIGN", (4, 0), (4, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    partes += [t, Spacer(1, 0.5 * cm)]
+    res = [["Cantidad", "Detalle", "Precio x mayor (S/)", "Total (S/)"]]
+    total, pares = 0.0, 0
+    for pb in sorted(grupos, reverse=True):
+        cant, pm = grupos[pb], precios_mayor.get(pb)
+        pares += cant
+        if pm is not None:
+            total += cant * pm
+        res.append([cant, f"Lentes de S/ {pb:.2f} c/u (precio regular)", f"{pm:,.2f}" if pm is not None else "—",
+                    f"{cant * pm:,.2f}" if pm is not None else "—"])
+    res.append([pares, "", "TOTAL", f"{total:,.2f}"])
+    t2 = Table(res, colWidths=[2.2 * cm, 8.6 * cm, 3.6 * cm, 2.6 * cm])
+    t2.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), azul), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+                            ("GRID", (0, 0), (-1, -1), 0.5, gris), ("FONTSIZE", (0, 0), (-1, -1), 9),
+                            ("ALIGN", (0, 0), (0, -1), "CENTER"), ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+                            ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    partes.append(t2)
+    doc.build(partes)
+    return buf.getvalue()
+
+
+def enviar_archivo_grupo(datos, nombre, mimetype, caption):
+    from waha_motor import url_waha, headers_waha
+    r = requests.post(f"{url_waha('enviar_imagen')}/api/sendFile", headers=headers_waha(), timeout=60, json={
+        "session": LINEA, "chatId": GRUPO, "caption": caption,
+        "file": {"mimetype": mimetype, "filename": nombre, "data": base64.b64encode(datos).decode()}})
+    if r.status_code not in (200, 201):
+        sys.exit(f"No se pudo enviar {nombre} al grupo: {r.status_code} {r.text[:200]}")
+
+
 def cmd_enviar_excel(a):
     items, confirmar, errores = [], [], []
     with engine.connect() as c:
@@ -315,18 +375,27 @@ def cmd_enviar_excel(a):
         print(f"  precio base S/{pb:.2f}: {grupos[pb]} pares × " + (f"S/{pm:.2f} = S/{grupos[pb] * pm:.2f}" if pm is not None
                                                                      else "FALTA precio por mayor"))
     print(f"  TOTAL por mayor: S/{total:.2f}" + (" (incompleto: faltan precios)" if faltan else ""))
+    pedir, nadie = [], []
     for v, cant in items:
-        print(f"  {v['sku']} x{cant}: {disponibilidad(v, cant)[0]}")
+        como, propio, falta = disponibilidad(v, cant)
+        print(f"  {v['sku']} x{cant}: {como}")
+        if falta:
+            (pedir if v["prov_disponible"] else nadie).append((v, falta))
+    print("PEDIR AL PROVEEDOR (copiar tal cual al mensaje):")
+    print("\n".join(f"* {n}u {v['nombre_compra']}" for v, n in pedir) or "ninguno")
+    print("NO LO TENEMOS NI EL PROVEEDOR (resaltar):")
+    print("\n".join(f"* *❌ {n}u {v['nombre_compra']}*" for v, n in nadie) or "ninguno")
+    pdf = armar_pdf(a.cliente, a.telefono, a.destino, items, grupos, precios_mayor)
+    nombre_pdf = nombre[:-5] + ".pdf"
+    with open(os.path.join(CARPETA_FOTOS, nombre_pdf), "wb") as f:
+        f.write(pdf)
+    print(f"PDF: {os.path.join(CARPETA_FOTOS, nombre_pdf)}")
     if a.no_enviar or os.getenv("COTIZACION_PRUEBA"):
         return
-    from waha_motor import url_waha, headers_waha
-    r = requests.post(f"{url_waha('enviar_imagen')}/api/sendFile", headers=headers_waha(), timeout=60, json={
-        "session": LINEA, "chatId": GRUPO, "caption": f"📋 Lista de {a.cliente}",
-        "file": {"mimetype": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                 "filename": nombre, "data": base64.b64encode(datos).decode()}})
-    if r.status_code not in (200, 201):
-        sys.exit(f"No se pudo enviar el Excel al grupo: {r.status_code} {r.text[:200]}")
-    print("Excel enviado al grupo.")
+    enviar_archivo_grupo(datos, nombre, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                         f"📋 Lista de {a.cliente}")
+    enviar_archivo_grupo(pdf, nombre_pdf, "application/pdf", f"📄 Para el cliente ({a.cliente})")
+    print("Excel y PDF enviados al grupo.")
 
 
 def main():
