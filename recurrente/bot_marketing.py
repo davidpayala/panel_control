@@ -51,15 +51,14 @@ HORAS_MAX_SIN_FB = 12   # si pasan estas horas sin foto en FB/IG, la Tarea 3 pub
 
 
 def avisar_meta(mensaje):
-    """Aviso por WhatsApp al mismo teléfono de los avisos de TikTok (Campañas → Estados)."""
+    """Aviso al grupo de WhatsApp «Redes sociales» (respaldo: teléfono de los avisos de TikTok, Campañas → Estados)."""
     log_mkt(mensaje)
     try:
         from videos.estados import config as cfg_videos
+        from videos import tiktok as tk
         with engine.connect() as conn:
-            tel = (cfg_videos(conn).get('tiktok_aviso_tel') or '').strip()
-        if tel:
-            from utils import enviar_mensaje_whatsapp
-            enviar_mensaje_whatsapp(tel, mensaje, session='default')
+            cfg_v = cfg_videos(conn)
+        tk.avisar_grupo(cfg_v, mensaje)
     except Exception as e:
         log_mkt(f"⚠️ No se pudo enviar el aviso por WhatsApp: {e}")
 

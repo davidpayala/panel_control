@@ -1,18 +1,20 @@
 #!/home/panel-control/panel-control/.venv/bin/python
 """
-tiktok_cli.py — Acciones de TikTok para el agente del grupo «Tiktok» (agente_grupos.py).
+redes_cli.py — Acciones de redes sociales (TikTok y Facebook/Instagram) para el agente del grupo «Redes sociales».
 
 Es lo ÚNICO que Claude puede ejecutar desde el grupo. TikTok está en modo borrador (Sandbox): los videos
 automáticos llegan a la bandeja de @km.lentes y el usuario los publica a mano con el texto sugerido.
 
-    ./tiktok_cli.py estado                    # conexión, borradores de hoy y últimos días, horarios y textos
-    ./tiktok_cli.py texto [naturales|fantasia]   # el texto sugerido para pegar al publicar
-    ./tiktok_cli.py cambiar-texto naturales|fantasia "TEXTO"   # cambia el texto sugerido (desde el próximo video)
-    ./tiktok_cli.py cambiar-hora naturales|fantasia HH:MM      # hora del borrador (desde mañana)
-    ./tiktok_cli.py activar si|no             # prende o apaga los borradores automáticos
-    ./tiktok_cli.py resumen                   # resumen de métricas (vistas por tipo, formato, hora, día)
-    ./tiktok_cli.py videos [--n N] [--orden vistas|fecha]   # videos de la cuenta con vistas
-    ./tiktok_cli.py promocionado VIDEO_ID si|no   # marcar si un video tuvo publicidad pagada (se excluye del análisis)
+    ./redes_cli.py estado                    # conexión, borradores de hoy y últimos días, horarios y textos
+    ./redes_cli.py texto [naturales|fantasia]   # el texto sugerido para pegar al publicar
+    ./redes_cli.py cambiar-texto naturales|fantasia "TEXTO"   # cambia el texto sugerido (desde el próximo video)
+    ./redes_cli.py cambiar-hora naturales|fantasia HH:MM      # hora del borrador (desde mañana)
+    ./redes_cli.py activar si|no             # prende o apaga los borradores automáticos
+    ./redes_cli.py resumen                   # resumen de métricas (vistas por tipo, formato, hora, día)
+    ./redes_cli.py videos [--n N] [--orden vistas|fecha]   # videos de la cuenta con vistas
+    ./redes_cli.py promocionado VIDEO_ID si|no   # marcar si un video tuvo publicidad pagada (se excluye del análisis)
+    ./redes_cli.py meta                       # Facebook/Instagram: última publicación automática y mensajes sin responder
+    ./redes_cli.py meta-resumen               # resumen semanal de Facebook/Instagram
 """
 import argparse
 import datetime as dt
@@ -120,8 +122,25 @@ def promocionado(a):
     print(f"Video {a.video_id}: {'con' if v else 'sin'} publicidad pagada." if n else "No existe ese video.")
 
 
+def meta(_a):
+    with engine.connect() as c:
+        h = c.execute(text("SELECT MAX(fecha), EXTRACT(EPOCH FROM (NOW() - MAX(fecha)))/3600 FROM Historial_Facebook")).fetchone()
+        ult = c.execute(text("SELECT * FROM Historial_Facebook ORDER BY fecha DESC LIMIT 5")).mappings().fetchall()
+    print(f"FACEBOOK/INSTAGRAM: última publicación automática {h[0]:%d-%m %H:%M} (hace {h[1]:.0f} h)" if h[0] else "Sin publicaciones registradas.")
+    for r in ult:
+        print("  " + " · ".join(f"{k}={str(v)[:60]}" for k, v in r.items() if v is not None and k not in ("id",)))
+    print("\nMENSAJES DE FB/IG SIN RESPONDER (los mismos que se avisan al grupo):")
+    import meta_mensajes
+    meta_mensajes.revisar(prueba=True)
+
+
+def meta_resumen(_a):
+    import meta_metricas
+    print(meta_metricas.resumen_semanal() or "Sin datos.")
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Acciones TikTok")
+    ap = argparse.ArgumentParser(description="Acciones de redes sociales")
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("estado").set_defaults(f=estado)
     p = sp.add_parser("texto"); p.add_argument("tipo", nargs="?", choices=list(CASO)); p.set_defaults(f=texto)
@@ -132,6 +151,8 @@ def main():
     p = sp.add_parser("videos"); p.add_argument("--n", type=int, default=15); p.add_argument("--orden", default="fecha", choices=["vistas", "fecha"])
     p.set_defaults(f=videos)
     p = sp.add_parser("promocionado"); p.add_argument("video_id"); p.add_argument("valor"); p.set_defaults(f=promocionado)
+    sp.add_parser("meta").set_defaults(f=meta)
+    sp.add_parser("meta-resumen").set_defaults(f=meta_resumen)
     a = ap.parse_args()
     a.f(a)
 

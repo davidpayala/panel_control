@@ -176,11 +176,10 @@ def revisar(prueba=False):
         print(msg)
         return
     from videos.estados import config as cfg_videos
-    from utils import enviar_mensaje_whatsapp
+    from videos import tiktok as tk
     with engine.connect() as conn:
-        tel = (cfg_videos(conn).get('tiktok_aviso_tel') or '').strip()
-    if tel:
-        enviar_mensaje_whatsapp(tel, msg, session='default')
+        cfg_v = cfg_videos(conn)
+    tk.avisar_grupo(cfg_v, msg)   # grupo «Redes sociales» (respaldo: teléfono del panel)
     with engine.begin() as conn:
         for cuenta, plat, page_id, cid, cliente, texto, minutos, mid, n in pendientes:
             conn.execute(text("""INSERT INTO meta_mensajes_avisos (conversacion, ultimo_msg, avisos, ultimo_aviso)

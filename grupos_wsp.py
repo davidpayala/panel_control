@@ -344,11 +344,14 @@ def enviar_texto_grupo(grupo_id, texto, session_name):
 
 
 def enviar_a_grupo(nombre, texto, session_name="principal", respaldo_tel=None):
-    """Avisos de los procesos a su grupo de trabajo (por nombre). Si el grupo no existe o WAHA falla y se da
+    """Avisos de los procesos a su grupo de trabajo (por nombre o por id «…@g.us»). Si el grupo no existe o WAHA falla y se da
     respaldo_tel, el aviso va a ese WhatsApp. Devuelve True si salió por algún lado."""
-    with engine.connect() as conn:
-        gid = conn.execute(text("SELECT grupo_id FROM grupos_wsp WHERE nombre ILIKE :n AND activo "
-                                "ORDER BY actualizado DESC LIMIT 1"), {"n": nombre}).scalar()
+    if nombre.endswith("@g.us"):            # id del grupo: no depende del nombre (se puede renombrar)
+        gid = nombre
+    else:
+        with engine.connect() as conn:
+            gid = conn.execute(text("SELECT grupo_id FROM grupos_wsp WHERE nombre ILIKE :n AND activo "
+                                    "ORDER BY actualizado DESC LIMIT 1"), {"n": nombre}).scalar()
     if gid:
         ok, err = enviar_texto_grupo(gid, texto, session_name)
         if ok:

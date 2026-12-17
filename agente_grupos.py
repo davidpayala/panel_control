@@ -88,18 +88,21 @@ AGENTES = {
             "- «corte» solo si el usuario confirma expresamente cuál es el saldo real; muestra el antes y el después.\n"
             "- Saldo positivo = E-service nos debe; negativo = debemos pagarle (a Iván Alarco, 978023938)."),
     },
-    "Tiktok": {
-        "herramienta": "./tiktok_cli.py",
+    "Redes sociales": {
+        "id": "120363432968698149@g.us",       # por id: el grupo se puede renombrar
+        "herramienta": "./redes_cli.py",
         "objetivo": (
-            "TikTok de KM Lentes (@km.lentes): los 2 borradores automáticos diarios (naturales en la mañana, fantasía en la "
-            "tarde) que llegan a la bandeja para publicarlos a mano, sus textos sugeridos y horarios, y las métricas de los videos."),
+            "Redes sociales de KM Lentes: TikTok (@km.lentes: los 2 borradores automáticos diarios, naturales en la mañana y "
+            "fantasía en la tarde, que el usuario publica a mano; sus textos, horarios y métricas) y Facebook/Instagram "
+            "(publicación automática, mensajes sin responder y resumen semanal)."),
         "notas": (
             "- TikTok está en modo borrador: Claude no puede publicar; el usuario publica desde la app con el texto sugerido.\n"
             "- Si piden el texto para copiar, responde SOLO con el texto (sin nada más) para que sea fácil de copiar.\n"
             "- Cambiar texto, hora o apagar los borradores solo si lo piden; muestra el antes y el después.\n"
             "- Los videos con publicidad pagada se excluyen del análisis: márcalos con «promocionado» si el usuario lo dice.\n"
-            "- Facebook/Instagram, estados de WhatsApp o cambios en cómo se arma el video no son de este grupo: los cambios "
-            "de plantilla los ve David con Claude Code."),
+            "- Facebook/Instagram: solo consultas (última publicación, mensajes sin responder, resumen). Los mensajes de "
+            "clientes se responden en Meta Business Suite; cambios de cómo se publica o se arma el video los ve David con "
+            "Claude Code (anótalo en tu respuesta)."),
     },
     "SUNAT": {
         "herramienta": "./sunat_cli.py",
@@ -162,7 +165,9 @@ def asegurar_tablas():
             error TEXT, costo_usd NUMERIC, segundos NUMERIC, creado TIMESTAMP DEFAULT NOW())"""))
 
 
-def grupo_id(c, nombre):
+def grupo_id(c, nombre, gid=None):
+    if gid:
+        return gid
     return c.execute(text("SELECT grupo_id FROM grupos_wsp WHERE nombre = :n ORDER BY actualizado DESC LIMIT 1"),
                      {"n": nombre}).scalar()
 
@@ -241,7 +246,7 @@ def preguntar_claude(nombre, cfg, historial, nuevos):
 # ==========================================
 def atender(nombre, cfg):
     with engine.begin() as c:
-        gid = grupo_id(c, nombre)
+        gid = grupo_id(c, nombre, cfg.get("id"))
         if not gid:
             return
         ultimo = c.execute(text("SELECT ultimo_id FROM agente_grupos WHERE grupo_id = :g"), {"g": gid}).scalar()

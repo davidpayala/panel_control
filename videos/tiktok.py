@@ -245,11 +245,12 @@ def texto_sugerido(cfg, caso):
     return cfg.get('tiktok_texto_naturales' if caso == 'tiktok_naturales' else 'tiktok_texto_fantasia', '')
 
 
-GRUPO_AVISOS = 'Tiktok'      # grupo de WhatsApp de TikTok (17-dic-2026); el teléfono del panel queda de respaldo
+GRUPO_AVISOS = '120363432968698149@g.us'   # grupo WhatsApp «Redes sociales» (TikTok + FB/IG, 17-dic-2026); el teléfono del panel queda de respaldo
 
 
 def avisar_grupo(cfg, texto):
-    """Aviso al grupo «Tiktok» (línea LENTES); si no se puede, al WhatsApp configurado en el panel."""
+    """Aviso al grupo «Redes sociales» (línea LENTES); si no se puede, al WhatsApp configurado en el panel.
+    También lo usan los avisos de Facebook/Instagram (bot_marketing, meta_metricas, meta_mensajes)."""
     import grupos_wsp
     return grupos_wsp.enviar_a_grupo(GRUPO_AVISOS, texto, 'default', (cfg.get('tiktok_aviso_tel') or '').strip() or None)
 

@@ -225,11 +225,10 @@ def enviar_resumen():
         log('Sin datos para el resumen.')
         return
     from videos.estados import config as cfg_videos
-    from utils import enviar_mensaje_whatsapp
+    from videos import tiktok as tk
     with engine.connect() as conn:
-        tel = (cfg_videos(conn).get('tiktok_aviso_tel') or '').strip()
-    if tel:
-        enviar_mensaje_whatsapp(tel, msg, session='default')
+        cfg_v = cfg_videos(conn)
+    if tk.avisar_grupo(cfg_v, msg):   # grupo «Redes sociales» (respaldo: teléfono del panel)
         log('📨 Resumen semanal enviado.')
 
 
