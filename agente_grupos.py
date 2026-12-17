@@ -121,6 +121,32 @@ AGENTES = {
             "- Las ventas con «el detalle suma … y el total es …» o «sin productos con precio» se corrigen en el panel "
             "(Ventas): explica qué no cuadra."),
     },
+    "Cotización X mayor": {
+        "id": "120363414242930854@g.us",       # por id: el grupo se puede renombrar
+        "herramienta": "./cotizacion_cli.py",
+        "fotos": "/tmp/cotizaciones",          # puede mirar (Read) las fotos de chats y del grupo guardadas ahí
+        "objetivo": (
+            "Cotizaciones por mayor de KM Lentes: armar la lista de lentes que pidió un cliente (normalmente capturas de "
+            "kmlentes.pe con el código del lente entre paréntesis, p. ej. «(NL211A)», y la cantidad que escribe después), "
+            "ver si cada uno está en nuestro stock o lo tiene el proveedor, y mandar el Excel con la lista al grupo."),
+        "notas": (
+            "- Si te dan un teléfono, lee su chat con «chat» (por defecto últimos 7 días; usa --desde si dicen otra fecha). "
+            "Mira CADA foto con la herramienta Read (ruta que muestra «chat») y saca el código del lente: el que aparece "
+            "entre paréntesis en el nombre o en el recuadro de la foto. Si el código se ve cortado, búscalo con «buscar» "
+            "(modelo + color) y confírmalo con «stock».\n"
+            "- La cantidad es el texto que escribe el cliente después de cada foto o grupo de fotos («1», «1 de cada uno»). "
+            "Si una captura muestra varios lentes (listado de la tienda) y no está claro cuál quiere, NO lo sumes: va en "
+            "--confirmar. Si mandó el mismo lente dos veces, súmalo UNA vez y pregunta en --confirmar si quiere dos; igual si el lente tiene versión con medida y "
+            "no dijo medida (se cotiza sin medida).\n"
+            "- Lentes con medida: el código base (NL001C) es sin medida; con medida es NL001C-0150 (-1.50).\n"
+            "- Cuando tengas la lista, manda SIEMPRE el Excel con «enviar-excel» (cliente, teléfono, destino si se sabe, "
+            "cada --item SKU:CANT, lo dudoso con --confirmar y las observaciones con --obs). Tu respuesta final es el "
+            "mensaje que acompaña al Excel: la lista con • (una línea por lente: código lente · nuestro N · prov ✅/❌ → cómo se cubre; NUNCA tablas con |, WhatsApp no las muestra), "
+            "el resumen (cuántos de nuestro stock, cuántos pedir al proveedor con sus códigos, agotados) y las observaciones.\n"
+            "- Las fotos que suban al grupo también se pueden mirar con Read (la ruta aparece en la conversación).\n"
+            "- No vendes, no reservas stock y no escribes al cliente: solo armas la lista. Precios: el precio web es "
+            "referencia; el precio por mayor lo define David."),
+    },
 }
 
 # Grupos de avisos de Claude sin agente (por ahora): también quedan leídos en KM y LENTES
@@ -184,14 +210,32 @@ def tiene_texto(m):
     return bool(t) and not t.startswith(SIN_TEXTO)
 
 
-def linea_texto(m):
+def linea_texto(m, carpeta_fotos=None):
     quien = "Tú" if es_nuestro(m) else (m["participante_nombre"] or m["participante_tel"] or "?")
     t = (m["contenido"] or "").strip()
     if not tiene_texto(m):
-        t = "[foto/archivo]" + (f" {t}" if t and not t.startswith(SIN_TEXTO) else "")
+        ruta = guardar_foto(m, carpeta_fotos) if carpeta_fotos else None
+        t = (f"[foto: {ruta}]" if ruta else "[foto/archivo]") + (f" {t}" if t and not t.startswith(SIN_TEXTO) else "")
     if m["reply_content"]:
         t = f"(respondiendo a: «{m['reply_content'][:150]}») {t}"
     return f"[{m['fecha']:%d/%m %H:%M}] {quien}: {t[:1500]}"
+
+
+def guardar_foto(m, carpeta):
+    """Guarda la foto de un mensaje del grupo para que Claude la mire con Read. Devuelve la ruta o None."""
+    b = m.get("archivo_data")
+    if not b:
+        return None
+    b = bytes(b)
+    ext = ".jpg" if b[:3] == b"\xff\xd8\xff" else ".png" if b[:4] == b"\x89PNG" else None
+    if not ext:
+        return None
+    d = os.path.join(carpeta, "grupo")
+    os.makedirs(d, exist_ok=True)
+    ruta = os.path.join(d, f"{m['id_mensaje']}{ext}")
+    with open(ruta, "wb") as f:
+        f.write(b)
+    return ruta
 
 
 def marcar_leido(gid, ids=None):
@@ -228,9 +272,13 @@ def preguntar_claude(nombre, cfg, historial, nuevos):
     tema = cfg["objetivo"].split(":")[0].lower()
     prompt = PROMPT.format(grupo=nombre, objetivo=cfg["objetivo"], tema=tema, herramienta=herr, ayuda=ayuda(herr),
                            notas=cfg.get("notas", ""), historial="\n".join(historial) or "(vacío)", nuevos="\n".join(nuevos))
-    permitido = f"Bash({herr}:*)"
+    permitido, herramientas = [f"Bash({herr}:*)"], "Bash"
+    if cfg.get("fotos"):            # además puede mirar fotos, solo dentro de esa carpeta
+        os.makedirs(cfg["fotos"], exist_ok=True)
+        permitido.append(f"Read(/{cfg['fotos']}/**)")
+        herramientas = "Bash,Read"
     r = subprocess.run([CLAUDE, "-p", prompt, "--model", MODELO, "--output-format", "json",
-                        "--tools", "Bash", "--allowedTools", permitido, "--permission-mode", "dontAsk",
+                        "--tools", herramientas, "--allowedTools", *permitido, "--permission-mode", "dontAsk",
                         "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"],
                        capture_output=True, text=True, timeout=TIMEOUT, cwd=RAIZ)
     if r.returncode != 0 and not r.stdout.strip():
@@ -263,7 +311,7 @@ def atender(nombre, cfg):
         return
     with engine.connect() as c:
         nuevos = c.execute(text("""SELECT id_mensaje, tipo, participante, participante_tel, participante_nombre, contenido,
-                                          reply_content, fecha FROM mensajes_grupo
+                                          reply_content, fecha, archivo_data FROM mensajes_grupo
                                    WHERE grupo_id = :g AND id_mensaje > :u ORDER BY id_mensaje"""),
                            {"g": gid, "u": ultimo}).mappings().fetchall()
     if not nuevos:
@@ -282,12 +330,14 @@ def atender(nombre, cfg):
     with engine.connect() as c:
         previos = c.execute(text("""SELECT * FROM (
                                         SELECT id_mensaje, tipo, participante, participante_tel, participante_nombre, contenido,
-                                               reply_content, fecha FROM mensajes_grupo
+                                               reply_content, fecha, archivo_data FROM mensajes_grupo
                                         WHERE grupo_id = :g AND id_mensaje < :p ORDER BY id_mensaje DESC LIMIT :n) x
                                     ORDER BY id_mensaje"""),
                             {"g": gid, "p": con_texto[0]["id_mensaje"], "n": HISTORIAL}).mappings().fetchall()
-    historial = [linea_texto(m) for m in previos] + [linea_texto(m) for m in nuevos if m["id_mensaje"] < con_texto[0]["id_mensaje"]]
-    pedido = [linea_texto(m) for m in nuevos if m["id_mensaje"] >= con_texto[0]["id_mensaje"]]
+    cf = cfg.get("fotos")
+    historial = ([linea_texto(m, cf) for m in previos]
+                 + [linea_texto(m, cf) for m in nuevos if m["id_mensaje"] < con_texto[0]["id_mensaje"]])
+    pedido = [linea_texto(m, cf) for m in nuevos if m["id_mensaje"] >= con_texto[0]["id_mensaje"]]
     print(f"[agente] {datetime.now():%d/%m %H:%M:%S} {nombre}: {len(con_texto)} mensaje(s) → Claude")
 
     t0, respuesta, error, costo = datetime.now(), None, None, None
