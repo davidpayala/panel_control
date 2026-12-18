@@ -1,4 +1,5 @@
 import os
+import json
 import sys
 from dotenv import load_dotenv
 
@@ -344,6 +345,18 @@ def ejecutar_francotirador():
                 "probabilidad": obtener_probabilidad(getattr(config, 'intervalo_mensajes_default', config.intervalo_mensajes))
             }
         ]
+
+        # 🎁 Recap de Navidad (recurrente/recap_navidad.py): mientras se envía, la línea de Lentes no manda
+        # ofertas (Tarea 1) ni zombis (Tarea 4). Principal sigue normal; los estados no se tocan.
+        try:
+            with engine.connect() as conn_r:
+                v_recap = conn_r.execute(text("SELECT valor FROM ajustes WHERE clave = 'recap_navidad'")).scalar()
+            recap = json.loads(v_recap) if v_recap else {}
+        except Exception:
+            recap = {}
+        if recap.get('pausar_marketing_lentes') and recap.get('activo') and datetime.now().date().isoformat() >= (recap.get('desde') or ''):
+            obreros = [o for o in obreros if o["sesion"] != "default"]
+            log_mkt("🎁 Recap de Navidad en curso: ofertas y zombis de Lentes en pausa (Principal sigue).")
 
         if not es_modo_test:
             retraso_minutos = random.randint(1, 25) 
