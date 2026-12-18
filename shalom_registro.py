@@ -525,6 +525,24 @@ class Shalom:
                             for k in ("first_name_masked", "last_name_masked", "surname_masked"))
             # se corrobora por el nombre; el celular registrado en Shalom puede ser otro y no importa
             necesarias = min(2, len(_norm(pl["receptor"]).split()) or 1)
+            if nombre_ok < necesarias and nombre_ok >= 1 and not (encontrado.get("last_name_masked") or "").strip() \
+                    and not (encontrado.get("surname_masked") or "").strip():
+                # a veces el destinatario quedó registrado con el nombre completo en «Nombre» y sin apellidos
+                # (ej. OLG************************** = «OLGA ESPERANZA ROQUE ARGOMEDO», 29 caracteres):
+                # se acepta si el largo de la máscara coincide con el nombre del panel o con el de SUNAT
+                largo = len((encontrado.get("first_name_masked") or "").strip())
+                candidatos = [pl["receptor"]]
+                if largo != len(" ".join(str(pl["receptor"]).split())):
+                    try:
+                        oficial = self._consultar_sunat(pl["dni"])
+                        from boletas_sunat import nombre_parecido
+                        if oficial and nombre_parecido(pl["receptor"], oficial):
+                            candidatos.append(oficial)
+                    except Exception as e:
+                        print(f"[shalom] no se pudo consultar SUNAT: {e}")
+                if any(largo == len(" ".join(str(c).split())) and _iniciales_ok(encontrado.get("first_name_masked"), c)
+                       for c in candidatos):
+                    nombre_ok = necesarias
             if nombre_ok < necesarias:
                 raise Revisar(f"el DNI {pl['dni']} en Shalom es «{encontrado.get('first_name_masked')} "
                               f"{encontrado.get('last_name_masked')}» y no parece «{pl['receptor']}»")
@@ -601,17 +619,21 @@ class Shalom:
         except Exception:
             return None, None
 
-    def _nombre_sunat(self, pl):
-        """(nombres, apellido paterno, apellido materno) del DNI según SUNAT."""
+    def _consultar_sunat(self, dni):
+        """Nombre oficial del DNI según SUNAT («NOMBRES PATERNO MATERNO») o None."""
         sys.path.insert(0, os.path.join(_raiz, "recurrente"))
-        from boletas_sunat import Sunat, nombre_parecido
-        from playwright.sync_api import sync_playwright  # noqa: F401  (ya está abierto)
+        from boletas_sunat import Sunat
         s = Sunat(self._pw, capturas=False)
         try:
             s.entrar()
-            oficial = s.consultar_dni(pl["dni"])
+            return s.consultar_dni(dni)
         finally:
             s.cerrar()
+
+    def _nombre_sunat(self, pl):
+        """(nombres, apellido paterno, apellido materno) del DNI según SUNAT."""
+        from boletas_sunat import nombre_parecido
+        oficial = self._consultar_sunat(pl["dni"])
         if not oficial:
             raise Revisar(f"el DNI {pl['dni']} no está en Shalom ni SUNAT devolvió su nombre")
         if not nombre_parecido(pl["receptor"], oficial):
@@ -649,6 +671,20 @@ def registrar_venta(id_venta, simular=False, opciones=None):
                           "r": campos.get("registro"), "me": campos.get("monto_envio"), "i": id_reg})
             conn.execute(text("UPDATE sync_estado SET version = version + 1 WHERE id = 1"))
         print(f"[shalom] venta {id_venta}: {estado} · {detalle}")
+        if estado in ("revisar", "error") and not simular:
+            # todo problema se informa en el grupo «Seguimiento shalom» (ahí también se puede pedir que lo reintente)
+            try:
+                import guias_shalom
+                with engine.connect() as conn:
+                    gid = guias_shalom.grupo_guias(conn)
+                if gid:
+                    guias_shalom.avisar_grupo(gid, (
+                        f"⚠️ No pude registrar en Shalom la venta {id_venta} ({pl.get('cliente') or '?'} → "
+                        f"{str(pl.get('destino_final') or '?').split(' / ')[-1]})\n"
+                        f"Motivo: {detalle}\n"
+                        f"Corrígelo y pide «reintentar registro venta {id_venta}», o regístralo a mano."))
+            except Exception as e:
+                print(f"[shalom] no se pudo avisar el problema en el grupo: {e}")
         return {"estado": estado, "detalle": detalle, **campos}
 
     if pl["problemas"]:
