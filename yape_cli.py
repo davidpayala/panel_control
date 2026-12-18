@@ -10,6 +10,7 @@ Consultas:
     ./yape_cli.py pago ID                          # detalle de un Yape
     ./yape_cli.py clientes NOMBRE                  # clientes cuyo nombre coincide con el de Yape («Angel Rey*»)
     ./yape_cli.py ventas --desde F --hasta F [--monto M]   # ventas en ese rango (F = AAAA-MM-DD[THH:MM]) con saldo
+    ./yape_cli.py preventas [--dias N]             # preventas (proformas) abiertas esperando pago, con su monto esperado
     ./yape_cli.py chats --desde F --hasta F [--cliente ID]  # mensajes de clientes en ese rango que hablan de pago o
                                                    #   mandan imagen (posible captura del Yape)
     ./yape_cli.py pedidos-web --dias N             # pedidos de la web esperando pago
@@ -17,6 +18,8 @@ Consultas:
 
 Acciones:
     ./yape_cli.py asociar ID_YAPE ID_VENTA [--nota T]   # el Yape es de esa venta (solo lo registra)
+    ./yape_cli.py convertir-preventa ID_YAPE ID_PREVENTA   # el Yape es el pago de esa preventa: la convierte en venta
+                                                   #   (descuenta stock, avisa lo que hay que pedir al proveedor)
     ./yape_cli.py cobrar ID_YAPE                   # descuenta el Yape del saldo pendiente de su venta asociada
     ./yape_cli.py ignorar ID_YAPE [--nota T]       # no es del negocio (personal, familia, otra cosa)
     ./yape_cli.py ignorar-siempre "NOMBRE" [--nota T]   # sus Yapes futuros se ignoran sin avisar (tal como lo muestra
@@ -145,6 +148,35 @@ def chats(a):
               f" · {'[imagen] ' if m['archivo'] else ''}{t}")
 
 
+def preventas_abiertas(a):
+    import preventas as pv
+    pv.asegurar_tablas()
+    with engine.connect() as c:
+        filas = c.execute(text("""SELECT p.*, cl.nombre_corto, cl.nombre, cl.apellido FROM preventas p JOIN clientes cl USING (id_cliente)
+                                  WHERE p.estado = 'abierta' AND p.creada > NOW() - make_interval(days => :d) ORDER BY p.creada"""),
+                          {"d": a.dias}).mappings().fetchall()
+        if not filas:
+            print("No hay preventas abiertas en ese rango.")
+        for p in filas:
+            plan = pv.plan_stock(c, p["id_preventa"])
+            items = "; ".join(f"{d['cantidad']}×{d['sku'] or d['descripcion'][:30]}" + (f" (faltan {d['falta']})" if d["falta"] else "")
+                              for d in plan)
+            print(f"  preventa #{p['id_preventa']} · {p['creada']:%d-%m %H:%M} · {p['nombre_corto']} ({p['nombre'] or ''} {p['apellido'] or ''},"
+                  f" cliente {p['id_cliente']}) · total S/{p['total']} · pago esperado S/{p['pago_esperado']} · {items}")
+
+
+def convertir_preventa(a):
+    import preventas as pv
+    try:
+        r = pv.convertir_con_yape(a.id_preventa, a.id_yape, por="grupo Yape")
+    except ValueError as e:
+        sys.exit(str(e))
+    print(f"Preventa #{a.id_preventa} convertida en la venta {r['id_venta']} con el Yape #{a.id_yape}. "
+          f"Saldo pendiente S/{r['pendiente']:.2f}.")
+    if r["faltantes"]:
+        print(pv.texto_aviso_faltantes(r["faltantes"]) + "\n(avisado también en el grupo «Inventario»)")
+
+
 def pedidos_web(a):
     with engine.connect() as c:
         for p in c.execute(text("""SELECT * FROM pedidos_web WHERE fecha_pedido > NOW() - make_interval(days => :d)
@@ -266,6 +298,9 @@ def main():
     p.add_argument("--monto", type=float); p.set_defaults(f=ventas)
     p = sp.add_parser("chats"); p.add_argument("--desde", required=True); p.add_argument("--hasta", required=True)
     p.add_argument("--cliente", type=int); p.set_defaults(f=chats)
+    p = sp.add_parser("preventas"); p.add_argument("--dias", type=int, default=30); p.set_defaults(f=preventas_abiertas)
+    p = sp.add_parser("convertir-preventa"); p.add_argument("id_yape", type=int); p.add_argument("id_preventa", type=int)
+    p.set_defaults(f=convertir_preventa)
     p = sp.add_parser("pedidos-web"); p.add_argument("--dias", type=int, default=7); p.set_defaults(f=pedidos_web)
     p = sp.add_parser("eservice"); p.add_argument("--dias", type=int, default=3); p.set_defaults(f=eservice)
     p = sp.add_parser("asociar"); p.add_argument("id_yape", type=int); p.add_argument("id_venta", type=int); p.add_argument("--nota")

@@ -20,6 +20,7 @@ SNIPPETS = {
     'KM: fotos de producto livianas': 'web_snippets/km_fotos_producto.php',
     'KM: velocidad de categorías': 'web_snippets/km_velocidad.php',
     'KM: accesibilidad': 'web_snippets/km_accesibilidad.php',
+    'KM: notificaciones Yape': 'web_snippets/km_yape.php',
 }
 B = 'https://kmlentes.pe/wp-json/code-snippets/v1/snippets'
 

@@ -5,6 +5,9 @@ Para cada pago nuevo (cron cada 5 min):
   1. Ya conciliado por E-service (yape_pagos.uso) o de E-service por el nombre → cobro / abono de E-service.
   2. Venta con ese monto (total o saldo pendiente) entre 10 días antes y 1 día después, con nombre parecido al de
      Yape («Angel Rey*» = nombre + 3 letras del apellido) → «venta». Un solo candidato por monto sin nombre → «posible».
+  0. Antes que nada: preventa abierta del mismo monto (total o pago esperado) y nombre del cliente → se convierte sola
+     en venta con este pago (preventas.py) y se avisa, con lo que haya que pedir al proveedor. Mismo monto sin nombre
+     parecido → «posible» y se pregunta («conviértela»).
   3. Si no se puede asociar, Claude investiga (clientes, ventas, chats y pedidos web alrededor de la hora) y decide:
      «posible» (con la venta o el cliente), «ajeno» (no tiene relación con el negocio: se ignora) o «desconocido».
   Se espera 20 min desde que llega el Yape para que E-service (cada 15 min) concilie primero.
@@ -28,12 +31,13 @@ from sqlalchemy import text
 from database import engine
 import yape_cli as yc
 
-GRUPO = "120363433064282398@g.us"       # «Revisión Yape»
+GRUPO = "120363433064282398@g.us"       # «Revisión Yape»: SOLO lo que no cuadra (pedido del usuario, 17-dic)
+GRUPO_PEDIDOS = "120363434927950608@g.us"   # «Pedidos»: ventas y pagos que se registraron solos
 LINEA = "principal"
 ESPERA_MIN = 20
 CLAUDE = os.path.expanduser("~/.local/bin/claude")
 DESDE_DEFECTO = "2026-12-17"
-CONSULTAS = ["pagos", "pago", "clientes", "ventas", "chats", "pedidos-web", "eservice"]
+CONSULTAS = ["pagos", "pago", "clientes", "ventas", "preventas", "chats", "pedidos-web", "eservice"]
 
 PROMPT = """Eres el asistente de KM Lentes (tienda de lentes de contacto y pelucas en Perú; vende por WhatsApp, web y redes).
 Llegó este Yape al número del dueño (986 203 398), que también recibe pagos personales:
@@ -47,7 +51,7 @@ Revisa SIEMPRE, con estas ventanas exactas:
   • clientes con ese nombre;
   • ventas desde {v_desde} hasta {v_hasta} (con y sin --monto);
   • chats desde {c_desde} hasta {c_hasta} (3 h antes y 2 h después: la captura del Yape suele llegar minutos después);
-  • pedidos web esperando pago y E-service.
+  • preventas abiertas (proformas que esperan pago), pedidos web esperando pago y E-service.
 Un pago con nombre que no es de ningún cliente, sin venta ni chat relacionado, probablemente es personal (ajeno).
 
 Responde SOLO un JSON:
@@ -106,6 +110,68 @@ def por_datos(c, p):
     return None
 
 
+def por_preventa(p, ver=False):
+    """Yape ↔ preventa abierta. Devuelve (dict | None, posible | None): convertida (o lo que se haría con --ver) o un
+    «posible» para usar solo si no aparece una venta."""
+    if p["uso"]:
+        return None, None
+    import preventas
+    with engine.connect() as c:
+        seguras, solo_monto = preventas.por_yape(c, p)
+    if len(seguras) == 1:
+        pv = seguras[0]
+        base = f"Coinciden el monto y el nombre con la preventa #{pv['id_preventa']} de {pv['nombre_corto'].strip()}"
+        if ver:
+            return {"revision": "venta", "id_cliente": pv["id_cliente"], "explicacion": base + " → (simulación) se convertiría en venta."}, None
+        r = preventas.convertir_con_yape(pv["id_preventa"], p["id_wp"])
+        exp = (f"{base}: la convertí en la venta {r['id_venta']} con este pago."
+               + (f" Saldo al recibir S/{_monto(r['pendiente'])}." if r["pendiente"] > 0 else " Pagada completa."))
+        return {"revision": "venta", "id_venta": r["id_venta"], "id_cliente": pv["id_cliente"], "explicacion": exp,
+                "cobrado": True, "faltantes": r["faltantes"]}, None
+    lista = seguras or solo_monto
+    if not lista:
+        return None, None
+    txt = ", ".join(f"#{x['id_preventa']} de {x['nombre_corto'].strip()} ({x['creada']:%d-%m})" for x in lista[:4])
+    motivo = "varias preventas con ese monto y nombre" if seguras else "preventa con ese monto, pero el nombre de Yape no se parece"
+    d = {"revision": "posible", "id_cliente": lista[0]["id_cliente"] if len(lista) == 1 else None,
+         "explicacion": f"{motivo}: {txt}.", "preventa": True}
+    return (d, None) if seguras else (None, d)
+
+
+def yapes_antes_de_preventas():
+    """Caso «primero yapean y después armo la preventa»: cada preventa nueva se compara una vez con los Yapes que
+    llegaron hasta 6 h antes y no quedaron cobrados en una venta. Devuelve [(yape, decisión)]."""
+    import preventas
+    preventas.asegurar_tablas()
+    res = []
+    with engine.connect() as c:
+        nuevas = c.execute(text("""SELECT * FROM preventas WHERE estado = 'abierta' AND yapes_previos_revisados IS NULL
+                                   ORDER BY creada""")).mappings().fetchall()
+    for pv in nuevas:
+        with engine.connect() as c:
+            yapes = c.execute(text("""SELECT * FROM yape_pagos WHERE es_pago AND cobrado IS NULL AND uso IS NULL
+                AND COALESCE(revision, '') NOT IN ('venta', 'eservice', 'ajeno') AND avisado IS NOT NULL
+                AND recibido BETWEEN :d AND :h AND (ABS(monto - :t) < 0.01 OR ABS(monto - :pe) < 0.01) ORDER BY recibido DESC"""),
+                {"d": pv["creada"] - dt.timedelta(hours=preventas.HORAS_YAPE_ANTES), "h": pv["creada"],
+                 "t": pv["total"], "pe": pv["pago_esperado"] if pv["pago_esperado"] is not None else pv["total"]}).mappings().fetchall()
+        for y in yapes:
+            if yc.es_ignorado(y["nombre"]):
+                continue
+            try:
+                d, posible = por_preventa(y)
+            except Exception as e:
+                print(f"[yape] preventa #{pv['id_preventa']} con Yape #{y['id_wp']}: {e}")
+                continue
+            d = d or posible
+            if d:
+                d["explicacion"] = "(el Yape llegó antes que la preventa) " + d["explicacion"]
+                res.append((y, d))
+                break
+        with engine.begin() as c:
+            c.execute(text("UPDATE preventas SET yapes_previos_revisados = NOW() WHERE id_preventa = :i"), {"i": pv["id_preventa"]})
+    return res
+
+
 def por_claude(p):
     permitidos = [f"Bash(./yape_cli.py {c}:*)" for c in CONSULTAS]
     ayuda = subprocess.run(["./yape_cli.py", "--help"], capture_output=True, text=True, cwd=RAIZ).stdout
@@ -142,9 +208,14 @@ def mensaje(c, p, d):
         cuerpo = f"🛵 {d['explicacion']}"
     elif rev == "venta":
         cuerpo = f"✅ {d['explicacion']}"
-        if venta and float(venta["pend"]) > 0:
+        if d.get("faltantes"):
+            import preventas
+            cuerpo += "\n" + preventas.texto_aviso_faltantes(d["faltantes"])
+        if venta and float(venta["pend"]) > 0 and not d.get("cobrado"):
             cuerpo += (f"\nLa venta {venta['id_venta']} aún figura con saldo pendiente S/{_monto(venta['pend'])}. "
                        "¿Lo descuento? Respóndeme «descuéntalo».")
+    elif rev == "posible" and d.get("preventa"):
+        cuerpo = f"🔎 Posible: {d['explicacion']}\n¿La convierto en venta con este pago? Respóndeme «conviértela» (y cuál, si hay varias)."
     elif rev == "posible":
         cuerpo = f"🔎 Posible: {d['explicacion']}\n¿Es correcto? Respóndeme «sí» o dime de qué venta es."
     elif rev == "ajeno":
@@ -152,6 +223,29 @@ def mensaje(c, p, d):
     else:
         cuerpo = f"❓ No pude saber de dónde viene: {d['explicacion']}\n¿De qué es? Dime la venta o «ignóralo»."
     return f"{cab}\n{cuerpo}"
+
+
+def destino(c, d):
+    """A qué grupo va el aviso: «pedidos» (se hizo solo: venta automática), «revision» (algo no cuadra) o None (cuadra)."""
+    rev = d["revision"]
+    if rev in ("ajeno", "eservice"):
+        return None
+    if rev == "venta":
+        if d.get("cobrado"):
+            return "pedidos"
+        if d.get("id_venta"):
+            pend = c.execute(text(f"SELECT {yc.PEND} FROM ventas v WHERE v.id_venta = :v"), {"v": d["id_venta"]}).scalar()
+            if float(pend or 0) > 0:
+                return "revision"        # la venta sigue con saldo: ¿lo descuento?
+        return None
+    return "revision"                    # posible / desconocido
+
+
+def enviar(dest, msg):
+    import grupos_wsp
+    if dest is None:
+        return True
+    return grupos_wsp.enviar_a_grupo(GRUPO_PEDIDOS if dest == "pedidos" else GRUPO, msg, LINEA)
 
 
 def procesar(ver=None):
@@ -172,6 +266,28 @@ def procesar(ver=None):
                                       AND (uso IS NOT NULL OR recibido < NOW() - make_interval(mins => :e))
                                       ORDER BY recibido"""), {"d": ajuste_desde(), "e": ESPERA_MIN}).mappings().fetchall()
     import grupos_wsp
+    if not ver:
+        try:                     # capturas de Yape que mandan los clientes (antes que los avisos de cada Yape)
+            import yape_capturas
+            yape_capturas.procesar()
+        except Exception as e:
+            print(f"[yape] capturas falló: {e}")
+        try:                     # respuestas de clientes al «pago conforme» (confirmar dirección / datos de envío)
+            import pedido_auto
+            pedido_auto.seguir()
+        except Exception as e:
+            print(f"[yape] seguimiento de pedidos falló: {e}")
+        try:
+            for y, d in yapes_antes_de_preventas():
+                if d["revision"] == "posible":
+                    yc.marcar(y["id_wp"], "posible", d["explicacion"], None, d.get("id_cliente"))
+                with engine.connect() as c:
+                    msg = mensaje(c, y, d)
+                    dest = destino(c, d)
+                print(f"[{dest}] {msg}")
+                enviar(dest, msg)
+        except Exception as e:
+            print(f"[yape] revisión de preventas nuevas falló: {e}")
     for p in filas:
         nota_ign = yc.es_ignorado(p["nombre"])
         if nota_ign and not ver:     # lista «siempre ignorar» (pedido del usuario): se registra sin avisar
@@ -180,8 +296,16 @@ def procesar(ver=None):
                 c.execute(text("UPDATE yape_pagos SET avisado = NOW() WHERE id_wp = :i"), {"i": p["id_wp"]})
             print(f"[yape] #{p['id_wp']} {p['nombre']} S/{p['monto']}: ignorado (lista)")
             continue
-        with engine.connect() as c:
-            d = por_datos(c, p)
+        try:
+            d, posible_prev = por_preventa(p, ver=bool(ver))
+        except Exception as e:
+            print(f"[yape] preventa falló con #{p['id_wp']}: {e}")
+            d, posible_prev = None, None
+        if not d:
+            with engine.connect() as c:
+                d = por_datos(c, p)
+            if posible_prev and (not d or d["revision"] != "venta"):
+                d = posible_prev
         if not d:
             try:
                 d = por_claude(p)
@@ -190,11 +314,12 @@ def procesar(ver=None):
                 d = {"revision": "desconocido", "explicacion": "no pude investigarlo ahora (falló la revisión automática)."}
         with engine.connect() as c:
             msg = mensaje(c, p, d)
-        print(msg)
+            dest = destino(c, d)
+        print(f"[{dest or 'sin aviso'}] {msg}")
         if ver:
             continue
         yc.marcar(p["id_wp"], d["revision"], d.get("explicacion"), d.get("id_venta"), d.get("id_cliente"))
-        if grupos_wsp.enviar_a_grupo(GRUPO, msg, LINEA):
+        if enviar(dest, msg):
             with engine.begin() as c:
                 c.execute(text("UPDATE yape_pagos SET avisado = NOW() WHERE id_wp = :i"), {"i": p["id_wp"]})
 

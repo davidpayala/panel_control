@@ -4,6 +4,17 @@ import time
 from sqlalchemy import text
 from database import engine
 from datetime import datetime, timedelta
+import envios_moto
+
+class _FilaEnvio:
+    """Fila de pandas → objeto con los campos de envios_moto (para envios_moto.resumen_texto)."""
+    def __init__(self, row):
+        g = lambda k: row.get(k) if pd.notna(row.get(k)) else None
+        self.courier, self.estado, self.envio_paga = g('courier'), g('estado_envio'), g('envio_paga')
+        self.costo_servicio = g('costo_servicio')
+        f = g('fecha_programada')
+        self.fecha_programada = pd.to_datetime(f).date() if f is not None else None
+
 
 # Lista de respaldo por seguridad si la base de datos está vacía
 ESTADOS_FALLBACK = [
@@ -89,6 +100,10 @@ def render_seguimiento():
     except Exception:
         huella_bd = None
     if 'df_seguimiento_cache' not in st.session_state:
+        try:
+            envios_moto.sincronizar()          # ficha de envío para ventas por motorizado nuevas (p. ej. de la web)
+        except Exception as e:
+            st.warning(f"No se pudieron preparar los envíos por motorizado: {e}")
         with engine.connect() as conn:
             query_seg = text("""
                 WITH ClientesActivos AS (
@@ -144,12 +159,14 @@ def render_seguimiento():
                     ri.resumen_items,
                     dir.id_direccion, dir.tipo_envio, dir.nombre_receptor, dir.telefono_receptor,
                     dir.direccion_texto, dir.distrito, dir.referencia, dir.gps_link,
-                    dir.observacion, dir.dni_receptor, dir.agencia_nombre, dir.sede_entrega, dir.shalom_destino
+                    dir.observacion, dir.dni_receptor, dir.agencia_nombre, dir.sede_entrega, dir.shalom_destino,
+                    em.courier, em.estado AS estado_envio, em.fecha_programada, em.envio_paga, em.costo_servicio, em.costo_real
                 FROM ClientesActivos c
                 LEFT JOIN TelefonoPrincipal tc ON c.id_cliente = tc.id_cliente
                 LEFT JOIN UltimaVenta v ON c.id_cliente = v.id_cliente
                 LEFT JOIN ResumenItems ri ON v.id_venta = ri.id_venta
                 LEFT JOIN UltimaDireccion dir ON c.id_cliente = dir.id_cliente
+                LEFT JOIN envios_moto em ON em.id_venta = v.id_venta
                 ORDER BY c.fecha_seguimiento ASC
             """)
             df_loaded = pd.read_sql(query_seg, conn)
@@ -165,7 +182,7 @@ def render_seguimiento():
             st.rerun()
 
     # --- PARCHE DE SEGURIDAD PARA CACHÉ DESACTUALIZADO ---
-    if 'tipo_envio' not in df_seg.columns:
+    if 'tipo_envio' not in df_seg.columns or 'courier' not in df_seg.columns:
         del st.session_state['df_seguimiento_cache']
         st.rerun()
 
@@ -280,6 +297,9 @@ def render_seguimiento():
         
         # Segmentación Etapa 2 por columna tipo_envio
         df_moto = df_con_direccion[df_con_direccion['tipo_envio'] == 'MOTO'].copy()
+        es_eservice = df_moto['courier'].isna() | (df_moto['courier'] == 'ESERVICE')
+        df_moto_es = df_moto[es_eservice].copy()
+        df_moto_ot = df_moto[~es_eservice].copy()
         df_agencia = df_con_direccion[df_con_direccion['tipo_envio'] == 'AGENCIA'].copy()
         df_otros = df_con_direccion[df_con_direccion['tipo_envio'] == 'OTROS'].copy()
         
@@ -316,7 +336,9 @@ def render_seguimiento():
 
         # --- FORMATOS VISUALES ---
         def formatear_entrega_moto(row):
-            return (f"👤 {row['nombre_receptor'] or ''}\n"
+            envio = envios_moto.resumen_texto(_FilaEnvio(row)) if pd.notna(row.get('courier')) else '🛵 (sin courier: E-service por defecto)'
+            return (f"{envio}\n"
+                    f"👤 {row['nombre_receptor'] or ''}\n"
                     f"📞 {row['telefono_receptor'] or ''}\n"
                     f"📍 {row['direccion_texto'] or ''} ({row['distrito'] or ''})\n"
                     f"🏠 Ref: {row['referencia'] or ''}\n"
@@ -346,71 +368,167 @@ def render_seguimiento():
         cols_show = ["Seleccionar", "id_cliente", "estado", "fecha_seguimiento", "nombre_corto", "telefono", 
                      "resumen_venta", "datos_entrega", "pendiente_pago"]
 
-        # >>>>>>>>>>>>>>>>>>>>>>>>> PESTAÑA MOTO <<<<<<<<<<<<<<<<<<<<<<<<<
+        # >>>>>>>>>>>>>>>>>>>>>>>>> PESTAÑA MOTO (E-service | InDriver y otros) <<<<<<<<<<<<<<<<<<<<<<<<<
+        def tabla_moto(df_m, pref, es_eservice):
+            """Tabla de pedidos por motorizado de un courier. pref distingue las claves de Streamlit."""
+            if df_m.empty:
+                st.caption("No hay pedidos para este courier.")
+                return
+            df_m["datos_entrega"] = df_m.apply(formatear_entrega_moto, axis=1)
+            df_m["resumen_venta"] = df_m.apply(formatear_venta_resumen, axis=1)
+            df_view = df_m.copy()
+            df_view.insert(0, "Seleccionar", False)
+            event_m = st.data_editor(
+                df_view[cols_show], key=f"ed_{pref}",
+                column_config={
+                    "Seleccionar": st.column_config.CheckboxColumn("👉", width="small"),
+                    "estado": st.column_config.SelectboxColumn("Estado", options=todos_los_estados, width="medium"),
+                    "fecha_seguimiento": st.column_config.DateColumn("📅 Fecha", format="DD/MM/YYYY", width="medium"),
+                    "nombre_corto": st.column_config.TextColumn("Cliente", disabled=True),
+                    "telefono": st.column_config.TextColumn("📞 Telf.", disabled=True),
+                    "resumen_venta": st.column_config.TextColumn("🧾 Venta", width="medium", disabled=True),
+                    "datos_entrega": st.column_config.TextColumn("📦 Entrega", width="large", disabled=True),
+                    "pendiente_pago": st.column_config.NumberColumn("❗ Cobrar", format="S/ %.2f"),
+                    "id_cliente": None
+                }, hide_index=True, use_container_width=True
+            )
+            c_btn1, c_btn2 = st.columns([1, 1])
+            if c_btn1.button("💾 Guardar Cambios", type="primary", key=f"guardar_{pref}"):
+                df_save = df_m.loc[event_m.index].copy()
+                df_save['estado'] = event_m['estado']
+                df_save['fecha_seguimiento'] = event_m['fecha_seguimiento']
+                df_save['pendiente_pago'] = event_m['pendiente_pago']
+                guardar_edicion_rapida(df_save, "MOTO")
+
+            if es_eservice and c_btn2.button("📋 Generar lista para mañana", key=f"lista_{pref}",
+                                             help="Arma el texto para el grupo de E-service y deja los pedidos marcados (👉) "
+                                                  "como programados para mañana. Sin ninguno marcado, toma todos."):
+                manana = (datetime.now() - timedelta(hours=5) + timedelta(days=1)).date()
+                marcadas = event_m[event_m["Seleccionar"] == True]
+                df_rut = df_m.loc[marcadas.index] if not marcadas.empty else df_m.loc[event_m.index]
+                texto_ruta = f"*Fecha {manana:%d/%m/%Y}*\n----------------\n\n"
+                for count, (idx, row) in enumerate(df_rut.iterrows(), 1):
+                    monto = float(row['pendiente_pago']) if pd.notna(row['pendiente_pago']) and row['pendiente_pago'] else 0.0
+                    str_cobro = "Pagó todo" if monto <= 0 else f"S/ {monto:.2f}"
+                    texto_ruta += f"*Pedido {count}*\n*Recibe:* {row['nombre_receptor'] or ''}\n*Dirección:* {row['direccion_texto'] or ''}\n*Ref:* {row['referencia'] or ''}\n*Distrito:* {row['distrito'] or ''}\n*GPS:* {row['gps_link'] or ''}\n*Telf:* {row['telefono_receptor'] or ''}\n*Cobrar:* {str_cobro}\n*Observación:* {row['observacion'] or ''}\n----------------------------------\n"
+                envios_moto.programar([int(v) for v in df_rut['id_venta'].dropna()], manana)
+                st.session_state[f"texto_ruta_{pref}"] = texto_ruta
+                st.session_state.pop('df_seguimiento_cache', None)
+                st.toast(f"📅 {len(df_rut)} pedidos programados para el {manana:%d-%m}")
+            if st.session_state.get(f"texto_ruta_{pref}"):
+                st.code(st.session_state[f"texto_ruta_{pref}"])
+
+            filas_sel = event_m[event_m["Seleccionar"] == True]
+            if filas_sel.empty:
+                return
+            row_full = df_m.loc[filas_sel.index[0]]
+            st.divider()
+            panel_envio(row_full, pref)
+            with st.form(f"form_{pref}_dir"):
+                c1, c2, c3 = st.columns(3)
+                n_nom = c1.text_input("Recibe", row_full['nombre_receptor'])
+                n_tel = c2.text_input("Teléfono", row_full['telefono_receptor'])
+                n_dist = c3.text_input("Distrito", row_full['distrito'])
+                n_dir = st.text_input("Dirección Exacta", row_full['direccion_texto'])
+                c4, c5, c6 = st.columns(3)
+                n_ref = c4.text_input("Referencia", row_full['referencia'])
+                n_gps = c5.text_input("Link GPS", row_full['gps_link'])
+                n_obs = c6.text_input("Observaciones", row_full['observacion'])
+                col_st, col_btn = st.columns([2, 1])
+                idx_estado = todos_los_estados.index(row_full['estado']) if row_full['estado'] in todos_los_estados else 0
+                nuevo_estado = col_st.selectbox("Mover a Estado:", todos_los_estados, index=idx_estado, key=f"est_{pref}_ind")
+                if col_btn.form_submit_button("💾 Guardar Guía Moto", type="primary"):
+                    datos_form = {"nombre_receptor": n_nom, "telefono_receptor": n_tel, "distrito": n_dist, "direccion_texto": n_dir, "referencia": n_ref, "gps_link": n_gps, "observacion": n_obs, "tipo_envio": "MOTO", "nuevo_estado": nuevo_estado}
+                    guardar_datos_envio_completo(int(row_full['id_direccion']), row_full['id_cliente'], datos_form)
+
+        def panel_envio(row, pref):
+            """Courier y estado del envío de la última venta del cliente seleccionado."""
+            if pd.isna(row.get('id_venta')):
+                st.caption("Este cliente no tiene una venta registrada.")
+                return
+            id_venta = int(row['id_venta'])
+            courier_act = row.get('courier') if pd.notna(row.get('courier')) else 'ESERVICE'
+            with st.container(border=True):
+                st.markdown(f"**🛵 Envío de la venta #{id_venta}** — {envios_moto.resumen_texto(_FilaEnvio(row)) or 'sin ficha'}")
+                a1, a2, a3 = st.columns([1.2, 1.4, 1])
+                opciones = list(envios_moto.COURIERS)
+                nuevo_c = a1.selectbox("Courier", opciones, index=opciones.index(courier_act),
+                                       format_func=envios_moto.COURIERS.get, key=f"courier_{pref}_{id_venta}")
+                extra = {}
+                if nuevo_c == 'ESERVICE':
+                    extra['tarifa'] = a2.selectbox("Tarifa", envios_moto.TARIFAS_ESERVICE, key=f"tarifa_{pref}_{id_venta}",
+                                                   index=1 if pd.notna(row.get('costo_servicio')) and float(row['costo_servicio']) == 13 else 0,
+                                                   format_func=lambda x: f"S/{x:g}")
+                else:
+                    paga = a2.selectbox("Envío", ['cliente', 'incluido'], format_func=envios_moto.ENVIO_PAGA.get,
+                                        index=1 if row.get('envio_paga') == 'incluido' else 0, key=f"paga_{pref}_{id_venta}")
+                    extra['envio_paga'] = paga
+                    if paga == 'incluido':
+                        extra['costo_estimado'] = a2.number_input("Estimado al conductor (S/)", min_value=0.0, step=1.0,
+                            value=float(row['costo_servicio']) if pd.notna(row.get('costo_servicio')) else 0.0, key=f"est_{pref}_{id_venta}")
+                if a3.button("💾 Guardar courier", key=f"gc_{pref}_{id_venta}"):
+                    envios_moto.cambiar_courier(id_venta, nuevo_c, **extra)
+                    st.session_state.pop('df_seguimiento_cache', None)
+                    st.rerun()
+
+                if courier_act != 'ESERVICE':      # InDriver / otro: se marca a mano
+                    b1, b2, b3, b4 = st.columns(4)
+                    costo_real = b1.number_input("Pagado al conductor (S/)", min_value=0.0, step=1.0, key=f"cr_{pref}_{id_venta}",
+                        value=float(row['costo_real']) if pd.notna(row.get('costo_real')) else 0.0,
+                        help="Solo si el cliente nos pagó el envío y tú le pagaste al conductor. "
+                             "La diferencia con lo cobrado queda como ganancia o costo.")
+                    if b2.button("🛣️ En camino", key=f"ruta_{pref}_{id_venta}"):
+                        envios_moto.marcar(id_venta, 'en_ruta', fecha_programada=datetime.now().date())
+                        st.session_state.pop('df_seguimiento_cache', None)
+                        st.rerun()
+                    if b3.button("✅ Entregado", key=f"ent_{pref}_{id_venta}"):
+                        envios_moto.marcar(id_venta, 'entregado', costo_real=costo_real or None)
+                        st.session_state.pop('df_seguimiento_cache', None)
+                        st.rerun()
+                    if b4.button("⚠️ No entregado", key=f"noent_{pref}_{id_venta}"):
+                        envios_moto.marcar(id_venta, 'no_entregado')
+                        st.session_state.pop('df_seguimiento_cache', None)
+                        st.rerun()
+                else:
+                    st.caption("En E-service el estado lo actualiza solo el grupo (fichas y cuadre). "
+                               "La lista para mañana deja el pedido como programado y, a las 11:30 del día de salida, "
+                               "lo informado en el grupo pasa solo a «En camino».")
+
+        def cuenta_eservice():
+            try:
+                import eservice
+                saldo = eservice.saldo()
+                with engine.connect() as c:
+                    cuadres = pd.read_sql(text("""SELECT fecha_cuadre AS "Día", jsonb_array_length(filas) AS "Pedidos",
+                        resultado AS "Resultado" FROM eservice_cuadres WHERE vigente AND origen = 'imagen'
+                        ORDER BY fecha_cuadre DESC LIMIT 7"""), c)
+                    revisar = pd.read_sql(text("""SELECT dia AS "Día", cliente AS "Cliente", detalle AS "Diferencia"
+                        FROM eservice_entregas WHERE verificacion = 'revisar' AND dia >= CURRENT_DATE - 14 ORDER BY dia DESC"""), c)
+                    sin_noticias = pd.read_sql(text("""SELECT e.fecha_programada AS "Programado", cl.nombre_corto AS "Cliente"
+                        FROM envios_moto e JOIN ventas v USING (id_venta) JOIN clientes cl ON cl.id_cliente = v.id_cliente
+                        WHERE e.courier = 'ESERVICE' AND e.estado = 'programado' AND e.fecha_programada < CURRENT_DATE
+                        ORDER BY 1"""), c)
+            except Exception as e:
+                st.caption(f"Cuenta E-service no disponible: {e}")
+                return
+            with st.expander(f"📒 Cuenta E-service — saldo {'a tu favor' if saldo > 0 else 'en contra' if saldo < 0 else ''} "
+                             f"S/{abs(saldo):.2f}", expanded=False):
+                k1, k2 = st.columns(2)
+                k1.markdown("**Últimos cuadres**")
+                k1.dataframe(cuadres, hide_index=True, use_container_width=True)
+                k2.markdown("**Diferencias (14 días)**")
+                k2.dataframe(revisar, hide_index=True, use_container_width=True) if not revisar.empty else k2.caption("Sin diferencias ✅")
+                if not sin_noticias.empty:
+                    st.warning("Programados en días pasados sin ficha del motorizado:")
+                    st.dataframe(sin_noticias, hide_index=True, use_container_width=True)
+
         with tab_moto:
-            if not df_moto.empty:
-                df_moto["datos_entrega"] = df_moto.apply(formatear_entrega_moto, axis=1)
-                df_moto["resumen_venta"] = df_moto.apply(formatear_venta_resumen, axis=1)
-                df_view = df_moto.copy()
-                df_view.insert(0, "Seleccionar", False)
-
-                event_moto = st.data_editor(
-                    df_view[cols_show], key="ed_moto", 
-                    column_config={
-                        "Seleccionar": st.column_config.CheckboxColumn("👉", width="small"),
-                        "estado": st.column_config.SelectboxColumn("Estado", options=todos_los_estados, width="medium"),
-                        "fecha_seguimiento": st.column_config.DateColumn("📅 Fecha", format="DD/MM/YYYY", width="medium"),
-                        "nombre_corto": st.column_config.TextColumn("Cliente", disabled=True),
-                        "telefono": st.column_config.TextColumn("📞 Telf.", disabled=True),
-                        "resumen_venta": st.column_config.TextColumn("🧾 Venta", width="medium", disabled=True),
-                        "datos_entrega": st.column_config.TextColumn("📦 Entrega", width="large", disabled=True),
-                        "pendiente_pago": st.column_config.NumberColumn("❗ Cobrar", format="S/ %.2f"),
-                        "id_cliente": None
-                    }, hide_index=True, use_container_width=True
-                )
-                
-                c_btn1, c_btn2 = st.columns([1, 1])
-                if c_btn1.button("💾 Guardar Cambios Moto", type="primary"): 
-                    df_save = df_moto.loc[event_moto.index].copy()
-                    df_save['estado'] = event_moto['estado']
-                    df_save['fecha_seguimiento'] = event_moto['fecha_seguimiento']
-                    df_save['pendiente_pago'] = event_moto['pendiente_pago']
-                    guardar_edicion_rapida(df_save, "MOTO")
-
-                if c_btn2.button("📋 Generar Lista Ruta"):
-                    fecha_manana = (datetime.now() - timedelta(hours=5) + timedelta(days=1)).strftime("%d/%m/%Y")
-                    texto_ruta = f"*Fecha {fecha_manana}*\n----------------\n\n"
-                    count = 1
-                    df_rut = df_moto.loc[event_moto.index]
-                    for idx, row in df_rut.iterrows():
-                        monto = float(row['pendiente_pago']) if row['pendiente_pago'] else 0.0
-                        str_cobro = "Pagó todo" if monto <= 0 else f"S/ {monto:.2f}"
-                        texto_ruta += f"*Pedido {count}*\n*Recibe:* {row['nombre_receptor'] or ''}\n*Dirección:* {row['direccion_texto'] or ''}\n*Ref:* {row['referencia'] or ''}\n*Distrito:* {row['distrito'] or ''}\n*GPS:* {row['gps_link'] or ''}\n*Telf:* {row['telefono_receptor'] or ''}\n*Cobrar:* {str_cobro}\n*Observación:* {row['observacion'] or ''}\n----------------------------------\n"
-                        count += 1
-                    st.code(texto_ruta)
-
-                filas_sel = event_moto[event_moto["Seleccionar"] == True]
-                if not filas_sel.empty:
-                    row_full = df_moto.loc[filas_sel.index[0]]
-                    st.divider()
-                    with st.form("form_moto_dir"):
-                        c1, c2, c3 = st.columns(3)
-                        n_nom = c1.text_input("Recibe", row_full['nombre_receptor'])
-                        n_tel = c2.text_input("Teléfono", row_full['telefono_receptor'])
-                        n_dist = c3.text_input("Distrito", row_full['distrito'])
-                        n_dir = st.text_input("Dirección Exacta", row_full['direccion_texto'])
-                        c4, c5, c6 = st.columns(3)
-                        n_ref = c4.text_input("Referencia", row_full['referencia'])
-                        n_gps = c5.text_input("Link GPS", row_full['gps_link'])
-                        n_obs = c6.text_input("Observaciones", row_full['observacion']) 
-                        col_st, col_btn = st.columns([2, 1])
-                        idx_estado = todos_los_estados.index(row_full['estado']) if row_full['estado'] in todos_los_estados else 0
-                        nuevo_estado = col_st.selectbox("Mover a Estado:", todos_los_estados, index=idx_estado, key="est_moto_ind")
-                        if col_btn.form_submit_button("💾 Guardar Guía Moto", type="primary"):
-                            datos_form = {"nombre_receptor": n_nom, "telefono_receptor": n_tel, "distrito": n_dist, "direccion_texto": n_dir, "referencia": n_ref, "gps_link": n_gps, "observacion": n_obs, "tipo_envio": "MOTO", "nuevo_estado": nuevo_estado}
-                            guardar_datos_envio_completo(int(row_full['id_direccion']), row_full['id_cliente'], datos_form)
-            else:
-                st.caption("No hay pedidos para motorizado.")
+            sub_es, sub_ot = st.tabs([f"🛵 E-SERVICE ({len(df_moto_es)})", f"🚗 INDRIVER Y OTROS ({len(df_moto_ot)})"])
+            with sub_es:
+                cuenta_eservice()
+                tabla_moto(df_moto_es, "moto_es", True)
+            with sub_ot:
+                tabla_moto(df_moto_ot, "moto_ot", False)
 
         # >>>>>>>>>>>>>>>>>>>>>>>>> PESTAÑA AGENCIA <<<<<<<<<<<<<<<<<<<<<<<<<
         with tab_agencia:
@@ -667,6 +785,7 @@ def render_seguimiento():
                     if not filas_sel_rm.empty:
                         row_full_rm = df_ruta_moto.loc[filas_sel_rm.index[0]]
                         st.divider()
+                        panel_envio(row_full_rm, "r_moto")
                         with st.form("form_r_moto_dir"):
                             c1, c2, c3 = st.columns(3)
                             n_nom = c1.text_input("Recibe", row_full_rm['nombre_receptor'])

@@ -248,6 +248,36 @@ def poller_cambios_db():
                 st.rerun()
     except Exception: pass
 
+def _panel_envio_chat(e):
+    """Courier y estado del envío por motorizado de la última venta (se cambia por pedido)."""
+    import envios_moto
+    st.markdown(f"##### 🛵 Envío del pedido #{e.id_venta}")
+    st.caption(envios_moto.resumen_texto(e))
+    k = f"chat_envio_{e.id_venta}"
+    c1, c2, c3 = st.columns([1.2, 1.2, 1])
+    opciones = list(envios_moto.COURIERS)
+    nuevo = c1.selectbox("Courier", opciones, index=opciones.index(e.courier) if e.courier in opciones else 0,
+                         format_func=envios_moto.COURIERS.get, key=f"{k}_c")
+    extra = {}
+    if nuevo == 'ESERVICE':
+        extra['tarifa'] = c2.selectbox("Tarifa", envios_moto.TARIFAS_ESERVICE, format_func=lambda x: f"S/{x:g}",
+                                       index=1 if e.costo_servicio and float(e.costo_servicio) == 13 else 0, key=f"{k}_t")
+    else:
+        extra['envio_paga'] = c2.selectbox("Envío", ['cliente', 'incluido'], format_func=envios_moto.ENVIO_PAGA.get,
+                                           index=1 if e.envio_paga == 'incluido' else 0, key=f"{k}_p")
+    if c3.button("💾 Guardar", key=f"{k}_g"):
+        envios_moto.cambiar_courier(e.id_venta, nuevo, **extra)
+        st.rerun()
+    if e.courier != 'ESERVICE' and e.estado not in ('entregado', 'devuelto'):
+        d1, d2 = st.columns(2)
+        if d1.button("🛣️ En camino", key=f"{k}_r"):
+            envios_moto.marcar(e.id_venta, 'en_ruta')
+            st.rerun()
+        if d2.button("✅ Entregado", key=f"{k}_e"):
+            envios_moto.marcar(e.id_venta, 'entregado')
+            st.rerun()
+
+
 def render_boton_chat(row, cat, chat_actual, cambiar_chat_func):
     c_id = row['chat_id']
     c_leidos = row['no_leidos']
@@ -602,12 +632,20 @@ def render_chat():
                         """), {"id": int(info.id_cliente)}).fetchone()
                         
                         venta_info = conn.execute(text("""
-                            SELECT pendiente_pago FROM Ventas 
+                            SELECT id_venta, pendiente_pago FROM Ventas 
                             WHERE id_cliente = :id AND anulado = FALSE 
                             ORDER BY id_venta DESC LIMIT 1
                         """), {"id": int(info.id_cliente)}).fetchone()
 
                     pendiente_pago = float(venta_info.pendiente_pago) if venta_info and venta_info.pendiente_pago else 0.0
+                    # 🛵 envío por motorizado de la última venta (courier por pedido: E-service / InDriver / otro)
+                    envio_info = None
+                    if venta_info:
+                        try:
+                            import envios_moto
+                            envio_info = envios_moto.de_ventas(conn, [venta_info.id_venta]).get(venta_info.id_venta)
+                        except Exception:
+                            envio_info = None
                     
                     sub_detalles = ""
                     if dir_info:
@@ -620,6 +658,10 @@ def render_chat():
                         
                         if len(sub_detalles) > 45:
                             sub_detalles = sub_detalles[:42] + "..."
+                    if envio_info is not None and envio_info.estado not in ('entregado', 'devuelto'):
+                        import envios_moto
+                        sub_detalles = (sub_detalles + " · " if sub_detalles else "") + \
+                            f"{envios_moto.COURIERS.get(envio_info.courier, '')} {envios_moto.ESTADOS.get(envio_info.estado, '')}"
 
                     # --- CARGA OPTIMIZADA DE MENSAJES ---
                     if es_cliente:
@@ -1037,6 +1079,8 @@ def render_chat():
                                              f"**Observación / Notas:** {dir_info.observacion or ''}"
                                              f"{texto_cobro}")
                             st.markdown(texto_dir)
+                            if envio_info is not None:
+                                _panel_envio_chat(envio_info)
                         else:
                             st.caption("⚠️ Este cliente no tiene ninguna dirección activa registrada.")
                             if pendiente_pago > 0:

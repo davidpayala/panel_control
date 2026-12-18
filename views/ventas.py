@@ -23,8 +23,9 @@ except:
 
 def render_ventas():
     # Creamos 4 pestañas para integrar todo en un solo lugar
-    tab_nueva, tab_web, tab_historial, tab_facturacion, tab_reportes = st.tabs([
+    tab_nueva, tab_preventas, tab_web, tab_historial, tab_facturacion, tab_reportes = st.tabs([
         "🛒 Nueva Venta / Salida", 
+        "📝 Preventas",
         "🌐 Pedidos web",
         "📜 Historial y Anulaciones",
         "🧾 Facturación Individual",
@@ -37,6 +38,10 @@ def render_ventas():
 
     with tab_nueva:
         render_nueva_venta()
+
+    with tab_preventas:
+        from views.preventas_view import render_preventas
+        render_preventas()
 
     with tab_historial:
         render_gestion_ventas()
@@ -104,7 +109,7 @@ def render_nueva_venta():
                 
                 if not res.empty:
                     prod = res.iloc[0]
-                    if prod['stock_interno'] <= 0:
+                    if prod['stock_interno'] <= 0 and not es_preventa:
                         st.error(f"❌ Sin stock físico para el SKU: {btn_conf['sku']}")
                         return
                         
@@ -127,7 +132,7 @@ def render_nueva_venta():
                         id_ubi = int(df_ubis.iloc[0]['id_ubicacion'])
                         nombre_ubi = df_ubis.iloc[0]['nombre']
                         
-                    agregar_al_carrito(prod['sku'], nombre_full, 1, btn_conf['precio'], True, prod['stock_interno'], prod['macro_categoria'], id_ubi, nombre_ubi)
+                    agregar_al_carrito(prod['sku'], nombre_full, 1, btn_conf['precio'], True, 999 if es_preventa else prod['stock_interno'], prod['macro_categoria'], None if es_preventa else id_ubi, "" if es_preventa else nombre_ubi)
                 else:
                     st.error(f"❌ El SKU '{btn_conf['sku']}' configurado en el botón no existe en la base de datos.")
         else:
@@ -138,10 +143,16 @@ def render_nueva_venta():
     # --- INICIO DE LA VISTA ---
     col_modo, col_titulo = st.columns([1, 3])
     with col_modo:
-        modo_operacion = st.radio("Modo:", ["💰 Venta", "📉 Salida / Merma"], horizontal=True)
+        modo_operacion = st.radio("Modo:", ["💰 Venta", "📝 Preventa", "📉 Salida / Merma"], horizontal=True,
+                                  help="Preventa (proforma): no descuenta stock ni cambia nada; puede llevar productos que solo "
+                                       "tiene el proveedor. Se convierte en venta al confirmar o pagar (también sola con el Yape).")
+    es_preventa = modo_operacion == "📝 Preventa"
+    es_salida = modo_operacion == "📉 Salida / Merma"
     with col_titulo:
         if modo_operacion == "💰 Venta":
             st.subheader("🛒 Punto de Venta (Ingresos)")
+        elif es_preventa:
+            st.subheader("📝 Preventa / Proforma (no descuenta stock)")
         else:
             st.subheader("📉 Registro de Salidas (Mermas / Uso Interno)")
 
@@ -177,26 +188,33 @@ def render_nueva_venta():
                 with engine.connect() as conn:
                     # --- MEJORA 2: BÚSQUEDA AMPLIA FILTRANDO SOLO LOS QUE TIENEN STOCK (>0) ---
                     res = pd.read_sql(text("""
-                        SELECT v.sku, p.modelo, p.nombre as color, v.medida, v.stock_interno, COALESCE(pv.precio_promo, v.precio) as precio,
+                        SELECT v.sku, p.modelo, p.nombre as color, v.medida, v.stock_interno, COALESCE(v.stock_externo, 0) AS stock_externo,
+                               COALESCE(pv.precio_promo, v.precio) as precio,
                                pv.precio_promo, pv.vence as vence_promo, COALESCE(p.macro_categoria, 'Lentes') as macro_categoria
                         FROM Variantes v JOIN Productos p ON v.id_producto = p.id_producto
                         LEFT JOIN Promo_Vencimiento pv ON pv.sku = v.sku
                         WHERE (v.sku ILIKE :sku OR p.nombre ILIKE :sku OR p.modelo ILIKE :sku)
-                          AND v.stock_interno > 0
+                          AND (v.stock_interno > 0 OR (:prev AND COALESCE(v.stock_externo, 0) > 0))
+                        ORDER BY (v.stock_interno > 0) DESC
                         LIMIT 15
-                    """), conn, params={"sku": f"%{sku_input}%"})
+                    """), conn, params={"sku": f"%{sku_input}%", "prev": es_preventa})
                 
                 if not res.empty:
                     if len(res) > 1:
                         st.warning(f"Se encontraron {len(res)} coincidencias con stock:")
-                        opciones_prod = {row['sku']: f"[{row['sku']}] {row['modelo']} {row['color']} ({row['medida']}) - S/ {row['precio']}" for _, row in res.iterrows()}
+                        opciones_prod = {row['sku']: f"[{row['sku']}] {row['modelo']} {row['color']} ({row['medida']}) - S/ {row['precio']}"
+                                         + ("" if row['stock_interno'] > 0 else " · 🏭 solo proveedor") for _, row in res.iterrows()}
                         sku_seleccionado = st.selectbox("Selecciona el producto correcto:", options=list(opciones_prod.keys()), format_func=lambda x: opciones_prod[x], label_visibility="collapsed")
                         prod = res[res['sku'] == sku_seleccionado].iloc[0]
                     else:
                         prod = res.iloc[0]
                         
                     nombre_full = f"{prod['modelo']} {prod['color']} ({prod['medida']})"
-                    st.success(f"✅ Stock Físico Total: {prod['stock_interno']}")
+                    if es_preventa:
+                        prov_txt = "🏭 el proveedor lo tiene" if prod['stock_externo'] > 0 else "🏭 el proveedor no lo tiene"
+                        (st.success if prod['stock_interno'] > 0 else st.info)(f"Tienda: {prod['stock_interno']} · {prov_txt}")
+                    else:
+                        st.success(f"✅ Stock Físico Total: {prod['stock_interno']}")
                     if pd.notna(prod.get('precio_promo')):
                         st.info(f"🏷️ Promo por vencimiento ({venc.mes_anio(prod['vence_promo'])}): S/ {float(prod['precio_promo']):.2f}")
                     st.markdown(f"**{nombre_full}**")
@@ -216,7 +234,11 @@ def render_nueva_venta():
                     ubi_selec_nombre = ""
                     max_disp = prod['stock_interno']
 
-                    if df_ubis.empty and prod['stock_interno'] > 0:
+                    if es_preventa:
+                        max_disp = 999      # la preventa no toca estantes: al convertirla sale del que vence primero
+                        if prod['stock_interno'] > 0:
+                            st.caption("Lo que pase del stock de la tienda se pedirá al proveedor al convertirla en venta.")
+                    elif df_ubis.empty and prod['stock_interno'] > 0:
                         st.warning("⚠️ Este producto no ha sido distribuido en ubicaciones. Se descontará del general.")
                     elif not df_ubis.empty:
                         st.markdown("📍 **Selecciona el estante (y marca) de retiro:**")
@@ -233,13 +255,15 @@ def render_nueva_venta():
 
                     c1, c2 = st.columns(2)
                     cantidad = c1.number_input("Cant.", min_value=1, max_value=int(max_disp) if max_disp > 0 else 1, value=1)
-                    precio_sugerido = float(prod['precio']) if modo_operacion == "💰 Venta" else 0.0
-                    precio_final = c2.number_input("Precio Unit.", value=precio_sugerido, disabled=(modo_operacion != "💰 Venta"))
+                    precio_sugerido = float(prod['precio']) if not es_salida else 0.0
+                    precio_final = c2.number_input("Precio Unit.", value=precio_sugerido, disabled=es_salida)
                     
                     if st.button("➕ Agregar al Carrito", disabled=(max_disp <= 0)):
-                        agregar_al_carrito(prod['sku'], nombre_full, cantidad, precio_final, True, max_disp, prod['macro_categoria'], ubi_selec_id, ubi_selec_nombre)
+                        agregar_al_carrito(prod['sku'], nombre_full, cantidad, precio_final, True, max_disp, prod['macro_categoria'],
+                                           None if es_preventa else ubi_selec_id, "" if es_preventa else ubi_selec_nombre)
                 else:
-                    st.warning("Producto sin stock o no encontrado en inventario.")
+                    st.warning("Producto sin stock o no encontrado en inventario."
+                               + ("" if es_preventa else " Si lo tiene el proveedor, usa el modo 📝 Preventa."))
         
         else: 
             st.info("📦 Ítem Manual / Extra (Sin SKU en Base de Datos)")
@@ -248,7 +272,7 @@ def render_nueva_venta():
             
             c1, c2 = st.columns(2)
             cant_manual = c1.number_input("Cant.", min_value=1, value=1, key="cm")
-            precio_manual = c2.number_input("Precio Unit.", value=0.0, key="pm", disabled=(modo_operacion != "💰 Venta"))
+            precio_manual = c2.number_input("Precio Unit.", value=0.0, key="pm", disabled=es_salida)
             
             if st.button("➕ Agregar Ítem Manual"):
                 if desc_manual and desc_manual.strip():
@@ -262,6 +286,15 @@ def render_nueva_venta():
     # ------------------------------------------------------------------
     with col_der:
         st.caption("2. Confirmación (Puedes editar Cantidad/Precio o eliminar filas)")
+        if st.session_state.get('preventa_recien'):
+            import preventas
+            idp = st.session_state['preventa_recien']
+            st.success(f"📝 Preventa #{idp} guardada (no se tocó el stock). Está en la pestaña «📝 Preventas».")
+            st.caption("Texto para el cliente:")
+            st.code(preventas.texto_cliente(idp), language=None)
+            if st.button("Cerrar", key="cerrar_prev_recien"):
+                del st.session_state['preventa_recien']
+                st.rerun()
         
         if len(st.session_state.carrito) > 0:
             df_cart = pd.DataFrame(st.session_state.carrito)
@@ -299,7 +332,7 @@ def render_nueva_venta():
             # ==========================================================
             # MODO A: VENTA
             # ==========================================================
-            if modo_operacion == "💰 Venta":
+            if not es_salida:
                 st.markdown(f"**Subtotal Items:** S/ {suma_subtotal:.2f}")
 
                 with engine.connect() as conn:
@@ -471,6 +504,34 @@ def render_nueva_venta():
                             "dni": dni, "age": agencia, "sede": sede, "obs": obs_extra, "sd": shalom_destino_nuevo
                         }
 
+                # 🛵 Courier del pedido (por venta: el mismo cliente puede ir un día por E-service y otro por InDriver)
+                envio_moto = None
+                if tipo_envio_db == 'MOTO':
+                    import envios_moto
+                    with st.container(border=True):
+                        cc1, cc2 = st.columns([1, 2])
+                        courier_ui = cc1.radio("🛵 Courier", list(envios_moto.COURIERS.values()), key="venta_courier")
+                        courier = next(k for k, v in envios_moto.COURIERS.items() if v == courier_ui)
+                        envio_moto = {"courier": courier}
+                        if courier == 'ESERVICE':
+                            tarifa = cc2.radio("Tarifa E-service (costo nuestro)", ["S/10 (normal)", "S/13 (zona alejada)"],
+                                               horizontal=True, key="venta_tarifa_es")
+                            envio_moto["tarifa"] = 13.0 if "13" in tarifa else 10.0
+                            cc2.caption("El cliente no paga envío. El motorizado cobra lo que quede pendiente (contraentrega).")
+                        else:
+                            paga_ui = cc2.radio("¿Quién paga el envío?", ["El cliente al conductor, al llegar",
+                                                                          "El cliente nos lo pagó (va en «Costo de Envío»)"],
+                                                key="venta_envio_paga")
+                            envio_moto["envio_paga"] = 'incluido' if paga_ui.startswith("El cliente nos") else 'cliente'
+                            if envio_moto["envio_paga"] == 'incluido':
+                                envio_moto["costo_estimado"] = cc2.number_input(
+                                    "Estimado que le pagaremos al conductor (S/)", min_value=0.0, value=float(costo_envio), step=1.0,
+                                    key="venta_costo_estimado")
+                                if costo_envio <= 0:
+                                    cc2.warning("Pon arriba en «Costo de Envío» lo que el cliente pagó por el envío.")
+                            else:
+                                cc2.caption("Lo normal en InDriver: el producto se paga adelantado y el envío al conductor.")
+
                 clave_agencia = None
                 es_agencia_clave = (tipo_envio_db == 'AGENCIA')
                 
@@ -486,10 +547,16 @@ def render_nueva_venta():
                 st.markdown(f"### 💰 Total a Cobrar: S/ {total_final:.2f}")
                 
                 c_adelanto, c_restante = st.columns(2)
-                adelanto = c_adelanto.number_input("Adelanto pagado (S/):", min_value=0.0, max_value=float(total_final), value=float(total_final), step=1.0)
+                adelanto = c_adelanto.number_input("Pago para confirmar (S/):" if es_preventa else "Adelanto pagado (S/):",
+                                                   min_value=0.0, max_value=float(total_final), value=float(total_final), step=1.0,
+                                                   help=("Monto que esperas por Yape: si llega con el nombre del cliente, la preventa se "
+                                                         "convierte sola en venta." if es_preventa else None))
                 restante = total_final - adelanto
                 
-                if restante > 0:
+                if es_preventa:
+                    if restante > 0:
+                        c_restante.info(f"Al recibir: S/ {restante:.2f}")
+                elif restante > 0:
                     c_restante.error(f"⚠️ Restante por cobrar: S/ {restante:.2f}")
                 else:
                     c_restante.success("✅ Pagado en su totalidad")
@@ -498,7 +565,40 @@ def render_nueva_venta():
 
                 falta_agencia_sh = (not usar_guardada and bool(datos_nuevos) and datos_nuevos.get("tipo") == "AGENCIA"
                                     and "shalom" in str(datos_nuevos.get("age") or "").lower() and not datos_nuevos.get("sd"))
+                if es_preventa:
+                    if st.button("📝 GUARDAR PREVENTA", type="primary", use_container_width=True):
+                        if falta_agencia_sh:
+                            st.error("🏢 Elige la agencia Shalom de destino (puedes buscarla por la dirección que te dio el cliente).")
+                            st.stop()
+                        try:
+                            import preventas
+                            id_prev = preventas.crear(
+                                id_cliente, st.session_state.carrito, tipo_envio=tipo_envio_ui, tipo_envio_db=tipo_envio_db,
+                                costo_envio=costo_envio, total=total_final, pago_esperado=adelanto, nota=nota_venta,
+                                texto_direccion=texto_direccion_final,
+                                id_direccion=int(dir_data['id_direccion']) if usar_guardada else None,
+                                direccion_nueva=datos_nuevos if (not usar_guardada and datos_nuevos) else None,
+                                envio_moto=envio_moto, clave=clave_agencia)
+                            st.session_state['preventa_recien'] = id_prev
+                            st.session_state.carrito = []
+                            if 'clave_temp' in st.session_state: del st.session_state['clave_temp']
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Error al guardar la preventa: {e}")
+                    st.stop()
+
                 if st.button("✅ REGISTRAR VENTA", type="primary", use_container_width=True):
+                    with engine.connect() as conn_chk:
+                        faltan = []
+                        for it in st.session_state.carrito:
+                            if it.get('es_inventario') and it.get('sku') is not None and it['sku'] == it['sku']:
+                                disp = conn_chk.execute(text("SELECT stock_interno FROM Variantes WHERE sku=:s"), {"s": it['sku']}).scalar() or 0
+                                if int(it['cantidad']) > disp:
+                                    faltan.append(f"{it['sku']} (hay {disp}, pides {int(it['cantidad'])})")
+                    if faltan:
+                        st.error("❌ Sin stock suficiente en la tienda: " + ", ".join(faltan)
+                                 + ". Si lo vas a pedir al proveedor, guárdalo como 📝 Preventa y conviértela.")
+                        st.stop()
                     if falta_agencia_sh:
                         st.error("🏢 Elige la agencia Shalom de destino (puedes buscarla por la dirección que te dio el cliente).")
                         st.stop()
@@ -535,6 +635,9 @@ def render_nueva_venta():
                             """), {"idc": id_cliente, "tipo": tipo_envio_ui, "costo": costo_envio, "total": total_final, "nota": nota_full, "clave": clave_agencia, "pendiente": restante})
                             
                             id_venta = res_v.fetchone()[0]
+                            if envio_moto:
+                                import envios_moto
+                                envios_moto.crear(conn, id_venta, **envio_moto)
 
                             for item in st.session_state.carrito:
                                 mac_val = item.get('macro_categoria', 'Otros')
