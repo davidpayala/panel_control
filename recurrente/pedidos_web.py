@@ -213,7 +213,7 @@ def buscar_o_crear_cliente(conn, tel_db, nombre, apellido, dni, tel2):
     return idc, True
 
 
-def descontar_stock(conn, sku, cantidad, id_pedido, idc):
+def descontar_stock(conn, sku, cantidad, id_pedido, idc, origen="Venta web", usar_proveedor=True):
     """Devuelve (filas de detalle [(cantidad, es_inventario, nota, id_ubicacion, estante)], alerta o None, macro).
 
     Lo del stock interno se saca de los estantes (Stock_Ubicaciones), como en una venta del panel:
@@ -259,10 +259,10 @@ def descontar_stock(conn, sku, cantidad, id_pedido, idc):
                 INSERT INTO Movimientos (sku, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, nota, id_cliente)
                 VALUES (:s, 'VENTA', :c, :ant, :nue, :nota, :idc)"""),
                 {"s": sku, "c": c, "ant": stock + c, "nue": stock, "idc": idc,
-                 "nota": f"Venta web #{id_pedido}" + (f" ({nombre})" if nombre else "")})
+                 "nota": f"{origen} #{id_pedido}" + (f" ({nombre})" if nombre else "")})
             filas.append((c, True, "", idu, nombre))
     if falta:
-        del_prov = min(max(v.externo, 0), falta)
+        del_prov = min(max(v.externo, 0), falta) if usar_proveedor else 0
         if del_prov:
             conn.execute(text("UPDATE Variantes SET stock_externo = stock_externo - :c WHERE sku = :s"), {"c": del_prov, "s": sku})
         filas.append((falta, False, " (pedir al proveedor)", None, ""))
