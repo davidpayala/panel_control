@@ -114,7 +114,11 @@ def cliente_ml(conn, comprador):
     return idc, True
 
 
-def _es_aleatorio(sku, it):
+def _es_aleatorio(conn, sku, it):
+    """«Aleatorio» = variante con ese nombre, o SKU base de fantasía (FL002) que no existe en el panel.
+    Un SKU que sí existe (p.ej. el natural NL187) nunca es aleatorio."""
+    if sku and conn.execute(text("SELECT 1 FROM Variantes WHERE sku = :s"), {"s": sku}).scalar():
+        return False
     nombre = " ".join(a.get("value_name") or "" for a in it["item"].get("variation_attributes") or [])
     return (nombre.strip().lower() == "aleatorio") or bool(sku and re.fullmatch(r"[A-Z]{2}\d{3}", sku))
 
@@ -138,7 +142,7 @@ def registrar(o):
             cant, pu = int(it["quantity"]), float(it["unit_price"])
             color = ", ".join(a.get("value_name") or "" for a in it["item"].get("variation_attributes") or [])
             titulo = it["item"]["title"] + (f" - {color}" if color else "")
-            if _es_aleatorio(sku, it):
+            if _es_aleatorio(conn, sku, it):
                 filas, macro = [(cant, False, " (color por elegir)", None, "")], "Lentes"
                 pendientes.append(f"{sku}:{cant}:{pu}")
                 lineas.append(f"• {cant} x {titulo}\n   🎲 *Aleatorio*: elige el color")

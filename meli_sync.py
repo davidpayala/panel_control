@@ -89,7 +89,19 @@ def sincronizar(aplicar=False, renombrar=False, log=print):
     cambios = 0
     for item_id in publicaciones():
         it = meli.get(f"/items/{item_id}", include_attributes="all")
-        if it["status"] not in ("active", "paused") or not it.get("variations"):
+        if it["status"] not in ("active", "paused"):
+            continue
+        if not it.get("variations"):
+            # publicación de un solo SKU (naturales): SELLER_SKU a nivel de publicación
+            sku = _sku(it)
+            nuevo = stock_panel(cur, sku) if sku else None
+            if nuevo is None:
+                log(f"{item_id} {it['title']}: ⚠️ sin SKU del panel, se deja igual")
+            elif nuevo != it["available_quantity"]:
+                log(f"{item_id} {it['title']} ({sku}): stock {it['available_quantity']} → {nuevo}")
+                cambios += 1
+                if aplicar:
+                    meli.put(f"/items/{item_id}", {"available_quantity": nuevo})
             continue
         vars_ = it["variations"]
         skus = {v["id"]: _sku(v) for v in vars_}
