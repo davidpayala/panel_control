@@ -409,8 +409,10 @@ def procesar_foto(id_guia, foto, grupo_id, texto=None):
                   f"/ tel. {datos.get('destinatario_telefono') or '?'}")
     elif len(cands) > 1:
         motivo = "Hay varias ventas posibles: " + ", ".join(c["nombre_corto"] or str(c["id_cliente"]) for c in cands)
-    elif not (cands[0]["coincide_dni"] and cands[0]["coincide_tel"]):
-        motivo = (f"Solo coincide el {'DNI' if cands[0]['coincide_dni'] else 'teléfono'} con {cands[0]['nombre_corto']}")
+    elif not cands[0]["coincide_dni"]:
+        # el DNI basta (se toma la última venta reciente del cliente sin guía); en la guía el teléfono a veces
+        # es otro o de relleno (900000000). Solo con el teléfono no: puede ser de otra persona
+        motivo = f"Solo coincide el teléfono con {cands[0]['nombre_corto']} (el DNI de la guía es otro)"
     elif texto and re.search(r'clave', texto, re.I) and not datos.get("clave_nueva"):
         motivo = f"No entendí la clave del mensaje «{texto[:80]}» (debe ser de 4 dígitos)"
     elif texto and re.search(r'lleg|\d{1,2}\s*[/-]\s*\d{1,2}|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|ma[ñn]ana',
