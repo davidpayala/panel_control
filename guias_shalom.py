@@ -27,7 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime
+from datetime import date, datetime
 
 import requests
 from dotenv import load_dotenv
@@ -55,6 +55,13 @@ ESTADO_CONTRAENTREGA = "En camino"
 
 MSG_GUIA = ("Buenas, enviamos su guía comprobante del envío realizado el día de hoy. "
             "Su clave para recojo es {clave}.")
+# si el registro se hizo a mano en Shalom, en el pie de la foto se pone la clave nueva y la fecha que dio la agencia
+MSG_LLEGADA = ("En agencia nos indican que su pedido llegará el {fecha}, pero haremos seguimiento de su pedido "
+               "para informarle si llega antes.")
+DIAS_SEMANA = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+         "noviembre", "diciembre"]
+
 MSG_CONTRAENTREGA = (
     "*Recordatorio Importante*\n"
     "Por favor, ten en cuenta estos puntos para asegurar una entrega sin problemas:\n"
@@ -72,7 +79,14 @@ Si lo es, responde SOLO un JSON (sin texto adicional) con:
 - nro_orden: solo dígitos (en el ticket va pegado a la palabra CÓDIGO; no la incluyas).
 - codigo: el valor después de «CÓDIGO:» (letras y números, normalmente 4).
 - cobro: monto de «cobro seguro»/contraentrega si aparece; si no aparece o está cortado, null.
-- Si un dato no se lee con seguridad, pon null (no adivines)."""
+- Si un dato no se lee con seguridad, pon null (no adivines).{pie}"""
+
+PIE = """
+Además, junto a la foto escribieron este mensaje: «{texto}». Hoy es {hoy}. Si es guía, agrega al JSON (sacándolo
+del MENSAJE, no de la foto):
+ "clave_nueva": la clave de recojo de 4 dígitos que indica el mensaje, o null,
+ "fecha_llegada": "AAAA-MM-DD" la fecha en que llegará según el mensaje (si solo dice el día de la semana o el
+ número del día, la próxima fecha que corresponda desde hoy; «mañana» = hoy + 1), o null."""
 
 
 # ==========================================
@@ -98,6 +112,8 @@ def asegurar_tabla():
                 enviado TIMESTAMP
             )
         """))
+        conn.execute(text("ALTER TABLE guias_agencia ADD COLUMN IF NOT EXISTS clave_nueva TEXT"))
+        conn.execute(text("ALTER TABLE guias_agencia ADD COLUMN IF NOT EXISTS fecha_llegada DATE"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS idx_guias_agencia_estado ON guias_agencia (estado)"))
         conn.execute(text("CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT)"))
         conn.execute(text("""INSERT INTO ajustes (clave, valor) VALUES ('guias_shalom_desde', :v)
@@ -116,13 +132,17 @@ def grupo_guias(conn, nombre=NOMBRE_GRUPO):
 # ==========================================
 # Lectura de la foto (Claude Haiku)
 # ==========================================
-def leer_guia(foto_bytes):
+def fecha_es(d):
+    return f"{DIAS_SEMANA[d.weekday()]} {d.day} de {MESES[d.month - 1]}"
+
+
+def leer_guia(foto_bytes, texto=None):
     """Devuelve el dict leído de la foto. Lanza excepción si Claude falla."""
     with tempfile.TemporaryDirectory(prefix="guia_") as tmp:
         ruta = os.path.join(tmp, "guia.jpg")
         with open(ruta, "wb") as f:
             f.write(foto_bytes)
-        r = subprocess.run([CLAUDE, "-p", PROMPT.format(ruta=ruta), "--model", MODELO, "--output-format", "json",
+        r = subprocess.run([CLAUDE, "-p", PROMPT.format(ruta=ruta, pie=PIE.format(texto=texto.replace("»", "\""), hoy=f"{fecha_es(date.today())} de {date.today().year}") if texto else ""), "--model", MODELO, "--output-format", "json",
                             "--tools", "Read", "--allowedTools", "Read"],
                            capture_output=True, text=True, timeout=180, cwd=tmp)
     if r.returncode != 0:
@@ -140,6 +160,14 @@ def leer_guia(foto_bytes):
         datos["destinatario_dni"] = re.sub(r'\D', '', str(datos.get("destinatario_dni") or "")) or None
         tel = re.sub(r'\D', '', str(datos.get("destinatario_telefono") or ""))
         datos["destinatario_telefono"] = tel[-9:] if len(tel) >= 9 else None
+        # lo del mensaje se valida contra el texto: la clave debe estar escrita tal cual y la fecha ser próxima
+        clave = re.sub(r'\D', '', str(datos.get("clave_nueva") or ""))
+        datos["clave_nueva"] = clave if texto and len(clave) == 4 and re.search(rf'(?<!\d){clave}(?!\d)', texto) else None
+        try:
+            f = date.fromisoformat(str(datos.get("fecha_llegada") or "")[:10])
+            datos["fecha_llegada"] = f.isoformat() if texto and 0 <= (f - date.today()).days <= 30 else None
+        except ValueError:
+            datos["fecha_llegada"] = None
     return datos
 
 
@@ -249,6 +277,12 @@ def enviar_guia(id_guia, id_venta=None):
         foto = conn.execute(text("SELECT archivo_data FROM mensajes_grupo WHERE id_mensaje = :m"),
                             {"m": g["id_mensaje_grupo"]}).scalar()
         destino, linea = destino_cliente(conn, v["id_cliente"])
+    if g["clave_nueva"] and g["clave_nueva"] != v["clave_seguridad"]:
+        # clave puesta a mano en Shalom: queda como la clave de la venta
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE ventas SET clave_seguridad = :c WHERE id_venta = :v"),
+                         {"c": g["clave_nueva"], "v": v["id_venta"]})
+        v = {**v, "clave_seguridad": g["clave_nueva"]}
     if not v["clave_seguridad"]:
         raise RuntimeError("la venta no tiene clave de recojo")
     chat_id = chat_id_waha(destino)
@@ -256,6 +290,8 @@ def enviar_guia(id_guia, id_venta=None):
         raise RuntimeError("el cliente no tiene teléfono ni LID de WhatsApp")
 
     texto = MSG_GUIA.format(clave=v["clave_seguridad"])
+    if g["fecha_llegada"]:
+        texto += "\n" + MSG_LLEGADA.format(fecha=fecha_es(g["fecha_llegada"]))
     _post("sendImage", {"session": linea, "chatId": chat_id, "caption": texto,
                         "file": {"mimetype": "image/jpeg", "filename": f"guia_{g['nro_orden'] or id_guia}.jpg",
                                  "data": base64.b64encode(bytes(foto)).decode()}})
@@ -288,7 +324,9 @@ def enviar_guia(id_guia, id_venta=None):
         conn.execute(text("UPDATE sync_estado SET version = version + 1 WHERE id = 1"))
     cobro = f" · contraentrega S/{_monto(pendiente)}" if pendiente > 0 else " · pagado"
     return (f"✅ Guía {g['nro_orden']} (código {g['codigo']}) enviada a {v['nombre_corto']} "
-            f"por {'KM' if linea == 'principal' else 'LENTES'} · clave {v['clave_seguridad']}{cobro}. "
+            f"por {'KM' if linea == 'principal' else 'LENTES'} · clave {v['clave_seguridad']}"
+            f"{' (nueva)' if g['clave_nueva'] else ''}{cobro}"
+            f"{' · llega el ' + fecha_es(g['fecha_llegada']) if g['fecha_llegada'] else ''}. "
             f"Falta pagar el envío en Shalom"
             + (f" (S/{float(reg.monto_envio):.2f})." if reg is not None and reg.monto_envio is not None else "."))
 
@@ -310,11 +348,14 @@ def avisar_grupo(conn_grupo_id, texto):
 # ==========================================
 # Proceso principal
 # ==========================================
-def procesar_foto(id_guia, foto, grupo_id):
+def procesar_foto(id_guia, foto, grupo_id, texto=None):
+    texto = (texto or "").strip()
+    if texto.startswith(("📷", "🎥", "🎵", "📄", "🖼")):
+        texto = ""
     with engine.begin() as conn:
         conn.execute(text("UPDATE guias_agencia SET intentos = intentos + 1 WHERE id = :i"), {"i": id_guia})
     try:
-        datos = leer_guia(bytes(foto))
+        datos = leer_guia(bytes(foto), texto or None)
     except Exception as e:
         with engine.begin() as conn:
             intentos = conn.execute(text("""UPDATE guias_agencia SET motivo = :m,
@@ -332,8 +373,10 @@ def procesar_foto(id_guia, foto, grupo_id):
     with engine.begin() as conn:
         repetida = nro and conn.execute(text("SELECT 1 FROM guias_agencia WHERE nro_orden = :n AND id <> :i"),
                                         {"n": nro, "i": id_guia}).scalar()
-        conn.execute(text("UPDATE guias_agencia SET datos = :d, nro_orden = :n, codigo = :c WHERE id = :i"),
-                     {"d": json.dumps(datos, ensure_ascii=False), "n": nro, "c": codigo, "i": id_guia})
+        conn.execute(text("""UPDATE guias_agencia SET datos = :d, nro_orden = :n, codigo = :c, clave_nueva = :k,
+                                 fecha_llegada = :f WHERE id = :i"""),
+                     {"d": json.dumps(datos, ensure_ascii=False), "n": nro, "c": codigo, "k": datos.get("clave_nueva"),
+                      "f": datos.get("fecha_llegada"), "i": id_guia})
         if repetida:
             conn.execute(text("UPDATE guias_agencia SET estado = 'duplicada' WHERE id = :i"), {"i": id_guia})
             return
@@ -368,7 +411,12 @@ def procesar_foto(id_guia, foto, grupo_id):
         motivo = "Hay varias ventas posibles: " + ", ".join(c["nombre_corto"] or str(c["id_cliente"]) for c in cands)
     elif not (cands[0]["coincide_dni"] and cands[0]["coincide_tel"]):
         motivo = (f"Solo coincide el {'DNI' if cands[0]['coincide_dni'] else 'teléfono'} con {cands[0]['nombre_corto']}")
-    elif not cands[0]["clave_seguridad"]:
+    elif texto and re.search(r'clave', texto, re.I) and not datos.get("clave_nueva"):
+        motivo = f"No entendí la clave del mensaje «{texto[:80]}» (debe ser de 4 dígitos)"
+    elif texto and re.search(r'lleg|\d{1,2}\s*[/-]\s*\d{1,2}|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|ma[ñn]ana',
+                             texto, re.I) and not datos.get("fecha_llegada"):
+        motivo = f"No entendí la fecha de llegada del mensaje «{texto[:80]}»"
+    elif not cands[0]["clave_seguridad"] and not datos.get("clave_nueva"):
         motivo = f"La venta de {cands[0]['nombre_corto']} no tiene clave de recojo"
     else:
         cobro_guia = datos.get("cobro")
@@ -417,12 +465,12 @@ def procesar():
             ON CONFLICT (id_mensaje_grupo) DO NOTHING
         """), {"gs": ids_fotos, "desde": desde})
         pendientes = conn.execute(text("""
-            SELECT g.id, m.archivo_data FROM guias_agencia g JOIN mensajes_grupo m ON m.id_mensaje = g.id_mensaje_grupo
+            SELECT g.id, m.archivo_data, m.contenido FROM guias_agencia g JOIN mensajes_grupo m ON m.id_mensaje = g.id_mensaje_grupo
             WHERE g.estado = 'pendiente' ORDER BY g.id
         """)).fetchall()
-    for id_guia, foto in pendientes:
+    for id_guia, foto, texto in pendientes:
         print(f"[guias] {datetime.now():%H:%M:%S} procesando foto {id_guia}")
-        procesar_foto(id_guia, foto, grupo_id)
+        procesar_foto(id_guia, foto, grupo_id, texto)
 
 
 if __name__ == "__main__":

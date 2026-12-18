@@ -45,13 +45,15 @@ SIN_TEXTO = ("📷 Archivo Multimedia", "🎥", "🎵", "📄", "🖼")
 AGENTES = {
     "Seguimiento shalom": {
         "herramienta": "./shalom_cli.py",
+        "fotos_del_proceso": True,     # foto de guía + texto (clave nueva, fecha de llegada) → guias_shalom.py
         "objetivo": (
             "Envíos por agencia Shalom de KM Lentes: guías (fotos de la guía que se suben al grupo; se leen solas y se "
             "envían al cliente con su clave), registro de envíos en Shalom PRO, rastreo (en destino / entregado), "
             "pago del flete en Shalom, códigos/N° de orden y agencias de destino de los clientes."),
         "notas": (
             "- Las fotos de guías las procesa otro proceso cada minuto: si alguien sube una foto, no hagas nada con ella; "
-            "el resultado (enviada o «por revisar» con el motivo) aparece en el grupo.\n"
+            "el resultado (enviada o «por revisar» con el motivo) aparece en el grupo. El texto que va junto a la foto "
+            "(clave nueva y fecha de llegada cuando el registro se hizo a mano) también lo usa ese proceso.\n"
             "- «enviar-guia» le escribe al cliente (foto + clave + recordatorio): úsalo solo si te lo piden y estás "
             "seguro de la venta; si hay varias posibles, pregunta.\n"
             "- «registrar» crea el envío en Shalom de verdad (1 min aprox., y luego el aviso llega solo al grupo). "
@@ -104,13 +106,22 @@ AGENTES = {
             "clientes se responden en Meta Business Suite; cambios de cómo se publica o se arma el video los ve David con "
             "Claude Code (anótalo en tu respuesta)."),
     },
-    "Pedidos web": {
+    "Pedidos": {                      # antes «Pedidos web» (renombrado el 17-dic)
         "id": "120363434927950608@g.us",
         "herramienta": "./pedidos_cli.py",
         "objetivo": (
-            "Pedidos de la tienda web kmlentes.pe: su registro automático en el panel, la confirmación del cliente por "
-            "WhatsApp, las alertas de stock del pedido, los datos para el courier y la lista de clientes con adelanto."),
+            "Pedidos de KM Lentes: los de la tienda web kmlentes.pe (registro automático en el panel, confirmación del "
+            "cliente por WhatsApp, alertas de stock, datos para el courier, lista de clientes con adelanto) y las ventas que "
+            "se registran solas con un pago Yape (preventas convertidas, adelantos y pagos completos aplicados, pagos de "
+            "clientes que aún no tienen venta)."),
         "notas": (
+            "- Avisos 💜/📸 = ventas o pagos que se registraron solos con un Yape (ya están hechos). «Falta elaborar la venta» = "
+            "el cliente pagó y no hay venta ni preventa: se hace en el panel.\n"
+            "- «preventas» muestra las preventas abiertas; «ventas-auto» lo que se registró solo con Yape en los últimos días.\n"
+            "- Avisos «🛒 Pedido #N» con «Mensaje para el cliente» esperan aprobación. Si el usuario responde «conforme» / «ok, "
+            "envía» / «dale», usa «aprobar N» (el #N está en el mensaje citado; si no cita y hay varios en «por-aprobar», "
+            "pregunta cuál). «descarta», «no lo envíes», «lo veo yo» → «descartar N». Si pide cambiar el mensaje o el pedido, "
+            "no lo apruebes: dile que lo corrija en el panel o que lo atienda en el chat y descártalo si lo pide.\n"
             "- Los pedidos se registran solos cada 5 min; desde aquí no se crean, anulan ni editan ventas (eso en el panel).\n"
             "- «confirmar» solo si el usuario dice que el cliente confirmó (por llamada u otro medio); muestra los datos para "
             "el courier que devuelve.\n"
@@ -140,7 +151,13 @@ AGENTES = {
             "- «siempre ignora a X» / «X nunca es del negocio» → «ignorar-siempre» con el nombre tal como lo muestra Yape "
             "(sus Yapes ya no se avisan).\n"
             "- Si no te dicen el #id y hay varios pendientes, pregunta cuál.\n"
-            "- Para investigar usa clientes, ventas, chats, pedidos-web y eservice."),
+            "- Preventas (proformas): si llega su pago con el nombre del cliente se convierten solas. Si el aviso dice «Posible» "
+            "con una preventa y el usuario responde «conviértela»/«sí», usa «convertir-preventa ID_YAPE ID_PREVENTA» (ya descuenta "
+            "el Yape del saldo: no uses «cobrar» después). Si dice qué hay que pedir al proveedor, repítelo en tu respuesta.\n"
+            "- Avisos 📸 = captura de Yape que mandó un cliente, ya cotejada (monto y código) con el Yape recibido: ya se convirtió "
+            "la preventa o se descontó el saldo según dice el aviso. Si dice «parece que ya lo registraste» y responden «descuéntalo», "
+            "usa «cobrar». Si dice «falta elaborar la venta», la venta se hace en el panel (no desde aquí).\n"
+            "- Para investigar usa clientes, ventas, preventas, chats, pedidos-web y eservice."),
     },
     "SUNAT": {
         "herramienta": "./sunat_cli.py",
@@ -374,7 +391,8 @@ def atender(nombre, cfg):
     humanos = [m for m in nuevos if not es_nuestro(m)]
     # todo mensaje nuevo (también los avisos que manda KM) queda leído en las dos líneas
     marcar_leido(gid, [m["id_mensaje"] for m in nuevos])
-    con_texto = [m for m in humanos if tiene_texto(m)]
+    # en grupos cuyas fotos procesa otro proceso (guías Shalom), el texto que va con la foto es para ese proceso
+    con_texto = [m for m in humanos if tiene_texto(m) and not (cfg.get("fotos_del_proceso") and m["archivo_data"])]
     # se marca como atendido antes de llamar a Claude: si falla, no se repite en bucle cada minuto
     with engine.begin() as c:
         c.execute(text("UPDATE agente_grupos SET ultimo_id = :u, actualizado = NOW() WHERE grupo_id = :g"),
