@@ -13,3 +13,4 @@ datos-gows/
 *.log
 docker-compose.yaml
 respaldos_web/
+documentos/
