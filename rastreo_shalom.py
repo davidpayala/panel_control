@@ -1,7 +1,7 @@
 """
 rastreo_shalom.py — Sigue los envíos Shalom en shalom.com.pe/rastrea (N° de orden + código).
 
-Lunes a sábado a las 8 am y 5 pm (Shalom no atiende los domingos):
+Todos los días a las 8 am y 5 pm (algunas agencias atienden los domingos):
   · En origen / En tránsito → solo se anota.
   · En destino  → se avisa al cliente por WhatsApp que ya puede recogerlo (agencia, dirección, clave,
                   y, solo si es contraentrega, el monto y el plazo de 4 días). Una sola vez.
