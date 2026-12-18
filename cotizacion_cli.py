@@ -331,9 +331,36 @@ def saludo():
     return "Buenos días" if h < 12 else "Buenas tardes" if h < 19 else "Buenas noches"
 
 
+MARCAS_PANEL = ("♦️", "♦", "🌟", "🤖")          # marcas de perfil del panel: no son parte del nombre
+NO_ES_NOMBRE = {"cliente", "nuevo", "nueva", "sin", "nombre", "km", "lentes", "lente", "mayor", "x", "tienda", "store",
+                "shop", "boutique", "bazar", "ventas", "venta", "importaciones", "importadora", "distribuidora", "cosplay",
+                "sra", "sr", "srta", "señora", "señor", "señorita", "mamá", "mama", "amor", "bebe", "bebé", "hola",
+                "empresa", "negocio", "whatsapp", "sync", "prueba", "test", "admin", "usuario", "spa", "salon", "salón", "estetica", "estética", "optica", "óptica", "sac", "eirl"}
+
+
+def nombre_para_saludo(cliente):
+    """Primer nombre si lo registrado parece un nombre real; si no, "" (se saluda sin nombre).
+    Debe tener al menos nombre y apellido, solo letras (sin emojis, números ni símbolos) y ninguna palabra de
+    negocio/apodo («Cliente Nuevo», «✨ X Mayor», «Km Lentes», «ERI 🤜🏻», «Dan»)."""
+    t = (cliente or "").strip()
+    for m in MARCAS_PANEL:
+        t = t.replace(m, " ")
+    palabras = t.split()
+    if len(palabras) < 2:
+        return ""
+    if not all(re.fullmatch(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'\-]+", p) for p in palabras):
+        return ""
+    if any(p.lower().strip("'-") in NO_ES_NOMBRE for p in palabras):
+        return ""
+    primero = palabras[0]
+    if len(primero) < 3:
+        return ""
+    return primero[0].upper() + primero[1:].lower()
+
+
 def mensaje_cliente(cliente, destino, grupos, precios_mayor, envio_gratis=True, preguntas=()):
     """Mensaje para reenviar al cliente junto con el PDF (plantilla aprobada por David el 17-dic)."""
-    nombre = (cliente or "").split()[0] if cliente else ""
+    nombre = nombre_para_saludo(cliente)
     pares = sum(grupos.values())
     lineas = [f"{saludo()}{', ' + nombre if nombre else ''} 😊", "",
               "Le enviamos la cotización de su pedido por mayor (PDF adjunto):",
