@@ -401,6 +401,10 @@ def candidatos_dni(v):
         dni2 = re.sub(r"\D", "", str(d["dni_receptor"] or ""))
         if len(dni2) == 8 and dni2 not in [x[0] for x in out]:
             out.append((dni2, [nombre_cli, d["nombre_receptor"] or ""]))
+        elif len(dni2) == 8 and d["nombre_receptor"]:
+            # mismo DNI en la ficha y en los datos de envío, pero el cliente es otra persona (ej. compra el hermano
+            # y recibe ella): el DNI vale si coincide con el nombre de quien recibe
+            out[0][1].append(d["nombre_receptor"])
     return out
 
 
