@@ -374,14 +374,52 @@ def tipo_producto(v):
     return re.sub(r"(\d)\s*(ml|mL|ML|gr|g|mg|oz)\b", lambda m: f"{m.group(1)} {m.group(2).lower()}", t)   # 60ml → 60 ml
 
 
+def clase_general(v):
+    """Lentes / Accesorios / Pelucas… para los subtítulos combinados."""
+    if (v.get("categoria") or "").lower().startswith("estilo"):
+        return "lentes"
+    cat = (v.get("categoria") or "").strip().lower()
+    return cat if cat.startswith("accesorio") else (cat or "otros productos")
+
+
+def subtitulo_combinado(tipos, items):
+    """Subtítulo de un bloque con varios tipos al mismo precio: «Lentes sin medida y accesorios».
+    Si todos son el mismo producto en distintos colores (Lavador de lentes Verde/Rosado), va el producto."""
+    del_bloque = [v for v, _ in items if tipo_producto(v) in tipos]
+    modelos = {(v.get("modelo") or "").strip() for v in del_bloque}
+    if len(modelos) == 1 and all(clase_general(v) != "lentes" for v in del_bloque) and next(iter(modelos)):
+        return next(iter(modelos))
+    clases = []
+    for v, _ in items:
+        if tipo_producto(v) in tipos:
+            c = clase_general(v)
+            if c == "lentes":
+                lentes = [t for t in tipos if t.startswith("Lentes")]
+                c = "lentes" + (" sin medida" if all("sin medida" in t for t in lentes)
+                                else " con medida" if all("con medida" in t for t in lentes) else "")
+            if c not in clases:
+                clases.append(c)
+    clases.sort(key=lambda c: not c.startswith("lentes"))
+    texto = clases[0] if len(clases) == 1 else ", ".join(clases[:-1]) + " y " + clases[-1]
+    return texto[0].upper() + texto[1:]
+
+
 def mensaje_cliente(cliente, destino, items, precios_mayor, envio_gratis=True, preguntas=()):
     """Mensaje para reenviar al cliente junto con el PDF (plantilla aprobada por David el 17-dic; formato por tipo de
     producto con subtítulo en negrita el 19-dic, porque con varios tipos el cliente no lo entendía)."""
     nombre = nombre_para_saludo(cliente)
-    bloques = {}                     # subtítulo → {precio base: cantidad}  (lentes primero, luego en orden de aparición)
-    for v, cant in sorted(items, key=lambda it: not tipo_producto(it[0]).startswith("Lentes")):
-        b = bloques.setdefault(tipo_producto(v), {})
-        b[precio_base(v)] = b.get(precio_base(v), 0) + cant
+    # por precio base: qué tipos de producto lo comparten. Si son varios, comparten precio por mayor y van en un solo
+    # bloque con subtítulo combinado («Lentes sin medida y accesorios»), pedido del usuario 19-dic
+    por_precio = {}
+    for v, cant in items:
+        d = por_precio.setdefault(precio_base(v), {})
+        d[tipo_producto(v)] = d.get(tipo_producto(v), 0) + cant
+    bloques = {}                     # subtítulo → {precio base: cantidad}
+    for pb, tipos in por_precio.items():
+        titulo = next(iter(tipos)) if len(tipos) == 1 else subtitulo_combinado(tipos, items)
+        b = bloques.setdefault(titulo, {})
+        b[pb] = b.get(pb, 0) + sum(tipos.values())
+    bloques = dict(sorted(bloques.items(), key=lambda kv: not kv[0].startswith("Lentes")))   # lentes primero
     lineas = [f"{saludo()}{', ' + nombre if nombre else ''} 😊", "",
               "Le enviamos la cotización de su pedido por mayor (PDF adjunto):"]
     total, falta = 0.0, False
