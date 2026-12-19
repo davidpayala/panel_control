@@ -363,24 +363,41 @@ def nombre_para_saludo(cliente):
     return primero[0].upper() + primero[1:].lower()
 
 
-def mensaje_cliente(cliente, destino, grupos, precios_mayor, envio_gratis=True, preguntas=()):
-    """Mensaje para reenviar al cliente junto con el PDF (plantilla aprobada por David el 17-dic)."""
+def tipo_producto(v):
+    """Subtítulo del mensaje al cliente: los lentes van juntos («Lentes de contacto sin/con medida»); lo demás por
+    producto («Solución Multimax 60ml»)."""
+    if (v.get("categoria") or "").lower().startswith("estilo"):
+        med = str(v.get("medida") or "0").replace("+", "").strip()
+        sin = med in ("", "0", "0.0", "0.00", "-0.00") or v["sku"].endswith("-0000")
+        return "Lentes de contacto sin medida" if sin else "Lentes de contacto con medida"
+    t = " ".join(x for x in [v.get("modelo"), v.get("nombre")] if x).strip() or v["descripcion"]
+    return re.sub(r"(\d)\s*(ml|mL|ML|gr|g|mg|oz)\b", lambda m: f"{m.group(1)} {m.group(2).lower()}", t)   # 60ml → 60 ml
+
+
+def mensaje_cliente(cliente, destino, items, precios_mayor, envio_gratis=True, preguntas=()):
+    """Mensaje para reenviar al cliente junto con el PDF (plantilla aprobada por David el 17-dic; formato por tipo de
+    producto con subtítulo en negrita el 19-dic, porque con varios tipos el cliente no lo entendía)."""
     nombre = nombre_para_saludo(cliente)
-    pares = sum(grupos.values())
+    bloques = {}                     # subtítulo → {precio base: cantidad}  (lentes primero, luego en orden de aparición)
+    for v, cant in sorted(items, key=lambda it: not tipo_producto(it[0]).startswith("Lentes")):
+        b = bloques.setdefault(tipo_producto(v), {})
+        b[precio_base(v)] = b.get(precio_base(v), 0) + cant
     lineas = [f"{saludo()}{', ' + nombre if nombre else ''} 😊", "",
-              "Le enviamos la cotización de su pedido por mayor (PDF adjunto):",
-              f"• {pares} {'par' if pares == 1 else 'pares'} de lentes de contacto *sin medida*"]
+              "Le enviamos la cotización de su pedido por mayor (PDF adjunto):"]
     total, falta = 0.0, False
-    for pb in sorted(grupos, reverse=True):
-        pm = precios_mayor.get(pb)
-        if pm is None:
-            falta = True
-            continue
-        total += grupos[pb] * pm
-        lineas.append(f"• {grupos[pb]} × S/ {pm:.2f} c/u (precio regular S/ {pb:.2f})")
-    lineas.append(f"• *Total: S/ {total:,.2f}*" + (" (falta precio por mayor)" if falta else ""))
+    for titulo, precios in bloques.items():
+        lineas.append(f"*{titulo}*")
+        for pb in sorted(precios, reverse=True):
+            cant, pm = precios[pb], precios_mayor.get(pb)
+            if pm is None:
+                falta = True
+                lineas.append(f"* {cant} × (precio por confirmar) (precio regular S/ {pb:.2f})")
+                continue
+            total += cant * pm
+            lineas.append(f"* {cant} × S/ {pm:.2f} c/u (precio regular S/ {pb:.2f})")
+    lineas.append(f"* Total: S/ {total:,.2f}" + (" (falta precio por mayor)" if falta else ""))
     if destino:
-        lineas.append(f"• Envío a {destino}: " + ("*gratis*, lo asumimos nosotros 🚚" if envio_gratis
+        lineas.append(f"* Envío a {destino}: " + ("*gratis*, lo asumimos nosotros 🚚" if envio_gratis
                                                     else "el flete se paga al recoger en la agencia"))
     lineas += ["", "Para envíos por agencia trabajamos con *pago adelantado*. Una vez confirmado el pago, despachamos "
                "su pedido *al día siguiente* y le enviamos la guía/clave para que lo recoja.",
@@ -555,10 +572,10 @@ def cmd_enviar_excel(a):
         f.write(pdf)
     print(f"PDF: {os.path.join(CARPETA_FOTOS, nombre_pdf)}")
     if a.no_enviar or os.getenv("COTIZACION_PRUEBA"):
-        print("MENSAJE PARA EL CLIENTE:\n" + mensaje_cliente(a.cliente, a.destino, grupos, precios_mayor,
+        print("MENSAJE PARA EL CLIENTE:\n" + mensaje_cliente(a.cliente, a.destino, items, precios_mayor,
                                                              not a.envio_cliente, a.pregunta or []))
         return
-    msg = mensaje_cliente(a.cliente, a.destino, grupos, precios_mayor, not a.envio_cliente, a.pregunta or [])
+    msg = mensaje_cliente(a.cliente, a.destino, items, precios_mayor, not a.envio_cliente, a.pregunta or [])
     nro = guardar_cotizacion(a.cliente, a.telefono, nombre_pdf, pdf, msg, total, pares, bool(faltan))
     print(f"COTIZACIÓN #{nro}")
     enviar_archivo_grupo(datos, nombre, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
