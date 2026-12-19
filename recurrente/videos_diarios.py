@@ -113,7 +113,7 @@ def alertar_panel(mensaje):
 
 
 SQL_CANDIDATOS = """
-SELECT var.sku, COALESCE(NULLIF(TRIM(var.nombre_variante), ''), NULLIF(TRIM(p.color_principal), ''), '') AS color,
+SELECT var.sku, COALESCE(NULLIF(TRIM(p.nombre), ''), NULLIF(TRIM(var.nombre_variante), ''), NULLIF(TRIM(p.color_principal), ''), '') AS color,
        COALESCE(NULLIF(TRIM(p.marca), ''), '') AS marca, COALESCE(NULLIF(TRIM(p.modelo), ''), '') AS modelo,
        p.categoria, COALESCE(var.stock_interno, 0) AS st_int, COALESCE(var.stock_externo, 0) AS st_ext,
        COALESCE(NULLIF(var.precio_rebajado, 0), var.precio) AS precio,

@@ -1338,7 +1338,8 @@ def obtener_historial_compras(telefono):
             COALESCE(prod.categoria, 'Otros') AS "Categoría",
             d.cantidad AS "Cant.", 
             COALESCE(
-                (prod.nombre || ' - ' || var.nombre_variante), 
+                CASE WHEN prod.categoria ILIKE 'Estilo%' THEN NULLIF(TRIM(CONCAT_WS(' ', prod.modelo, prod.nombre)), '')
+                     ELSE (prod.nombre || ' - ' || var.nombre_variante) END, 
                 d.descripcion, 
                 d.sku, 
                 'Artículo sin registrar'

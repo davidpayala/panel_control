@@ -469,6 +469,10 @@ def render_catalogo():
                                             "ubuy": new_url_buy, "utienda": new_url_tienda.strip() if new_url_tienda.strip() else None, 
                                             "idp": int(curr['id_producto'])
                                         })
+                                        if str(new_cat or "").lower().startswith("estilo") and str(new_nombre_prod or "").strip():
+                                            # lentes: un producto = un color; nombre_variante sigue a productos.nombre (19-dic)
+                                            conn.execute(text("UPDATE Variantes SET nombre_variante = :n WHERE id_producto = :idp"),
+                                                         {"n": str(new_nombre_prod).strip(), "idp": int(curr['id_producto'])})
                                         if new_contorno and new_contorno != cont_act:
                                             conn.execute(text("""
                                                 UPDATE Productos SET detalles_tecnicos = COALESCE(detalles_tecnicos, '{}'::jsonb)

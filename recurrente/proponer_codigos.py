@@ -104,7 +104,7 @@ def main():
 
     with engine.connect() as c:
         variantes = c.execute(text("""
-            SELECT v.sku, p.marca, p.modelo, v.nombre_variante
+            SELECT v.sku, p.marca, p.modelo, COALESCE(NULLIF(TRIM(p.nombre), ''), v.nombre_variante) AS nombre_variante
             FROM Variantes v JOIN productos p USING (id_producto)""")).fetchall()
         sin = c.execute(text("""
             SELECT tipo, codigo, modelo, color, estado FROM proveedor_no_mapeados

@@ -167,7 +167,8 @@ WITH lineas AS (
             ELSE 'Lentes'
         END AS macro,
         COALESCE(prod.categoria, 'Otros') AS categoria,
-        COALESCE(prod.nombre || ' - ' || var.nombre_variante, d.descripcion, d.sku, 'Sin nombre') AS producto
+        COALESCE(CASE WHEN prod.categoria ILIKE 'Estilo%' THEN NULLIF(TRIM(CONCAT_WS(' ', prod.modelo, prod.nombre)), '')
+                      ELSE prod.nombre || ' - ' || var.nombre_variante END, d.descripcion, d.sku, 'Sin nombre') AS producto
     FROM ventas v
     JOIN detalleventa d ON d.id_venta = v.id_venta
     LEFT JOIN variantes var ON var.sku = d.sku
@@ -719,7 +720,8 @@ def analizar_stock(conn, f):
         FROM lineas WHERE sku IS NOT NULL GROUP BY sku
     )
     SELECT var.sku,
-           COALESCE(NULLIF(TRIM(CONCAT_WS(' ', prod.marca, prod.modelo, prod.nombre, var.nombre_variante)), ''), var.sku) AS producto,
+           COALESCE(NULLIF(TRIM(CONCAT_WS(' ', prod.marca, prod.modelo, prod.nombre,
+                                          CASE WHEN prod.categoria ILIKE 'Estilo%' THEN NULL ELSE var.nombre_variante END)), ''), var.sku) AS producto,
            CASE WHEN prod.macro_categoria ILIKE 'peluca%' OR var.sku ILIKE 'WB-%' OR var.sku ILIKE 'WIG-%'
                 THEN 'Pelucas' ELSE 'Lentes' END AS macro,
            COALESCE(prod.categoria, 'Otros') AS categoria,
