@@ -395,6 +395,24 @@ def revisar_pagos(simular=False):
         """)).mappings().fetchall()]
     if not lista:
         return
+    pendientes, sin_confirmar = [], False
+    for intento in range(3):      # el navegador a veces se cae (servidor inestable): se reintenta
+        try:
+            pendientes = _consultar_pagos(lista)
+            break
+        except Exception as e:
+            print(f"[rastreo] intento {intento + 1} de revisar pagos falló: {type(e).__name__}: {str(e)[:200]}")
+            time.sleep(30)
+    else:
+        # no se pudo entrar a Shalom: se avisa igual con lo último que se sabe (lo no pagado)
+        sin_confirmar = True
+        pendientes = [(r, None, None) for r in lista]
+    _avisar_pagos(pendientes, simular, sin_confirmar)
+
+
+def _consultar_pagos(lista):
+    if os.path.isdir(LIBS_EXTRA) and LIBS_EXTRA not in os.environ.get("LD_LIBRARY_PATH", ""):
+        os.environ["LD_LIBRARY_PATH"] = LIBS_EXTRA + (":" + os.environ["LD_LIBRARY_PATH"] if os.environ.get("LD_LIBRARY_PATH") else "")
     from playwright.sync_api import sync_playwright
     pendientes = []
     with sync_playwright() as pw:
@@ -417,6 +435,10 @@ def revisar_pagos(simular=False):
                 time.sleep(3)
         finally:
             rz.cerrar()
+    return pendientes
+
+
+def _avisar_pagos(pendientes, simular=False, sin_confirmar=False):
     if not pendientes:
         return
     lineas = []
@@ -428,6 +450,10 @@ def revisar_pagos(simular=False):
     aviso = (f"⚠️💳 Envíos Shalom SIN PAGAR ({len(pendientes)}" + (f" · total S/ {total:.2f}" if total else "") + "):\n"
              + "\n".join(lineas) + "\n\nPágalos en shalom.com.pe/pagalo (N° de orden + código). Este aviso se repite "
              "en cada revisión (8 am y 5 pm) hasta que estén pagados.")
+    if sin_confirmar:
+        aviso = aviso.replace("SIN PAGAR (", "posiblemente SIN PAGAR (", 1) + (
+            "\n\n⚠️ Ahora no pude entrar a Shalom para confirmarlo (falló el navegador); es lo último que sé. "
+            "Si ya pagaste alguno, se quitará en la próxima revisión.")
     print(aviso)
     if simular:
         return
