@@ -18,6 +18,11 @@ y no escribe a clientes. Lo único que publica es el Excel en el grupo de cotiza
             # Imprime las líneas «* Xu Nombre proveedor» de lo que hay que pedir (Nombre Proveedor de Compras o,
             # si está vacío, «Producto - SKU») y las de lo que no tiene nadie. Al final manda aparte al grupo el
             # mensaje para reenviar al cliente (saludo, pares, precio, total, envío, pago adelantado, Yape, datos).
+            # Queda guardada con número (#N) para mandarla al cliente después.
+    ./cotizacion_cli.py cotizaciones [--telefono T]   # cotizaciones guardadas y si ya se enviaron al cliente
+    ./cotizacion_cli.py enviar-cliente N --autorizado "texto de David" [--reenviar]
+            # manda el PDF y el mensaje de la cotización #N al WhatsApp del cliente (por la línea donde conversa).
+            # SOLO cuando David dice explícitamente en el grupo que está conforme / que se la mande.
             # Columnas A–E = lo que se manda al cliente; debajo, resumen por precio base (no rebajado):
             # cantidad · detalle · precio x mayor · total (= cantidad × precio) y TOTAL (suma). F en adelante es interno.
             # Lentes siempre SIN medida (base → -0000) salvo que el cliente diga la medida.
@@ -397,6 +402,99 @@ def enviar_archivo_grupo(datos, nombre, mimetype, caption):
         sys.exit(f"No se pudo enviar {nombre} al grupo: {r.status_code} {r.text[:200]}")
 
 
+# ==========================================
+# Cotizaciones guardadas y envío al cliente
+# ==========================================
+def asegurar_tabla():
+    with engine.begin() as c:
+        c.execute(text("""CREATE TABLE IF NOT EXISTS cotizaciones_mayor (
+            id SERIAL PRIMARY KEY, cliente TEXT, telefono TEXT, nombre_pdf TEXT, pdf BYTEA, mensaje TEXT,
+            total NUMERIC, pares INTEGER, falta_precio BOOLEAN DEFAULT FALSE, creado TIMESTAMP DEFAULT NOW(),
+            enviado_cliente TIMESTAMP, autorizado TEXT, linea TEXT)"""))
+
+
+def guardar_cotizacion(cliente, telefono, nombre_pdf, pdf, mensaje, total, pares, falta_precio):
+    asegurar_tabla()
+    with engine.begin() as c:
+        return c.execute(text("""INSERT INTO cotizaciones_mayor (cliente, telefono, nombre_pdf, pdf, mensaje, total, pares, falta_precio)
+                                 VALUES (:c, :t, :n, :p, :m, :tot, :pa, :f) RETURNING id"""),
+                         {"c": cliente, "t": _tel(telefono) if telefono else None, "n": nombre_pdf, "p": pdf, "m": mensaje,
+                          "tot": total, "pa": pares, "f": falta_precio}).scalar()
+
+
+def cmd_cotizaciones(a):
+    asegurar_tabla()
+    with engine.connect() as c:
+        filas = c.execute(text("""SELECT id, cliente, telefono, pares, total, falta_precio, creado, enviado_cliente
+                                  FROM cotizaciones_mayor WHERE (:t = '' OR telefono = :t) ORDER BY id DESC LIMIT 15"""),
+                          {"t": _tel(a.telefono) if a.telefono else ""}).mappings().fetchall()
+    if not filas:
+        print("No hay cotizaciones guardadas.")
+    for f in filas:
+        est = f"ENVIADA al cliente {f['enviado_cliente']:%d/%m %H:%M}" if f["enviado_cliente"] else "no enviada al cliente"
+        print(f"#{f['id']} · {f['creado']:%d/%m %H:%M} · {f['cliente']} · tel {f['telefono'] or '—'} · {f['pares']} pares · "
+              f"S/{float(f['total'] or 0):.2f}{' (FALTA precio)' if f['falta_precio'] else ''} · {est}")
+
+
+def cmd_enviar_cliente(a):
+    """Manda al WhatsApp del cliente el PDF y el mensaje de la cotización. Solo con autorización explícita de David."""
+    import time
+    import guias_shalom
+    from waha_motor import url_waha, headers_waha
+    asegurar_tabla()
+    if os.getenv("COTIZACION_PRUEBA"):
+        print(f"[prueba] se enviaría la cotización #{a.id} al cliente (autorizado: «{a.autorizado}»).")
+        return
+    autorizado = (a.autorizado or "").strip()
+    if len(autorizado) < 4:
+        sys.exit("Falta --autorizado con el texto exacto del mensaje del grupo que autoriza el envío.")
+    with engine.connect() as c:
+        q = c.execute(text("SELECT * FROM cotizaciones_mayor WHERE id = :i"), {"i": a.id}).mappings().fetchone()
+        if not q:
+            sys.exit(f"No existe la cotización #{a.id}. Usa «cotizaciones».")
+        if not q["telefono"]:
+            sys.exit(f"La cotización #{a.id} no tiene teléfono del cliente.")
+        if q["falta_precio"]:
+            sys.exit(f"La cotización #{a.id} no tiene precio por mayor: arma una nueva con --precio-mayor.")
+        if q["enviado_cliente"] and not a.reenviar:
+            sys.exit(f"La cotización #{a.id} ya se envió al cliente el {q['enviado_cliente']:%d/%m %H:%M}. "
+                     "Solo con --reenviar si David pide mandarla otra vez.")
+        idc = c.execute(text("""SELECT id_cliente FROM telefonoscliente WHERE telefono = :t AND activo
+                                ORDER BY es_principal DESC LIMIT 1"""), {"t": q["telefono"]}).scalar() or \
+            c.execute(text("SELECT id_cliente FROM clientes WHERE telefono = :t LIMIT 1"), {"t": q["telefono"]}).scalar()
+        destino, linea = guias_shalom.destino_cliente(c, idc) if idc else (q["telefono"], "principal")
+        destino = destino or q["telefono"]
+    mensaje = re.sub(r"^(Buenos días|Buenas tardes|Buenas noches)", saludo(), q["mensaje"])   # saludo según la hora de envío
+    from utils import chat_id_waha
+    chat = chat_id_waha(destino)
+    if not chat:
+        sys.exit(f"No se pudo armar el chat de WhatsApp para {destino}.")
+    r = requests.post(f"{url_waha('enviar_imagen')}/api/sendFile", headers=headers_waha(), timeout=60, json={
+        "session": linea, "chatId": chat, "caption": "",
+        "file": {"mimetype": "application/pdf", "filename": q["nombre_pdf"],
+                 "data": base64.b64encode(bytes(q["pdf"])).decode()}})
+    if r.status_code not in (200, 201):
+        sys.exit(f"No se pudo enviar el PDF al cliente: {r.status_code} {r.text[:200]}")
+    time.sleep(2)
+    r = requests.post(f"{url_waha('enviar_texto')}/api/sendText", headers=headers_waha(), timeout=20,
+                      json={"session": linea, "chatId": chat, "text": mensaje})
+    if r.status_code not in (200, 201):
+        sys.exit(f"El PDF salió pero el mensaje NO: {r.status_code} {r.text[:200]}. Hay que mandarlo a mano.")
+    with engine.begin() as c:
+        c.execute(text("UPDATE cotizaciones_mayor SET enviado_cliente = NOW(), autorizado = :a, linea = :l WHERE id = :i"),
+                  {"a": autorizado[:500], "l": linea, "i": a.id})
+        for contenido, archivo in ((f"📄 {q['nombre_pdf']}", bytes(q["pdf"])), (mensaje, None)):
+            try:
+                with c.begin_nested():
+                    c.execute(text("""INSERT INTO mensajes (id_cliente, telefono, tipo, contenido, fecha, leido, session_name,
+                                                            origen_bot, archivo_data)
+                                      VALUES (:idc, :t, 'SALIENTE_BOT', :c, NOW(), TRUE, :s, 'COTIZA', :d)"""),
+                              {"idc": idc, "t": destino, "c": contenido, "s": linea, "d": archivo})
+            except Exception as e:
+                print(f"(no se pudo anotar en el chat del panel: {e})")
+    print(f"Cotización #{a.id} enviada a {q['cliente']} ({destino}) desde la línea {linea}: PDF + mensaje.")
+
+
 def cmd_enviar_excel(a):
     items, confirmar, errores = [], [], []
     with engine.connect() as c:
@@ -460,10 +558,12 @@ def cmd_enviar_excel(a):
         print("MENSAJE PARA EL CLIENTE:\n" + mensaje_cliente(a.cliente, a.destino, grupos, precios_mayor,
                                                              not a.envio_cliente, a.pregunta or []))
         return
-    enviar_archivo_grupo(datos, nombre, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                         f"📋 Lista de {a.cliente}")
-    enviar_archivo_grupo(pdf, nombre_pdf, "application/pdf", f"📄 Para el cliente ({a.cliente})")
     msg = mensaje_cliente(a.cliente, a.destino, grupos, precios_mayor, not a.envio_cliente, a.pregunta or [])
+    nro = guardar_cotizacion(a.cliente, a.telefono, nombre_pdf, pdf, msg, total, pares, bool(faltan))
+    print(f"COTIZACIÓN #{nro}")
+    enviar_archivo_grupo(datos, nombre, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                         f"📋 Lista de {a.cliente} · cotización #{nro}")
+    enviar_archivo_grupo(pdf, nombre_pdf, "application/pdf", f"📄 Para el cliente ({a.cliente}) · cotización #{nro}")
     print("MENSAJE PARA EL CLIENTE (enviado aparte al grupo para reenviarlo):\n" + msg)
     import grupos_wsp
     grupos_wsp.enviar_texto_grupo(GRUPO, msg, LINEA)
@@ -484,6 +584,14 @@ def main():
     p = sub.add_parser("stock", help="stock propio, proveedor y precio de uno o más SKU")
     p.add_argument("skus", nargs="+")
     p.set_defaults(f=cmd_stock)
+    p = sub.add_parser("cotizaciones", help="cotizaciones guardadas (número, cliente, total, si ya se envió al cliente)")
+    p.add_argument("--telefono")
+    p.set_defaults(f=cmd_cotizaciones)
+    p = sub.add_parser("enviar-cliente", help="manda PDF + mensaje al WhatsApp del cliente (solo si David lo autoriza en el grupo)")
+    p.add_argument("id", type=int, help="número de cotización (#)")
+    p.add_argument("--autorizado", required=True, help="texto exacto del mensaje de David que autoriza el envío")
+    p.add_argument("--reenviar", action="store_true", help="volver a mandar una ya enviada (solo si David lo pide)")
+    p.set_defaults(f=cmd_enviar_cliente)
     p = sub.add_parser("enviar-excel", help="arma el Excel del pedido y lo manda al grupo")
     p.add_argument("--cliente", required=True)
     p.add_argument("--telefono")
