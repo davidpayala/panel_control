@@ -34,6 +34,7 @@ import argparse
 import base64
 import datetime as dt
 import io
+import json
 import os
 import re
 import sys
@@ -543,15 +544,108 @@ def asegurar_tabla():
             id SERIAL PRIMARY KEY, cliente TEXT, telefono TEXT, nombre_pdf TEXT, pdf BYTEA, mensaje TEXT,
             total NUMERIC, pares INTEGER, falta_precio BOOLEAN DEFAULT FALSE, creado TIMESTAMP DEFAULT NOW(),
             enviado_cliente TIMESTAMP, autorizado TEXT, linea TEXT)"""))
+        c.execute(text("ALTER TABLE cotizaciones_mayor ADD COLUMN IF NOT EXISTS items JSONB"))
+        c.execute(text("ALTER TABLE cotizaciones_mayor ADD COLUMN IF NOT EXISTS destino TEXT"))
+        c.execute(text("ALTER TABLE cotizaciones_mayor ADD COLUMN IF NOT EXISTS id_preventa INTEGER"))
 
 
-def guardar_cotizacion(cliente, telefono, nombre_pdf, pdf, mensaje, total, pares, falta_precio):
+def items_para_guardar(items, precios_mayor):
+    """Lo que necesita la preventa: sku, cantidad, precio por mayor, descripción y línea."""
+    return [{"sku": v["sku"], "cantidad": int(cant), "precio": precios_mayor.get(precio_base(v)),
+             "descripcion": v["descripcion"], "macro_categoria": "Lentes"} for v, cant in items]
+
+
+def guardar_cotizacion(cliente, telefono, nombre_pdf, pdf, mensaje, total, pares, falta_precio, items=None, destino=None):
     asegurar_tabla()
     with engine.begin() as c:
-        return c.execute(text("""INSERT INTO cotizaciones_mayor (cliente, telefono, nombre_pdf, pdf, mensaje, total, pares, falta_precio)
-                                 VALUES (:c, :t, :n, :p, :m, :tot, :pa, :f) RETURNING id"""),
+        return c.execute(text("""INSERT INTO cotizaciones_mayor (cliente, telefono, nombre_pdf, pdf, mensaje, total, pares, falta_precio,
+                                                                 items, destino)
+                                 VALUES (:c, :t, :n, :p, :m, :tot, :pa, :f, CAST(:it AS jsonb), :d) RETURNING id"""),
                          {"c": cliente, "t": _tel(telefono) if telefono else None, "n": nombre_pdf, "p": pdf, "m": mensaje,
-                          "tot": total, "pa": pares, "f": falta_precio}).scalar()
+                          "tot": total, "pa": pares, "f": falta_precio, "it": json.dumps(items) if items else None,
+                          "d": destino}).scalar()
+
+
+def preventa_de_cotizacion(id_cot, id_cliente):
+    """Crea la preventa de la cotización, o corrige la preventa abierta que salió de una cotización anterior del mismo
+    cliente (pedido del usuario 19-dic). Así el Yape del cliente la convierte sola en venta. Devuelve texto del resultado."""
+    import random
+    import preventas
+    preventas.asegurar_tablas()
+    with engine.begin() as c:
+        c.execute(text("ALTER TABLE preventas ADD COLUMN IF NOT EXISTS id_cotizacion INTEGER"))
+        q = c.execute(text("SELECT * FROM cotizaciones_mayor WHERE id = :i"), {"i": id_cot}).mappings().fetchone()
+    if not id_cliente:
+        return "⚠️ No creé la preventa: ese teléfono no está registrado como cliente en el panel."
+    if not q["items"]:
+        return "⚠️ No creé la preventa: la cotización no tiene la lista guardada (es anterior a este cambio)."
+    items = [dict(it, es_inventario=True) for it in q["items"]]
+    if any(it.get("precio") is None for it in items):
+        return "⚠️ No creé la preventa: falta el precio por mayor de algún producto."
+    total = round(sum(it["cantidad"] * float(it["precio"]) for it in items), 2)
+    destino = q["destino"] or ""
+    nota = f"Cotización por mayor #{id_cot}"
+    with engine.begin() as c:
+        abierta = c.execute(text("""SELECT id_preventa FROM preventas WHERE id_cliente = :c AND estado = 'abierta'
+                                    AND id_cotizacion IS NOT NULL ORDER BY id_preventa DESC LIMIT 1"""),
+                            {"c": id_cliente}).scalar()
+        otras = c.execute(text("""SELECT id_preventa FROM preventas WHERE id_cliente = :c AND estado = 'abierta'
+                                  AND id_cotizacion IS NULL"""), {"c": id_cliente}).scalars().all()
+        if abierta:
+            c.execute(text("DELETE FROM preventa_detalle WHERE id_preventa = :p"), {"p": abierta})
+            for it in items:
+                c.execute(text("""INSERT INTO preventa_detalle (id_preventa, sku, descripcion, cantidad, precio, subtotal,
+                                  es_inventario, macro_categoria) VALUES (:p, :s, :d, :c, :pu, :st, TRUE, :mac)"""),
+                          {"p": abierta, "s": it["sku"], "d": it["descripcion"], "c": it["cantidad"], "pu": float(it["precio"]),
+                           "st": it["cantidad"] * float(it["precio"]), "mac": it["macro_categoria"]})
+            # se vuelve a comparar con los Yapes de las últimas horas (yape_revision.yapes_antes_de_preventas)
+            c.execute(text("""UPDATE preventas SET total = :t, pago_esperado = :t, nota = :n, texto_direccion = :d,
+                              id_cotizacion = :q, yapes_previos_revisados = NULL WHERE id_preventa = :p"""),
+                      {"t": total, "n": nota, "d": destino, "q": id_cot, "p": abierta})
+            idp, accion = abierta, "corregí"
+    if not abierta:
+        idp = preventas.crear(id_cliente, items, tipo_envio="Agencia" if destino else "Otros",
+                              tipo_envio_db="AGENCIA" if destino else "OTROS", costo_envio=0, total=total, pago_esperado=total,
+                              nota=nota, texto_direccion=destino, clave=str(random.randint(1000, 9999)) if destino else None)
+        with engine.begin() as c:
+            c.execute(text("UPDATE preventas SET id_cotizacion = :q WHERE id_preventa = :p"), {"q": id_cot, "p": idp})
+        accion = "creé"
+    with engine.begin() as c:
+        c.execute(text("UPDATE cotizaciones_mayor SET id_preventa = :p WHERE id = :i"), {"p": idp, "i": id_cot})
+    txt = (f"🧾 {accion.capitalize()} la *preventa #{idp}* (S/ {total:,.2f}, {sum(i['cantidad'] for i in items)} unidades). "
+           "Cuando llegue su Yape por ese monto, se convierte sola en venta y aviso aquí qué falta pedir al proveedor.")
+    if otras:
+        txt += (f"\n⚠️ El cliente tiene otra preventa abierta que no es de cotización (#{', #'.join(map(str, otras))}): "
+                "revísala en Ventas → 📝 Preventas para que no se dupliquen.")
+    return txt
+
+
+def aviso_pago(id_preventa, res):
+    """Tras convertir en venta una preventa de cotización: aviso al grupo con lo que falta pedir al proveedor
+    en el formato «* Xu Nombre proveedor» (lo llama preventas.convertir)."""
+    import grupos_wsp
+    lineas_pedir, lineas_nadie = [], []
+    with engine.connect() as c:
+        cot = c.execute(text("SELECT id, cliente FROM cotizaciones_mayor WHERE id_preventa = :p ORDER BY id DESC LIMIT 1"),
+                        {"p": id_preventa}).fetchone()
+        for f in res.get("faltantes") or []:
+            v = info_sku(c, f["sku"])
+            nombre = v["nombre_compra"] if v else f"{f['descripcion']} - {f['sku']}"
+            if v and v["prov_disponible"]:
+                lineas_pedir.append(f"* {f['cantidad']}u {nombre}")
+            else:
+                lineas_nadie.append(f"* *❌ {f['cantidad']}u {nombre}*")
+    cliente = res.get("cliente") or (cot[1] if cot else "")
+    msg = [f"💰 *Pagó {cliente}* → *venta {res['id_venta']}* (preventa #{id_preventa}"
+           + (f", cotización #{cot[0]}" if cot else "") + ")"
+           + (f" · saldo pendiente S/ {res['pendiente']:,.2f}" if res.get("pendiente") else " · pagada completa"), ""]
+    if lineas_pedir:
+        msg += ["*Pedir al proveedor:*"] + lineas_pedir
+    if lineas_nadie:
+        msg += ["", "*No lo tenemos ni el proveedor:*"] + lineas_nadie
+    if not lineas_pedir and not lineas_nadie:
+        msg.append("Todo sale de nuestro stock ✅")
+    grupos_wsp.enviar_texto_grupo(GRUPO, "\n".join(msg), LINEA)
 
 
 def cmd_cotizaciones(a):
@@ -625,6 +719,10 @@ def cmd_enviar_cliente(a):
             except Exception as e:
                 print(f"(no se pudo anotar en el chat del panel: {e})")
     print(f"Cotización #{a.id} enviada a {q['cliente']} ({destino}) desde la línea {linea}: PDF + mensaje.")
+    try:
+        print(preventa_de_cotizacion(a.id, idc))
+    except Exception as e:
+        print(f"⚠️ La cotización salió, pero no pude crear/corregir la preventa: {e}")
 
 
 def cmd_enviar_excel(a):
@@ -691,7 +789,8 @@ def cmd_enviar_excel(a):
                                                              not a.envio_cliente, a.pregunta or []))
         return
     msg = mensaje_cliente(a.cliente, a.destino, items, precios_mayor, not a.envio_cliente, a.pregunta or [])
-    nro = guardar_cotizacion(a.cliente, a.telefono, nombre_pdf, pdf, msg, total, pares, bool(faltan))
+    nro = guardar_cotizacion(a.cliente, a.telefono, nombre_pdf, pdf, msg, total, pares, bool(faltan),
+                             items_para_guardar(items, precios_mayor), a.destino)
     print(f"COTIZACIÓN #{nro}")
     enviar_archivo_grupo(datos, nombre, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                          f"📋 Lista de {a.cliente} · cotización #{nro}")

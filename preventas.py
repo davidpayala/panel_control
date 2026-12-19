@@ -241,6 +241,14 @@ def convertir(id_preventa, pagado, yape_id=None, por="panel", avisar=True, en_se
                           WHERE id_preventa=:i"""), {"v": id_venta, "por": por, "y": yape_id, "i": int(id_preventa)})
     _despues_de_venta(id_cliente, skus, en_segundo_plano)
     res = {"id_venta": id_venta, "pendiente": pendiente, "faltantes": faltantes, "cliente": None}
+    if p.get("id_cotizacion"):          # cotización por mayor: aviso también en «Cotización X mayor»
+        try:
+            with engine.connect() as c:
+                res["cliente"] = cabecera(c, id_preventa)["nombre_corto"].strip()
+            import cotizacion_cli
+            cotizacion_cli.aviso_pago(id_preventa, res)
+        except Exception as e:
+            print(f"[preventas] no se pudo avisar al grupo de cotizaciones: {e}")
     if faltantes and avisar:
         with engine.connect() as c:
             cab = cabecera(c, id_preventa)
