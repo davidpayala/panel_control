@@ -27,6 +27,7 @@ from database import engine
 
 GRUPO_INVENTARIO = "120363434936845671@g.us"
 GRUPO_PEDIDOS = "120363434927950608@g.us"       # «Pedidos» (antes «Pedidos web»)
+DIAS_ARCHIVO = 7                   # sin convertirse en una semana (desde que se creó o se editó) → «archivada»
 DIAS_YAPE = 20                     # preventas abiertas que se comparan con un Yape
 HORAS_YAPE_ANTES = 6               # el cliente a veces yapea antes de que se arme la preventa
 
@@ -45,6 +46,8 @@ def asegurar_tablas(c=None):
             nota TEXT, texto_direccion TEXT, id_direccion INTEGER, direccion_nueva JSONB, envio_moto JSONB, clave TEXT,
             id_venta INTEGER, convertida_en TIMESTAMP, convertida_por TEXT, yape_id BIGINT, motivo_anulacion TEXT)"""))
         c.execute(text("ALTER TABLE preventas ADD COLUMN IF NOT EXISTS yapes_previos_revisados TIMESTAMP"))
+        c.execute(text("ALTER TABLE preventas ADD COLUMN IF NOT EXISTS editada TIMESTAMP"))
+        c.execute(text("ALTER TABLE preventas ADD COLUMN IF NOT EXISTS archivada_en TIMESTAMP"))
         c.execute(text("""CREATE TABLE IF NOT EXISTS preventa_detalle (
             id SERIAL PRIMARY KEY, id_preventa INTEGER REFERENCES preventas(id_preventa) ON DELETE CASCADE,
             sku VARCHAR(100), descripcion TEXT, cantidad INTEGER, precio NUMERIC, subtotal NUMERIC,
@@ -85,21 +88,76 @@ def crear(id_cliente, items, *, tipo_envio, tipo_envio_db, costo_envio, total, p
              "n": nota, "td": texto_direccion, "idd": int(id_direccion) if id_direccion else None,
              "dn": json.dumps(direccion_nueva) if direccion_nueva else None,
              "em": json.dumps(envio_moto) if envio_moto else None, "k": clave}).scalar()
-        for it in items:
-            sku = it.get("sku")
-            sku = None if sku is None or sku != sku else sku
-            c.execute(text("""INSERT INTO preventa_detalle (id_preventa, sku, descripcion, cantidad, precio, subtotal, es_inventario, macro_categoria)
-                VALUES (:p, :s, :d, :c, :pu, :st, :inv, :mac)"""),
-                {"p": idp, "s": sku, "d": sin_estante(it["descripcion"]), "c": int(it["cantidad"]), "pu": float(it["precio"]),
-                 "st": float(it["cantidad"]) * float(it["precio"]), "inv": bool(it.get("es_inventario")) and sku is not None,
-                 "mac": it.get("macro_categoria") or "Otros"})
+        _items_detalle(c, idp, items)
     return idp
+
+
+def _items_detalle(c, idp, items):
+    for it in items:
+        sku = it.get("sku")
+        sku = None if sku is None or sku != sku or str(sku).strip() in ("", "None", "nan") else sku
+        c.execute(text("""INSERT INTO preventa_detalle (id_preventa, sku, descripcion, cantidad, precio, subtotal, es_inventario, macro_categoria)
+            VALUES (:p, :s, :d, :c, :pu, :st, :inv, :mac)"""),
+            {"p": idp, "s": sku, "d": sin_estante(it["descripcion"]), "c": int(it["cantidad"]), "pu": float(it["precio"]),
+             "st": float(it["cantidad"]) * float(it["precio"]), "inv": bool(it.get("es_inventario")) and sku is not None,
+             "mac": it.get("macro_categoria") or "Otros"})
+
+
+def actualizar(id_preventa, id_cliente, items, *, tipo_envio, tipo_envio_db, costo_envio, total, pago_esperado, nota="",
+               texto_direccion="", id_direccion=None, direccion_nueva=None, envio_moto=None, clave=None):
+    """Edición desde «🛒 Nueva Venta»: reemplaza todo (cliente, productos, envío, pago, nota). Si estaba archivada, se reabre."""
+    with engine.begin() as c:
+        asegurar_tablas(c)
+        est = c.execute(text("SELECT estado FROM preventas WHERE id_preventa=:i FOR UPDATE"), {"i": int(id_preventa)}).scalar()
+        if est not in ("abierta", "archivada"):
+            raise ValueError(f"La preventa #{id_preventa} ya está {est}: no se puede editar.")
+        c.execute(text("""UPDATE preventas SET id_cliente=:c, tipo_envio=:t, tipo_envio_db=:tdb, costo_envio=:ce, total=:tot,
+                pago_esperado=:pe, nota=:n, texto_direccion=:td, id_direccion=:idd, direccion_nueva=CAST(:dn AS jsonb),
+                envio_moto=CAST(:em AS jsonb), clave=:k, estado='abierta', archivada_en=NULL, editada=NOW(),
+                yapes_previos_revisados=NULL
+            WHERE id_preventa=:i"""),
+            {"i": int(id_preventa), "c": int(id_cliente), "t": tipo_envio, "tdb": tipo_envio_db, "ce": costo_envio, "tot": total,
+             "pe": pago_esperado, "n": nota, "td": texto_direccion, "idd": int(id_direccion) if id_direccion else None,
+             "dn": json.dumps(direccion_nueva) if direccion_nueva else None,
+             "em": json.dumps(envio_moto) if envio_moto else None, "k": clave})
+        c.execute(text("DELETE FROM preventa_detalle WHERE id_preventa=:i"), {"i": int(id_preventa)})
+        _items_detalle(c, int(id_preventa), items)
+    return int(id_preventa)
+
+
+def para_editar(id_preventa):
+    """Cabecera + filas con el formato del carrito de «🛒 Nueva Venta»."""
+    with engine.connect() as c:
+        p = c.execute(text("SELECT * FROM preventas WHERE id_preventa=:i"), {"i": int(id_preventa)}).mappings().fetchone()
+        det = c.execute(text("SELECT * FROM preventa_detalle WHERE id_preventa=:i ORDER BY id"), {"i": int(id_preventa)}).mappings().fetchall()
+    carrito = [{"sku": d["sku"], "descripcion": d["descripcion"], "cantidad": int(d["cantidad"]), "precio": _num(d["precio"]),
+                "subtotal": _num(d["subtotal"]), "es_inventario": bool(d["es_inventario"]),
+                "macro_categoria": d["macro_categoria"] or "Otros", "id_ubicacion": None, "nombre_ubicacion": ""} for d in det]
+    return dict(p), carrito
 
 
 def anular(id_preventa, motivo=""):
     with engine.begin() as c:
-        return c.execute(text("UPDATE preventas SET estado='anulada', motivo_anulacion=:m WHERE id_preventa=:i AND estado='abierta'"),
+        return c.execute(text("""UPDATE preventas SET estado='anulada', motivo_anulacion=:m
+                                 WHERE id_preventa=:i AND estado IN ('abierta', 'archivada')"""),
                          {"i": int(id_preventa), "m": motivo}).rowcount
+
+
+def archivar_viejas(dias=DIAS_ARCHIVO):
+    """Preventas abiertas que en `dias` (desde que se crearon o se editaron por última vez) no se convirtieron → archivada.
+    Siguen pudiendo convertirse (botón o Yape), editarse o reabrirse."""
+    with engine.begin() as c:
+        asegurar_tablas(c)
+        return c.execute(text("""UPDATE preventas SET estado='archivada', archivada_en=NOW()
+            WHERE estado='abierta' AND COALESCE(editada, creada) < NOW() - make_interval(days => :d)
+            RETURNING id_preventa"""), {"d": int(dias)}).scalars().all()
+
+
+def reabrir(id_preventa):
+    """Vuelve a «abierta» con otra semana de plazo."""
+    with engine.begin() as c:
+        return c.execute(text("""UPDATE preventas SET estado='abierta', archivada_en=NULL, editada=NOW()
+                                 WHERE id_preventa=:i AND estado='archivada'"""), {"i": int(id_preventa)}).rowcount
 
 
 # ------------------------------------------------------------------ consultas
@@ -202,7 +260,7 @@ def convertir(id_preventa, pagado, yape_id=None, por="panel", avisar=True, en_se
         p = c.execute(text("SELECT * FROM preventas WHERE id_preventa=:i FOR UPDATE"), {"i": int(id_preventa)}).mappings().fetchone()
         if not p:
             raise ValueError(f"No existe la preventa {id_preventa}.")
-        if p["estado"] != "abierta":
+        if p["estado"] not in ("abierta", "archivada"):
             raise ValueError(f"La preventa {id_preventa} ya está {p['estado']}" + (f" (venta {p['id_venta']})" if p["id_venta"] else "") + ".")
         id_cliente = p["id_cliente"]
         if p["direccion_nueva"]:
@@ -320,7 +378,7 @@ def por_yape(c, p):
     import yape_cli as yc
     asegurar_tablas(c)
     cands = c.execute(text("""SELECT p.*, cl.nombre AS cli_nombre, cl.apellido, cl.nombre_corto FROM preventas p JOIN clientes cl USING (id_cliente)
-        WHERE p.estado = 'abierta' AND p.creada BETWEEN :d AND :h
+        WHERE p.estado IN ('abierta', 'archivada') AND p.creada BETWEEN :d AND :h
           AND (ABS(p.total - :m) < 0.01 OR ABS(COALESCE(p.pago_esperado, p.total) - :m) < 0.01)
         ORDER BY p.creada DESC"""),
         {"d": p["recibido"] - dt.timedelta(days=DIAS_YAPE), "h": p["recibido"] + dt.timedelta(hours=HORAS_YAPE_ANTES),

@@ -277,6 +277,13 @@ def procesar(ver=None):
             pedido_auto.seguir()
         except Exception as e:
             print(f"[yape] seguimiento de pedidos falló: {e}")
+        try:                     # preventas que en una semana no se convirtieron en venta → archivadas
+            import preventas
+            arch = preventas.archivar_viejas()
+            if arch:
+                print(f"[yape] preventas archivadas (7 días sin convertirse): {arch}")
+        except Exception as e:
+            print(f"[yape] archivar preventas falló: {e}")
         try:
             for y, d in yapes_antes_de_preventas():
                 if d["revision"] == "posible":

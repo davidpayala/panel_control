@@ -12,6 +12,7 @@ class _FilaEnvio:
         g = lambda k: row.get(k) if pd.notna(row.get(k)) else None
         self.courier, self.estado, self.envio_paga = g('courier'), g('estado_envio'), g('envio_paga')
         self.costo_servicio = g('costo_servicio')
+        self.costo_real, self.cobrado_cliente = g('costo_real'), g('cobrado_cliente')
         f = g('fecha_programada')
         self.fecha_programada = pd.to_datetime(f).date() if f is not None else None
 
@@ -160,7 +161,7 @@ def render_seguimiento():
                     dir.id_direccion, dir.tipo_envio, dir.nombre_receptor, dir.telefono_receptor,
                     dir.direccion_texto, dir.distrito, dir.referencia, dir.gps_link,
                     dir.observacion, dir.dni_receptor, dir.agencia_nombre, dir.sede_entrega, dir.shalom_destino,
-                    em.courier, em.estado AS estado_envio, em.fecha_programada, em.envio_paga, em.costo_servicio, em.costo_real
+                    em.courier, em.estado AS estado_envio, em.fecha_programada, em.envio_paga, em.costo_servicio, em.costo_real, em.cobrado_cliente
                 FROM ClientesActivos c
                 LEFT JOIN TelefonoPrincipal tc ON c.id_cliente = tc.id_cliente
                 LEFT JOIN UltimaVenta v ON c.id_cliente = v.id_cliente
@@ -456,15 +457,17 @@ def render_seguimiento():
                                        format_func=envios_moto.COURIERS.get, key=f"courier_{pref}_{id_venta}")
                 extra = {}
                 if nuevo_c == 'ESERVICE':
-                    extra['tarifa'] = a2.selectbox("Tarifa", envios_moto.TARIFAS_ESERVICE, key=f"tarifa_{pref}_{id_venta}",
-                                                   index=1 if pd.notna(row.get('costo_servicio')) and float(row['costo_servicio']) == 13 else 0,
-                                                   format_func=lambda x: f"S/{x:g}")
+                    extra['tarifa'] = a2.number_input("Tarifa E-service (S/)", min_value=0.0, step=1.0, key=f"tarifa_{pref}_{id_venta}",
+                        value=float(row['costo_servicio']) if courier_act == 'ESERVICE' and pd.notna(row.get('costo_servicio'))
+                        else envios_moto.TARIFA_ESERVICE)
                 else:
                     paga = a2.selectbox("Envío", ['cliente', 'incluido'], format_func=envios_moto.ENVIO_PAGA.get,
                                         index=1 if row.get('envio_paga') == 'incluido' else 0, key=f"paga_{pref}_{id_venta}")
                     extra['envio_paga'] = paga
                     if paga == 'incluido':
-                        extra['costo_estimado'] = a2.number_input("Estimado al conductor (S/)", min_value=0.0, step=1.0,
+                        extra['cobrado_cliente'] = a2.number_input("Cobrado al cliente por el envío (S/)", min_value=0.0, step=1.0,
+                            value=float(row['cobrado_cliente']) if pd.notna(row.get('cobrado_cliente')) else 0.0, key=f"cob_{pref}_{id_venta}")
+                        extra['costo_estimado'] = a2.number_input("Pagaremos al conductor, aprox. (S/)", min_value=0.0, step=1.0,
                             value=float(row['costo_servicio']) if pd.notna(row.get('costo_servicio')) else 0.0, key=f"est_{pref}_{id_venta}")
                 if a3.button("💾 Guardar courier", key=f"gc_{pref}_{id_venta}"):
                     envios_moto.cambiar_courier(id_venta, nuevo_c, **extra)
@@ -475,8 +478,8 @@ def render_seguimiento():
                     b1, b2, b3, b4 = st.columns(4)
                     costo_real = b1.number_input("Pagado al conductor (S/)", min_value=0.0, step=1.0, key=f"cr_{pref}_{id_venta}",
                         value=float(row['costo_real']) if pd.notna(row.get('costo_real')) else 0.0,
-                        help="Solo si el cliente nos pagó el envío y tú le pagaste al conductor. "
-                             "La diferencia con lo cobrado queda como ganancia o costo.")
+                        help="Lo que de verdad le pagaste al conductor (si el cliente nos pagó el envío). "
+                             "La diferencia con lo cobrado al cliente queda como ganancia o costo.")
                     if b2.button("🛣️ En camino", key=f"ruta_{pref}_{id_venta}"):
                         envios_moto.marcar(id_venta, 'en_ruta', fecha_programada=datetime.now().date())
                         st.session_state.pop('df_seguimiento_cache', None)

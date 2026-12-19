@@ -4,10 +4,12 @@ El courier se elige por pedido, no por dirección: el mismo cliente con los mism
 E-service y otro, apurado, por InDriver.
 
   E-service : el cliente NO paga envío; el motorizado cobra el producto (contraentrega, salvo adelanto) y E-service
-              liquida al final del día. El servicio (S/10; S/13 en zonas alejadas) es costo nuestro.
+              liquida al final del día. El servicio (S/10 por defecto, editable: S/13 en zonas alejadas…) es costo nuestro.
   InDriver  : el producto se paga adelantado; el envío lo paga el cliente al conductor al llegar.
               Variante «incluido»: el cliente nos pagó también el envío (ventas.costo_envio) y nosotros le pagamos al
               conductor un estimado; lo que pague de más o de menos queda como costo o ganancia (costo_real).
+              19-dic: lo cobrado al cliente (cobrado_cliente = ventas.costo_envio) y lo que pagamos al conductor
+              (costo_servicio estimado / costo_real) se guardan aparte: casi nunca son iguales.
   Otro      : otros motorizados, casi no se usan; igual que InDriver.
 
 Estado del pedido: por_programar → programado (fecha) → en_ruta → entregado / no_entregado / reprogramado /
@@ -28,7 +30,8 @@ ESTADOS = {
 FINALES = ('entregado', 'devuelto')
 ENVIO_PAGA = {'tienda': 'Lo pagamos nosotros (E-service)', 'cliente': 'El cliente al conductor',
               'incluido': 'El cliente nos lo pagó (incluido en la venta)'}
-TARIFAS_ESERVICE = (10.0, 13.0)
+TARIFAS_ESERVICE = (10.0, 13.0)    # referencia; la tarifa es editable (TARIFA_ESERVICE por defecto)
+TARIFA_ESERVICE = 10.0
 # ventas.tipo_envio que van por motorizado (el formulario guarda «Motorizado»; la web «🚚 Envío Lima»)
 SQL_ES_MOTO = "(v.tipo_envio ILIKE '%moto%' OR v.tipo_envio ILIKE '%envío lima%' OR v.tipo_envio ILIKE '%envio lima%')"
 
@@ -38,37 +41,46 @@ def asegurar_tabla(conn=None):
         id_venta INTEGER PRIMARY KEY, courier TEXT NOT NULL DEFAULT 'ESERVICE', estado TEXT NOT NULL DEFAULT 'por_programar',
         fecha_programada DATE, envio_paga TEXT, costo_servicio NUMERIC, costo_real NUMERIC, notas TEXT,
         entregado_en TIMESTAMP, creado TIMESTAMP DEFAULT NOW(), actualizado TIMESTAMP DEFAULT NOW())"""
+    extra = "ALTER TABLE envios_moto ADD COLUMN IF NOT EXISTS cobrado_cliente NUMERIC"
     if conn is not None:
         conn.execute(text(sql))
+        conn.execute(text(extra))
     else:
         with engine.begin() as c:
             c.execute(text(sql))
+            c.execute(text(extra))
 
 
 def valores_por_defecto(courier, tarifa=None, envio_paga=None, costo_estimado=None):
     """(envio_paga, costo_servicio) según el courier."""
     if courier == 'ESERVICE':
-        return 'tienda', float(tarifa or TARIFAS_ESERVICE[0])
+        return 'tienda', float(tarifa if tarifa not in (None, '') else TARIFA_ESERVICE)
     paga = envio_paga or 'cliente'
-    return paga, (float(costo_estimado) if paga == 'incluido' and costo_estimado else None)
+    return paga, (float(costo_estimado) if paga == 'incluido' and costo_estimado not in (None, '') else None)
 
 
-def crear(conn, id_venta, courier='ESERVICE', tarifa=None, envio_paga=None, costo_estimado=None, notas=None):
-    """Se llama al registrar la venta (en la misma transacción)."""
+def crear(conn, id_venta, courier='ESERVICE', tarifa=None, envio_paga=None, costo_estimado=None, notas=None, cobrado_cliente=None):
+    """Se llama al registrar la venta (en la misma transacción). cobrado_cliente: lo que el cliente nos pagó por el envío
+    (si no viene y el envío va «incluido», se toma ventas.costo_envio)."""
     asegurar_tabla(conn)
     paga, costo = valores_por_defecto(courier, tarifa, envio_paga, costo_estimado)
-    conn.execute(text("""INSERT INTO envios_moto (id_venta, courier, envio_paga, costo_servicio, notas)
-        VALUES (:v, :c, :p, :s, :n) ON CONFLICT (id_venta) DO NOTHING"""),
-        {'v': int(id_venta), 'c': courier, 'p': paga, 's': costo, 'n': notas})
+    conn.execute(text("""INSERT INTO envios_moto (id_venta, courier, envio_paga, costo_servicio, notas, cobrado_cliente)
+        VALUES (:v, :c, :p, :s, :n, CASE WHEN :p = 'incluido'
+                THEN COALESCE(CAST(:cc AS NUMERIC), (SELECT costo_envio FROM ventas WHERE id_venta = :v)) END)
+        ON CONFLICT (id_venta) DO NOTHING"""),
+        {'v': int(id_venta), 'c': courier, 'p': paga, 's': costo, 'n': notas, 'cc': cobrado_cliente})
 
 
-def cambiar_courier(id_venta, courier, tarifa=None, envio_paga=None, costo_estimado=None):
+def cambiar_courier(id_venta, courier, tarifa=None, envio_paga=None, costo_estimado=None, cobrado_cliente=None):
     paga, costo = valores_por_defecto(courier, tarifa, envio_paga, costo_estimado)
     with engine.begin() as c:
         asegurar_tabla(c)
-        c.execute(text("""INSERT INTO envios_moto (id_venta, courier, envio_paga, costo_servicio) VALUES (:v, :c, :p, :s)
-            ON CONFLICT (id_venta) DO UPDATE SET courier=:c, envio_paga=:p, costo_servicio=:s, actualizado=NOW()"""),
-            {'v': int(id_venta), 'c': courier, 'p': paga, 's': costo})
+        c.execute(text("""INSERT INTO envios_moto (id_venta, courier, envio_paga, costo_servicio, cobrado_cliente)
+            VALUES (:v, :c, :p, :s, CASE WHEN :p = 'incluido'
+                    THEN COALESCE(CAST(:cc AS NUMERIC), (SELECT costo_envio FROM ventas WHERE id_venta = :v)) END)
+            ON CONFLICT (id_venta) DO UPDATE SET courier=:c, envio_paga=:p, costo_servicio=:s,
+                cobrado_cliente=EXCLUDED.cobrado_cliente, actualizado=NOW()"""),
+            {'v': int(id_venta), 'c': courier, 'p': paga, 's': costo, 'cc': cobrado_cliente})
 
 
 def marcar(id_venta, estado, fecha_programada=None, costo_real=None, notas=None):
@@ -154,7 +166,18 @@ def resumen_texto(e):
     elif e.envio_paga == 'cliente':
         partes.append('envío lo paga el cliente')
     elif e.envio_paga == 'incluido':
-        partes.append(f"envío incluido (pagamos ~S/{float(e.costo_servicio or 0):g})")
+        cobrado = getattr(e, 'cobrado_cliente', None)
+        pagado = getattr(e, 'costo_real', None) or e.costo_servicio
+        txt = "envío incluido"
+        if cobrado is not None and cobrado == cobrado:
+            txt += f": cobrado S/{float(cobrado):g}"
+        if pagado is not None and pagado == pagado:
+            txt += f" · pagamos {'' if getattr(e, 'costo_real', None) else '~'}S/{float(pagado):g}"
+            if cobrado is not None and cobrado == cobrado:
+                dif = float(cobrado) - float(pagado)
+                if abs(dif) >= 0.01:
+                    txt += f" ({'+' if dif > 0 else '−'}S/{abs(dif):g})"
+        partes.append(txt)
     return ' · '.join(partes)
 
 

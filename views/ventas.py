@@ -141,9 +141,11 @@ def render_nueva_venta():
 
 
     # --- INICIO DE LA VISTA ---
+    # ✏️ Edición de una preventa (botón «Editar» en la pestaña 📝 Preventas): el formulario se llena con sus datos
+    pv_edit = st.session_state.get('pv_edit')
     col_modo, col_titulo = st.columns([1, 3])
     with col_modo:
-        modo_operacion = st.radio("Modo:", ["💰 Venta", "📝 Preventa", "📉 Salida / Merma"], horizontal=True,
+        modo_operacion = st.radio("Modo:", ["💰 Venta", "📝 Preventa", "📉 Salida / Merma"], horizontal=True, index=1 if pv_edit else 0,
                                   help="Preventa (proforma): no descuenta stock ni cambia nada; puede llevar productos que solo "
                                        "tiene el proveedor. Se convierte en venta al confirmar o pagar (también sola con el Yape).")
     es_preventa = modo_operacion == "📝 Preventa"
@@ -155,6 +157,17 @@ def render_nueva_venta():
             st.subheader("📝 Preventa / Proforma (no descuenta stock)")
         else:
             st.subheader("📉 Registro de Salidas (Mermas / Uso Interno)")
+
+    if pv_edit:
+        cb1, cb2 = st.columns([4, 1])
+        cb1.warning(f"✏️ **Editando la preventa #{pv_edit['id']}**: cambia productos, cantidades, precios, cliente, dirección, "
+                    "courier, costo de envío, pago para confirmar o nota, y pulsa «💾 GUARDAR CAMBIOS»."
+                    + ("" if es_preventa else " ⚠️ Vuelve al modo 📝 Preventa para guardar."))
+        if cb2.button("✖️ Cancelar edición", use_container_width=True):
+            for k in ('pv_edit', 'editor_carrito', 'clave_temp'):
+                st.session_state.pop(k, None)
+            st.session_state.carrito = []
+            st.rerun()
 
     st.divider()
 
@@ -340,6 +353,8 @@ def render_nueva_venta():
                 
                 lista_grupos = ["Todos"] + grupos_df['grupo'].tolist()
                 idx_default = lista_grupos.index("Etapa 2") if "Etapa 2" in lista_grupos else 0
+                if pv_edit:
+                    idx_default = 0         # «Todos»: el cliente de la preventa puede estar en cualquier etapa
                 
                 col_g, col_c = st.columns(2)
                 grupo_sel = col_g.selectbox("Filtrar por Grupo:", options=lista_grupos, index=idx_default)
@@ -380,10 +395,17 @@ def render_nueva_venta():
                     col_c.warning(f"No hay clientes en {grupo_sel}.")
                     st.stop()
 
-                nombre_cli = col_c.selectbox("Cliente:", options=list(lista_cli.keys()))
+                idx_cli = 0
+                if pv_edit:
+                    idx_cli = next((i for i, v in enumerate(lista_cli.values()) if int(v) == pv_edit['id_cliente']), 0)
+                nombre_cli = col_c.selectbox("Cliente:", options=list(lista_cli.keys()), index=idx_cli)
                 id_cliente = lista_cli[nombre_cli]
+                # datos de la preventa que se edita (solo si sigue siendo el mismo cliente)
+                pv_mismo = bool(pv_edit) and int(id_cliente) == pv_edit['id_cliente']
+                dn_prev = (pv_edit.get('direccion_nueva') or {}) if pv_mismo else {}
 
-                costo_envio = st.number_input("Costo de Envío (Adicional al subtotal):", min_value=0.0, value=0.0, step=1.0)
+                costo_envio = st.number_input("Costo de Envío (Adicional al subtotal):", min_value=0.0,
+                                              value=float(pv_edit['costo_envio']) if pv_edit else 0.0, step=1.0)
 
                 with engine.connect() as conn:
                     q_dir = text("SELECT * FROM Direcciones WHERE id_cliente = :id AND activo = TRUE ORDER BY es_principal DESC, id_direccion DESC")
@@ -417,7 +439,13 @@ def render_nueva_venta():
                 lista_desplegable = list(opciones_visuales.keys()) + [KEY_NUEVA]
                 
                 st.markdown("📍 **Datos de Entrega:**")
-                seleccion_dir = st.selectbox("Elige destino:", options=lista_desplegable, label_visibility="collapsed")
+                idx_dir = 0
+                if pv_mismo:
+                    if dn_prev:
+                        idx_dir = len(lista_desplegable) - 1
+                    elif pv_edit.get('id_direccion'):
+                        idx_dir = next((i for i, l in enumerate(lista_desplegable) if l.endswith(f"[ID:{int(pv_edit['id_direccion'])}]")), 0)
+                seleccion_dir = st.selectbox("Elige destino:", options=lista_desplegable, index=idx_dir, label_visibility="collapsed")
                 
                 if seleccion_dir != KEY_NUEVA:
                     usar_guardada = True
@@ -459,43 +487,44 @@ def render_nueva_venta():
 
                 else:
                     st.warning("📝 Registro de Nuevos Datos de Envío:")
-                    tipo_envio_ui = st.selectbox("Método de Envío", ["Motorizado", "Agencia", "Otros"])
+                    tipo_envio_ui = st.selectbox("Método de Envío", ["Motorizado", "Agencia", "Otros"],
+                                                 index={"MOTO": 0, "AGENCIA": 1, "OTROS": 2}.get(dn_prev.get("tipo"), 0))
                     mapa_ui_to_db = {"Motorizado": "MOTO", "Agencia": "AGENCIA", "Otros": "OTROS"}
                     tipo_envio_db = mapa_ui_to_db[tipo_envio_ui]
                     
                     with st.container(border=True):
                         c_nom, c_tel = st.columns(2)
-                        recibe = c_nom.text_input("Nombre Recibe:", value=nombre_cli)
-                        telf = c_tel.text_input("Teléfono:", key="telf_new")
+                        recibe = c_nom.text_input("Nombre Recibe:", value=dn_prev.get("nom") or nombre_cli)
+                        telf = c_tel.text_input("Teléfono:", value=dn_prev.get("tel") or "")
                         
                         direcc, dist, ref, gps_link, dni, agencia, sede, obs_extra = "", "", "", "", "", "", "", ""
                         shalom_destino_nuevo = None
                         
                         if tipo_envio_ui == "Motorizado":
-                            direcc = st.text_input("Dirección Exacta:")
+                            direcc = st.text_input("Dirección Exacta:", value=dn_prev.get("dir") or "")
                             c_dist, c_ref = st.columns(2)
-                            dist = c_dist.text_input("Distrito:")
-                            ref = c_ref.text_input("Referencia:")
-                            gps_link = st.text_input("📍 Link GPS:")
-                            obs_extra = st.text_input("Observación:")
+                            dist = c_dist.text_input("Distrito:", value=dn_prev.get("dist") or "")
+                            ref = c_ref.text_input("Referencia:", value=dn_prev.get("ref") or "")
+                            gps_link = st.text_input("📍 Link GPS:", value=dn_prev.get("glink") or "")
+                            obs_extra = st.text_input("Observación:", value=dn_prev.get("obs") or "")
                             texto_direccion_final = f"{direcc} - {dist} (Ref: {ref})"
                             
                         elif tipo_envio_ui == "Agencia":
                             c_dni, c_age = st.columns(2)
-                            dni = c_dni.text_input("DNI:")
-                            agencia = c_age.text_input("Agencia:", value="Shalom")
+                            dni = c_dni.text_input("DNI:", value=dn_prev.get("dni") or "")
+                            agencia = c_age.text_input("Agencia:", value=dn_prev.get("age") or "Shalom")
                             if "shalom" in agencia.lower():
                                 from views import agencia_shalom
-                                ag_sh = agencia_shalom.selector("sh_nueva_venta")
+                                ag_sh = agencia_shalom.selector("sh_nueva_venta", dn_prev.get("sd"))
                                 sede = agencia_shalom.sede_texto(ag_sh) if ag_sh else ""
                                 shalom_destino_nuevo = ag_sh['nombre'] if ag_sh else None
                             else:
-                                sede = st.text_input("Sede:")
-                            obs_extra = st.text_input("Obs:")
+                                sede = st.text_input("Sede:", value=dn_prev.get("sede") or "")
+                            obs_extra = st.text_input("Obs:", value=dn_prev.get("obs") or "")
                             texto_direccion_final = f"{agencia} - {sede}"
                             
                         else:
-                            obs_extra = st.text_input("Observación / Lugar:")
+                            obs_extra = st.text_input("Observación / Lugar:", value=dn_prev.get("obs") or "")
                             texto_direccion_final = "Entrega Directa / Otro"
 
                         datos_nuevos = {
@@ -513,10 +542,12 @@ def render_nueva_venta():
                         courier_ui = cc1.radio("🛵 Courier", list(envios_moto.COURIERS.values()), key="venta_courier")
                         courier = next(k for k, v in envios_moto.COURIERS.items() if v == courier_ui)
                         envio_moto = {"courier": courier}
+                        em_prev = (pv_edit.get('envio_moto') or {}) if pv_edit else {}
                         if courier == 'ESERVICE':
-                            tarifa = cc2.radio("Tarifa E-service (costo nuestro)", ["S/10 (normal)", "S/13 (zona alejada)"],
-                                               horizontal=True, key="venta_tarifa_es")
-                            envio_moto["tarifa"] = 13.0 if "13" in tarifa else 10.0
+                            envio_moto["tarifa"] = cc2.number_input(
+                                "Tarifa E-service, costo nuestro (S/)", min_value=0.0, step=1.0,
+                                value=float(em_prev['tarifa']) if em_prev.get('tarifa') is not None else envios_moto.TARIFA_ESERVICE,
+                                help="S/10 normal; súbela si es zona alejada (p. ej. S/13).")
                             cc2.caption("El cliente no paga envío. El motorizado cobra lo que quede pendiente (contraentrega).")
                         else:
                             paga_ui = cc2.radio("¿Quién paga el envío?", ["El cliente al conductor, al llegar",
@@ -524,11 +555,23 @@ def render_nueva_venta():
                                                 key="venta_envio_paga")
                             envio_moto["envio_paga"] = 'incluido' if paga_ui.startswith("El cliente nos") else 'cliente'
                             if envio_moto["envio_paga"] == 'incluido':
-                                envio_moto["costo_estimado"] = cc2.number_input(
-                                    "Estimado que le pagaremos al conductor (S/)", min_value=0.0, value=float(costo_envio), step=1.0,
-                                    key="venta_costo_estimado")
+                                envio_moto["cobrado_cliente"] = float(costo_envio)
+                                cc2.markdown(f"Cobrado al cliente por el envío: **S/ {costo_envio:.2f}** (campo «Costo de Envío»)")
+                                pagar = cc2.number_input(
+                                    "Lo que le pagaremos al conductor, aprox. (S/)", min_value=0.0, step=1.0,
+                                    value=float(em_prev['costo_estimado']) if em_prev.get('costo_estimado') is not None else None,
+                                    placeholder="Lo que cobra InDriver por el viaje",
+                                    help="Casi nunca es igual a lo que se le cobró al cliente. El monto real se anota en "
+                                         "Seguimiento al marcar «Entregado».")
+                                envio_moto["costo_estimado"] = pagar
                                 if costo_envio <= 0:
                                     cc2.warning("Pon arriba en «Costo de Envío» lo que el cliente pagó por el envío.")
+                                if pagar is None:
+                                    cc2.warning("Pon cuánto le pagarás al conductor (aprox.).")
+                                elif costo_envio > 0:
+                                    dif = costo_envio - pagar
+                                    (cc2.success if dif >= 0 else cc2.error)(
+                                        f"{'Ganancia' if dif >= 0 else 'Costo'} en el envío: S/ {abs(dif):.2f}")
                             else:
                                 cc2.caption("Lo normal en InDriver: el producto se paga adelantado y el envío al conductor.")
 
@@ -547,8 +590,11 @@ def render_nueva_venta():
                 st.markdown(f"### 💰 Total a Cobrar: S/ {total_final:.2f}")
                 
                 c_adelanto, c_restante = st.columns(2)
+                valor_adelanto = float(total_final)
+                if pv_edit and pv_edit.get('pago_esperado') is not None and abs(pv_edit['pago_esperado'] - pv_edit['total']) > 0.01:
+                    valor_adelanto = min(float(pv_edit['pago_esperado']), float(total_final))   # pago parcial: se respeta
                 adelanto = c_adelanto.number_input("Pago para confirmar (S/):" if es_preventa else "Adelanto pagado (S/):",
-                                                   min_value=0.0, max_value=float(total_final), value=float(total_final), step=1.0,
+                                                   min_value=0.0, max_value=float(total_final), value=valor_adelanto, step=1.0,
                                                    help=("Monto que esperas por Yape: si llega con el nombre del cliente, la preventa se "
                                                          "convierte sola en venta." if es_preventa else None))
                 restante = total_final - adelanto
@@ -561,27 +607,33 @@ def render_nueva_venta():
                 else:
                     c_restante.success("✅ Pagado en su totalidad")
                 
-                nota_venta = st.text_input("Nota Interna:", placeholder="Opcional")
+                nota_venta = st.text_input("Nota Interna:", placeholder="Opcional", value=pv_edit['nota'] if pv_edit else "")
 
                 falta_agencia_sh = (not usar_guardada and bool(datos_nuevos) and datos_nuevos.get("tipo") == "AGENCIA"
                                     and "shalom" in str(datos_nuevos.get("age") or "").lower() and not datos_nuevos.get("sd"))
                 if es_preventa:
-                    if st.button("📝 GUARDAR PREVENTA", type="primary", use_container_width=True):
+                    etiqueta_btn = f"💾 GUARDAR CAMBIOS (preventa #{pv_edit['id']})" if pv_edit else "📝 GUARDAR PREVENTA"
+                    if st.button(etiqueta_btn, type="primary", use_container_width=True):
                         if falta_agencia_sh:
                             st.error("🏢 Elige la agencia Shalom de destino (puedes buscarla por la dirección que te dio el cliente).")
                             st.stop()
                         try:
                             import preventas
-                            id_prev = preventas.crear(
-                                id_cliente, st.session_state.carrito, tipo_envio=tipo_envio_ui, tipo_envio_db=tipo_envio_db,
+                            datos_prev = dict(
+                                tipo_envio=tipo_envio_ui, tipo_envio_db=tipo_envio_db,
                                 costo_envio=costo_envio, total=total_final, pago_esperado=adelanto, nota=nota_venta,
                                 texto_direccion=texto_direccion_final,
                                 id_direccion=int(dir_data['id_direccion']) if usar_guardada else None,
                                 direccion_nueva=datos_nuevos if (not usar_guardada and datos_nuevos) else None,
                                 envio_moto=envio_moto, clave=clave_agencia)
+                            if pv_edit:
+                                id_prev = preventas.actualizar(pv_edit['id'], id_cliente, st.session_state.carrito, **datos_prev)
+                            else:
+                                id_prev = preventas.crear(id_cliente, st.session_state.carrito, **datos_prev)
                             st.session_state['preventa_recien'] = id_prev
                             st.session_state.carrito = []
-                            if 'clave_temp' in st.session_state: del st.session_state['clave_temp']
+                            for k in ('clave_temp', 'pv_edit', 'editor_carrito'):
+                                st.session_state.pop(k, None)
                             st.rerun()
                         except Exception as e:
                             st.error(f"Error al guardar la preventa: {e}")

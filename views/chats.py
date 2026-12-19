@@ -264,11 +264,19 @@ def _panel_envio_chat(e):
                          format_func=envios_moto.COURIERS.get, key=f"{k}_c")
     extra = {}
     if nuevo == 'ESERVICE':
-        extra['tarifa'] = c2.selectbox("Tarifa", envios_moto.TARIFAS_ESERVICE, format_func=lambda x: f"S/{x:g}",
-                                       index=1 if e.costo_servicio and float(e.costo_servicio) == 13 else 0, key=f"{k}_t")
+        extra['tarifa'] = c2.number_input("Tarifa E-service (S/)", min_value=0.0, step=1.0, key=f"{k}_t",
+                                          value=float(e.costo_servicio) if e.courier == 'ESERVICE' and e.costo_servicio is not None
+                                          else envios_moto.TARIFA_ESERVICE)
     else:
         extra['envio_paga'] = c2.selectbox("Envío", ['cliente', 'incluido'], format_func=envios_moto.ENVIO_PAGA.get,
                                            index=1 if e.envio_paga == 'incluido' else 0, key=f"{k}_p")
+        if extra['envio_paga'] == 'incluido':
+            cob = getattr(e, 'cobrado_cliente', None)
+            extra['cobrado_cliente'] = c2.number_input("Cobrado al cliente por el envío (S/)", min_value=0.0, step=1.0,
+                                                       value=float(cob) if cob is not None else 0.0, key=f"{k}_cob")
+            extra['costo_estimado'] = c2.number_input("Pagaremos al conductor, aprox. (S/)", min_value=0.0, step=1.0,
+                                                      value=float(e.costo_servicio) if e.costo_servicio is not None and e.courier != 'ESERVICE'
+                                                      else 0.0, key=f"{k}_est")
     if c3.button("💾 Guardar", key=f"{k}_g"):
         envios_moto.cambiar_courier(e.id_venta, nuevo, **extra)
         st.rerun()
