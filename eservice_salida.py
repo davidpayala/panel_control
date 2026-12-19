@@ -12,7 +12,8 @@ interpreta Claude Haiku a las 11:30, solo para quitar o añadir pedidos ya conoc
 
   · Cada 15 min (desde eservice.py): los pedidos de las listas quedan «programado» para su fecha (envios_moto).
   · 11:30 (cron, y también cualquier corrida posterior del mismo día): envios_moto → en_ruta y el cliente → «En camino»
-    (etapa 3) si estaba en etapa 2 (Venta…). Resumen en «Revisión Eservice», con lo que no se pudo vincular.
+    (etapa 3) si estaba en etapa 2 (Venta…). Al cliente le llega por WhatsApp un recordatorio de que su pedido se
+    entrega hoy, con el monto a pagar (una vez por venta y día; desde el 19-dic). Resumen en «Revisión Eservice», con lo que no se pudo vincular.
 
 Uso:
   eservice_salida.py                 programa lo nuevo y, si ya son las 11:30, pasa a «En camino» lo de hoy
@@ -211,6 +212,76 @@ def _buscar_por_nombre(c, nombre, fecha):
         ORDER BY v.id_venta DESC, d.es_principal DESC"""), {'f': fecha, 'n': f'%{n[0]}%'}).fetchall()
 
 
+# ------------------------------------------------------------------ recordatorio al cliente (pedido del usuario 19-dic)
+AVISO_CLIENTE_DESDE = dt.date(2026, 12, 19)
+ORIGEN_BOT = 'ESERVICE'
+
+
+def cobro_de(txt):
+    """«S/ 55.00» → 55.0; «Pagó todo» → 0; sin dato → None."""
+    t = (txt or '').lower()
+    if 'pag' in t and not re.search(r'\d', t):
+        return 0.0
+    m = re.search(r'(\d+(?:[.,]\d+)?)', t)
+    return float(m.group(1).replace(',', '.')) if m else None
+
+
+def texto_recordatorio(nombre, cobro):
+    t = (f"¡Hola {nombre}! 👋\n\n" if nombre else "¡Hola! 👋\n\n")
+    t += ("Te recordamos que tu pedido está programado para entregarse *hoy* 📦🛵\n"
+          "El motorizado se comunicará contigo antes de llegar, así que mantente atento(a) a tu celular, por favor.")
+    if cobro is not None and cobro > 0:
+        t += f"\n\n💵 Monto a pagar al recibir: *S/{cobro:.2f}*"
+    elif cobro == 0:
+        t += "\n\n✅ Tu pedido ya está pagado, solo tienes que recibirlo."
+    return t + "\n\nCualquier duda, escríbenos por aquí. ¡Gracias por tu compra! 😊"
+
+
+def destino_ultimo_mensaje(c, id_cliente):
+    """(número o LID, línea KM/LENTES) del ÚLTIMO mensaje que nos escribió el cliente: se le responde por donde
+    él habló (pedido del usuario). Si nunca escribió, el último chat que hubo con él."""
+    r = c.execute(text("""SELECT telefono, session_name FROM mensajes
+        WHERE id_cliente = :i AND telefono IS NOT NULL AND session_name IN ('principal', 'default')
+        ORDER BY (tipo = 'ENTRANTE') DESC, fecha DESC LIMIT 1"""), {'i': id_cliente}).fetchone()
+    if r:
+        return r.telefono, r.session_name
+    import guias_shalom
+    return guias_shalom.destino_cliente(c, id_cliente)
+
+
+def avisar_clientes(fecha, filas, cobros, silencioso=False):
+    """Una vez por venta y fecha: WhatsApp al cliente de que su pedido se entrega hoy. Devuelve (avisados, fallidos)."""
+    avisados, fallidos = [], []
+    if silencioso or fecha < AVISO_CLIENTE_DESDE or fecha != dt.date.today():
+        return avisados, fallidos
+    from utils import enviar_mensaje_whatsapp
+    for id_venta, id_cliente, nombre_lista in filas:
+        clave = f'aviso_cliente:{id_venta}:{fecha}'
+        with engine.connect() as c:
+            if c.execute(text("SELECT 1 FROM eservice_alertas WHERE clave=:k"), {'k': clave}).first():
+                continue
+            cli = c.execute(text("SELECT nombre_ia, nombre_corto FROM clientes WHERE id_cliente=:i"), {'i': id_cliente}).fetchone()
+            telefono, linea = destino_ultimo_mensaje(c, id_cliente)
+            cobro = cobros.get(id_venta)
+            if cobro is None:
+                cobro = c.execute(text("SELECT NULLIF(pendiente_pago, '')::numeric FROM ventas WHERE id_venta=:v"),
+                                  {'v': id_venta}).scalar()
+                cobro = float(cobro) if cobro is not None else None
+        nombre_vis = (cli.nombre_corto if cli else None) or nombre_lista
+        texto = texto_recordatorio((cli.nombre_ia or '').strip() if cli else '', cobro)
+        if not telefono or not enviar_mensaje_whatsapp(telefono, texto, session=linea):
+            fallidos.append(nombre_vis)
+            continue
+        with engine.begin() as c:
+            c.execute(text("""INSERT INTO mensajes (id_cliente, telefono, tipo, contenido, fecha, leido, session_name, origen_bot)
+                VALUES (:i, :t, 'SALIENTE_BOT', :c, NOW(), TRUE, :s, :o)"""),
+                      {'i': id_cliente, 't': telefono, 'c': texto, 's': linea, 'o': ORIGEN_BOT})
+            c.execute(text("""INSERT INTO eservice_alertas (clave, texto, ultimo_envio, veces) VALUES (:k, :t, NOW(), 1)
+                ON CONFLICT (clave) DO NOTHING"""), {'k': clave, 't': texto})
+        avisados.append(nombre_vis)
+    return avisados, fallidos
+
+
 # ------------------------------------------------------------------ 11:30: en camino
 def en_camino(fecha=None, forzar=False, silencioso=False):
     import eservice
@@ -240,13 +311,14 @@ def en_camino(fecha=None, forzar=False, silencioso=False):
     for p in quitados:
         pedidos.pop(p['telefono'], None)
 
-    marcados, ya, sin_venta, otros_estados = [], [], [], []
+    marcados, ya, sin_venta, otros_estados, avisar_a = [], [], [], [], []
     with engine.begin() as c:
-        filas = []
+        filas, cobros = [], {}
         for p in pedidos.values():
             v = venta_de(c, p['telefono'], fecha)
             if v:
                 filas.append((p.get('recibe') or v.nombre_corto, v.id_venta, v.id_cliente))
+                cobros[v.id_venta] = cobro_de(p.get('cobrar'))
             else:
                 sin_venta.append(p)
         for x in aj['agregar']:
@@ -271,22 +343,30 @@ def en_camino(fecha=None, forzar=False, silencioso=False):
                     id_etapa = COALESCE((SELECT id_etapa FROM etapascliente WHERE LOWER(TRIM(subgrupo)) = LOWER(:e) LIMIT 1), id_etapa)
                 WHERE id_cliente=:c AND id_etapa IN (SELECT id_etapa FROM etapascliente WHERE grupo ILIKE '%etapa 2%')
                 RETURNING id_cliente"""), {'e': ESTADO_CLIENTE, 'c': id_cliente}).fetchone()
+            est = c.execute(text("SELECT estado FROM envios_moto WHERE id_venta=:v"), {'v': id_venta}).scalar()
+            if est == 'en_ruta':
+                avisar_a.append((id_venta, id_cliente, nombre))
             if r or cli:
                 marcados.append(nombre)
             else:
-                est = c.execute(text("SELECT estado FROM envios_moto WHERE id_venta=:v"), {'v': id_venta}).scalar()
                 (ya if est == 'en_ruta' else otros_estados).append(f"{nombre} ({envios_moto.ESTADOS.get(est, est)})")
         if marcados:
             c.execute(text("UPDATE sync_estado SET version = version + 1 WHERE id = 1"))
+    avisados, fallidos = avisar_clientes(fecha, avisar_a, cobros, silencioso)
+    eservice.log(f'salida {fecha}: {len(avisados)} clientes avisados, {len(fallidos)} avisos fallidos')
     eservice.log(f'salida {fecha}: {len(marcados)} en camino, {len(ya)} ya estaban, {len(sin_venta)} sin venta, '
                  f'{len(quitados)} quitados')
-    if not (marcados or sin_venta or otros_estados or quitados):
+    if not (marcados or sin_venta or otros_estados or quitados or avisados or fallidos):
         return
     lineas = [f"🛵 *Salida E-service {fecha:%d-%m}* (11:30)"]
     if marcados:
         lineas.append(f"🛣️ Pasaron a *En camino* ({len(marcados)}): " + ', '.join(marcados))
     if ya:
         lineas.append("Ya estaban en camino: " + ', '.join(ya))
+    if avisados:
+        lineas.append(f"📲 Recordatorio de entrega hoy enviado a ({len(avisados)}): " + ', '.join(avisados))
+    if fallidos:
+        lineas.append("⚠️ No se pudo enviar el recordatorio a: " + ', '.join(fallidos) + ". Escríbeles a mano.")
     if quitados:
         lineas.append("➖ No se marcan (quitados en el grupo): " + ', '.join(p['recibe'] or p['telefono'] for p in quitados))
     for x in otros_estados:
@@ -297,7 +377,7 @@ def en_camino(fecha=None, forzar=False, silencioso=False):
                           f"({'varias parecidas' if p['cands'] else 'ninguna pendiente'}). Márcalo a mano.")
         else:
             lineas.append(f"❓ {p['recibe']} ({p['telefono']}): no encontré su venta con ese teléfono. Márcalo a mano.")
-    eservice.avisar(f'salida:{fecha}:{len(marcados)}:{len(sin_venta)}', '\n'.join(lineas), silencioso=silencioso)
+    eservice.avisar(f'salida:{fecha}:{len(marcados)}:{len(sin_venta)}:{len(avisados)}:{len(fallidos)}', '\n'.join(lineas), silencioso=silencioso)
 
 
 def procesar():
