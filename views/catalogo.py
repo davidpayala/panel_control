@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import streamlit as st
 import pandas as pd
 import time
@@ -333,7 +334,7 @@ def render_catalogo():
                                 ELSE 'Lentes'
                             END AS macro_categoria, 
                             p.categoria, p.diametro, p.color_principal, p.url_compra, p.url_tienda,
-                            p.url_imagen as url_imagen_padre
+                            p.url_imagen as url_imagen_padre, p.detalles_tecnicos
                         FROM Variantes v 
                         JOIN Productos p ON v.id_producto = p.id_producto 
                         WHERE v.sku = :sku
@@ -381,6 +382,16 @@ def render_catalogo():
                                 val_dia = 0.0
                             
                             new_diametro = c_p5.number_input("Diámetro/Largo:", value=val_dia, step=0.1, format="%.1f")
+
+                            # Contorno: solo lentes (no accesorios). Se guarda en detalles_tecnicos y va a la web
+                            det_act = curr['detalles_tecnicos'] if isinstance(curr['detalles_tecnicos'], dict) else {}
+                            cont_act = det_act.get('contorno') or ""
+                            new_contorno = None
+                            if new_macro == 'Lentes' and new_cat != 'Accesorios':
+                                opts_cont = ["Con Contorno", "Sin Contorno", "Por confirmar"]
+                                new_contorno = st.radio("Contorno:", opts_cont, horizontal=True,
+                                                        index=opts_cont.index(cont_act) if cont_act in opts_cont else 2,
+                                                        help="Anillo oscuro alrededor del iris. Se copia al filtro «Contorno» de kmlentes.pe")
                             
                             c_ub1, c_ub2 = st.columns(2)
                             new_url_buy = c_ub1.text_input("URL Compra (Proveedor):", value=curr['url_compra'] or "")
@@ -458,6 +469,12 @@ def render_catalogo():
                                             "ubuy": new_url_buy, "utienda": new_url_tienda.strip() if new_url_tienda.strip() else None, 
                                             "idp": int(curr['id_producto'])
                                         })
+                                        if new_contorno and new_contorno != cont_act:
+                                            conn.execute(text("""
+                                                UPDATE Productos SET detalles_tecnicos = COALESCE(detalles_tecnicos, '{}'::jsonb)
+                                                    || jsonb_build_object('contorno', CAST(:ct AS text))
+                                                WHERE id_producto = :idp
+                                            """), {"ct": new_contorno, "idp": int(curr['id_producto'])})
                                         if cambia_sku:
                                             cambio_sku.actualizar_tablas_panel(conn, curr['sku'], new_sku_val)
                                             for v_old, v_new in hermanos.items():
@@ -467,6 +484,16 @@ def render_catalogo():
                                                 cambio_sku.actualizar_tablas_panel(conn, v_old, v_new)
                                         trans.commit()
                                     st.success("✅ ¡Actualizado correctamente en catálogo y estantes!")
+                                    if new_contorno in ("Con Contorno", "Sin Contorno") and new_contorno != cont_act:
+                                        try:
+                                            sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "recurrente"))
+                                            from sync_lentes_web import enviar_atributo
+                                            enviar_atributo(curr['sku'], "contorno", new_contorno)
+                                            st.toast(f"🌐 kmlentes.pe: {new_contorno}")
+                                        except Exception as e:
+                                            st.warning(f"El panel quedó con «{new_contorno}», pero no se pudo cambiar en la web ahora ({e}). "
+                                                       "La sincronización automática lo reintenta en su próxima corrida.")
+                                            time.sleep(3)
                                     if hermanos:
                                         st.info(f"📏 También se renombraron las otras medidas: {', '.join(f'{a} → {b}' for a, b in hermanos.items())}")
                                     if cambia_sku and new_macro == 'Lentes':

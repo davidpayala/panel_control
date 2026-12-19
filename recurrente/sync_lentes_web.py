@@ -170,6 +170,32 @@ def marcar_publicados(web, panel, log=print):
         log(f"   📢 publicado actualizado en {n} productos del panel ({len(no)} lentes sin publicar)")
 
 
+def enviar_atributo(sku, campo, valor):
+    """Cambia al instante un atributo (color / contorno / diámetro) del producto de la web que tiene ese SKU
+    (si es una medida, en el padre). Lo usa la edición de catálogo al guardar; si falla, la corrida
+    automática lo copia igual más tarde."""
+    import imagenes_producto
+    aid, nombre = ATR[campo]
+    w = seo_woo.conectar_woo()
+    prod, _ = imagenes_producto.leer_galeria(sku)
+    if not prod:
+        raise ValueError(f"{sku} no está en kmlentes.pe")
+    attrs = [{k: a[k] for k in ("id", "name", "position", "visible", "variation", "options")}
+             for a in prod.get("attributes", [])]
+    a = next((a for a in attrs if a["id"] == aid or a["name"] == nombre), None)
+    if a:
+        if a["options"] == [valor]:
+            return False
+        a["options"] = [valor]
+    else:
+        attrs.append({"id": aid, "name": nombre, "position": len(attrs), "visible": True,
+                      "variation": False, "options": [valor]})
+    r = w.put(f"products/{prod['id']}", {"attributes": attrs})
+    if r.status_code not in (200, 201):
+        raise RuntimeError(r.text[:200])
+    return True
+
+
 def sincronizar(aplicar=False, log=print):
     web, panel, comunes, difs = comparar()
     if aplicar:
