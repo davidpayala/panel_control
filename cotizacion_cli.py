@@ -195,8 +195,7 @@ def armar_excel(cliente, telefono, destino, items, confirmar, obs, precios_mayor
     ws["A1"].font = Font(bold=True, size=14)
     ws.append([f"Teléfono: {telefono or '—'}   ·   Destino: {destino or '—'}   ·   Fecha: {dt.date.today():%d/%m/%Y}"])
     ws.append([])
-    solo_lentes = all(clase_general(v) == "lentes" for v, _ in items)
-    ws.append(["#", "Código", "Lente" if solo_lentes else "Producto", "Categoría", "Cantidad",
+    ws.append(["#", "Código", "Lente", "Categoría", "Cantidad",
                "Precio base (S/)", "Stock propio", "Proveedor", "Cómo se cubre"])
     for celda in ws[4]:
         celda.font, celda.border = Font(bold=True, color="FFFFFF"), borde
@@ -232,7 +231,7 @@ def armar_excel(cliente, telefono, destino, items, confirmar, obs, precios_mayor
     total_pares, total, faltan_precios = 0, 0.0, []
     for pb in sorted(grupos, reverse=True):
         cant, pm = grupos[pb], precios_mayor.get(pb)
-        ws.append(["", cant, f"{titulo_por_precio(items)[pb]} · S/ {pb:.2f} c/u (precio regular)", pm])
+        ws.append(["", cant, f"Lentes de S/ {pb:.2f} c/u (precio regular)", pm])
         f = ws.max_row
         ws.cell(f, 5).value = f"=B{f}*D{f}"
         for col in range(2, 6):
@@ -301,8 +300,7 @@ def armar_pdf(cliente, telefono, destino, items, grupos, precios_mayor):
     partes = [Paragraph(f"<b>Cotización por mayor — {cliente}</b>", est["Title"]),
               Paragraph(f"Teléfono: {telefono or '—'} · Destino: {destino or '—'} · Fecha: {dt.date.today():%d/%m/%Y}",
                         est["Normal"]), Spacer(1, 0.4 * cm)]
-    filas = [["#", "Código", "Lente" if all(clase_general(v) == "lentes" for v, _ in items) else "Producto",
-              "Categoría", "Cantidad"]]
+    filas = [["#", "Código", "Lente", "Categoría", "Cantidad"]]
     filas += [[i, v["sku"], v["descripcion"], v["categoria"] or "", cant] for i, (v, cant) in enumerate(items, 1)]
     t = Table(filas, colWidths=[1 * cm, 2.8 * cm, 8 * cm, 3.2 * cm, 2 * cm], repeatRows=1)
     t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), azul), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -317,10 +315,10 @@ def armar_pdf(cliente, telefono, destino, items, grupos, precios_mayor):
         pares += cant
         if pm is not None:
             total += cant * pm
-        res.append([cant, f"{titulo_por_precio(items)[pb]} · S/ {pb:.2f} c/u (precio regular)", f"{pm:,.2f}" if pm is not None else "—",
+        res.append([cant, f"Lentes de S/ {pb:.2f} c/u (precio regular)", f"{pm:,.2f}" if pm is not None else "—",
                     f"{cant * pm:,.2f}" if pm is not None else "—"])
     res.append([pares, "", "TOTAL", f"{total:,.2f}"])
-    t2 = Table(res, colWidths=[2 * cm, 9.6 * cm, 3.2 * cm, 2.2 * cm])
+    t2 = Table(res, colWidths=[2.2 * cm, 8.6 * cm, 3.6 * cm, 2.6 * cm])
     t2.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), azul), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
                             ("GRID", (0, 0), (-1, -1), 0.5, gris), ("FONTSIZE", (0, 0), (-1, -1), 9),
@@ -349,10 +347,6 @@ def imagen_jpg(v, lado=700):
             r.raise_for_status()
             img = Image.open(io.BytesIO(r.content)).convert("RGB")
             img.thumbnail((lado, lado))
-            if img.size[0] != img.size[1]:          # fotos no cuadradas (accesorios): centradas en fondo blanco
-                lienzo = Image.new("RGB", (max(img.size),) * 2, "white")
-                lienzo.paste(img, ((lienzo.size[0] - img.size[0]) // 2, (lienzo.size[1] - img.size[1]) // 2))
-                img = lienzo
             img.save(ruta, "JPEG", quality=82, optimize=True)
         except Exception as e:
             print(f"(sin imagen para {v['sku']}: {e})")
@@ -375,7 +369,7 @@ def anexo_imagenes(items):
         ruta = imagen_jpg(v)
         foto = RLImage(ruta, width=lado, height=lado) if ruta else Paragraph(
             f"{v['descripcion']}<br/>({v['sku']})", ParagraphStyle("sin", fontSize=10, alignment=1))
-        celdas.append([foto, Paragraph(f"{v['sku']} · Cantidad: {cant}", pie)])
+        celdas.append([foto, Paragraph(f"Cantidad: {cant}", pie)])
     if not celdas:
         return []
     partes, por_pagina = [], 9
@@ -467,15 +461,6 @@ def subtitulo_combinado(tipos, items):
     clases.sort(key=lambda c: not c.startswith("lentes"))
     texto = clases[0] if len(clases) == 1 else ", ".join(clases[:-1]) + " y " + clases[-1]
     return texto[0].upper() + texto[1:]
-
-
-def titulo_por_precio(items):
-    """{precio base: subtítulo} — un tipo → su nombre; varios con el mismo precio → subtítulo combinado."""
-    por_precio = {}
-    for v, cant in items:
-        d = por_precio.setdefault(precio_base(v), {})
-        d[tipo_producto(v)] = d.get(tipo_producto(v), 0) + cant
-    return {pb: (next(iter(t)) if len(t) == 1 else subtitulo_combinado(t, items)) for pb, t in por_precio.items()}
 
 
 def mensaje_cliente(cliente, destino, items, precios_mayor, envio_gratis=True, preguntas=()):
