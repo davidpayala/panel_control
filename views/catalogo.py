@@ -334,7 +334,7 @@ def render_catalogo():
                                 ELSE 'Lentes'
                             END AS macro_categoria, 
                             p.categoria, p.diametro, p.color_principal, p.url_compra, p.url_tienda,
-                            p.url_imagen as url_imagen_padre, p.detalles_tecnicos
+                            p.url_imagen as url_imagen_padre, p.detalles_tecnicos, p.nombre_proveedor
                         FROM Variantes v 
                         JOIN Productos p ON v.id_producto = p.id_producto 
                         WHERE v.sku = :sku
@@ -396,6 +396,8 @@ def render_catalogo():
                             c_ub1, c_ub2 = st.columns(2)
                             new_url_buy = c_ub1.text_input("URL Compra (Proveedor):", value=curr['url_compra'] or "")
                             new_url_tienda = c_ub2.text_input("URL WP (Tienda Web):", value=curr.get('url_tienda') or "")
+                            new_nombre_prov = st.text_input("📝 Nombre Proveedor:", value=curr['nombre_proveedor'] or "",
+                                                            help="Cómo lo llama el proveedor (el mismo campo de Compras). Solo panel: no va a la web")
 
                             st.divider()
                             st.markdown(f"🏷️ **Datos de Variante ({curr['sku']})**")
@@ -460,13 +462,15 @@ def render_catalogo():
                                         conn.execute(text("""
                                             UPDATE Productos 
                                             SET marca=:mar, modelo=:mod, nombre=:nom, macro_categoria=:macro, categoria=:cat, 
-                                                color_principal=:col, diametro=:dia, url_imagen=:uimg_p, url_compra=:ubuy, url_tienda=:utienda 
+                                                color_principal=:col, diametro=:dia, url_imagen=:uimg_p, url_compra=:ubuy, url_tienda=:utienda,
+                                                nombre_proveedor=:nprov
                                             WHERE id_producto=:idp
                                         """), {
                                             "mar": new_marca, "mod": new_modelo, "nom": new_nombre_prod, "macro": new_macro, 
                                             "cat": new_cat, "col": new_color_prin, "dia": str(new_diametro), 
                                             "uimg_p": new_url_img_p.strip() if new_url_img_p.strip() else None, 
                                             "ubuy": new_url_buy, "utienda": new_url_tienda.strip() if new_url_tienda.strip() else None, 
+                                            "nprov": new_nombre_prov.strip(),
                                             "idp": int(curr['id_producto'])
                                         })
                                         if str(new_cat or "").lower().startswith("estilo") and str(new_nombre_prod or "").strip():
