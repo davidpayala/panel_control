@@ -87,7 +87,10 @@ def info_sku(c, sku):
     # como en Compras: «Nombre Proveedor»; si está vacío, «Producto - SKU» (Producto = marca modelo - nombre (medida))
     v["nombre_compra"] = (v["nombre_proveedor"] or "").strip() or (
         f"{v['marca'] or ''} {v['modelo'] or ''} - {v['nombre'] or ''} ({v['medida'] or ''}) - {v['sku']}")
-    v["descripcion"] = " ".join(x for x in [v["marca"] and v["marca"].split(",")[0].strip(), v["modelo"], v["nombre_variante"]] if x)
+    # el color va de productos.nombre (lo que se sincroniza con la web); variantes.nombre_variante puede estar desfasado
+    # (p. ej. NL031B decía «Blue» siendo Breeze Green)
+    color = (v["nombre"] or "").strip() or (v["nombre_variante"] or "").strip()
+    v["descripcion"] = " ".join(x for x in [v["marca"] and v["marca"].split(",")[0].strip(), v["modelo"], color] if x)
     return v
 
 
