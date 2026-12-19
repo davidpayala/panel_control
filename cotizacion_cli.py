@@ -621,7 +621,7 @@ def preventa_de_cotizacion(id_cot, id_cliente):
 
 
 def aviso_pago(id_preventa, res):
-    """Tras convertir en venta una preventa de cotización: aviso al grupo con lo que falta pedir al proveedor
+    """Tras convertir en venta una preventa de cotización: aviso al grupo «Pedidos» con lo que falta pedir al proveedor
     en el formato «* Xu Nombre proveedor» (lo llama preventas.convertir)."""
     import grupos_wsp
     lineas_pedir, lineas_nadie = [], []
@@ -645,7 +645,8 @@ def aviso_pago(id_preventa, res):
         msg += ["", "*No lo tenemos ni el proveedor:*"] + lineas_nadie
     if not lineas_pedir and not lineas_nadie:
         msg.append("Todo sale de nuestro stock ✅")
-    grupos_wsp.enviar_texto_grupo(GRUPO, "\n".join(msg), LINEA)
+    import preventas
+    grupos_wsp.enviar_texto_grupo(preventas.GRUPO_PEDIDOS, "\n".join(msg), LINEA)     # grupo «Pedidos» (usuario, 19-dic)
 
 
 def cmd_cotizaciones(a):

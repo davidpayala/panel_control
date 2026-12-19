@@ -223,7 +223,7 @@ AGENTES = {
             "enviada salvo que lo pidan (--reenviar). Confirma en el grupo qué se envió y a quién.\n"
             "- Al enviarla al cliente se crea sola su PREVENTA (o se corrige la abierta de una cotización anterior): "
             "copia en tu respuesta la línea 🧾/⚠️ que imprime «enviar-cliente». Cuando el cliente pague por Yape ese monto, "
-            "la preventa se convierte en venta y llega solo al grupo el aviso 💰 con lo que falta pedir al proveedor.\n"
+            "la preventa se convierte en venta y llega solo al grupo «Pedidos» el aviso 💰 con lo que falta pedir al proveedor.\n"
             "- Las fotos que suban al grupo también se pueden mirar con Read (la ruta aparece en la conversación).\n"
             "- No vendes, no reservas stock y no escribes al cliente: solo armas la lista. El precio por mayor lo define "
             "David; si en el grupo corrige la lista (agrega/quita lentes, cambia cantidades o precio), vuelve a mandar el "
