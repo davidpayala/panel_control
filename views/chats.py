@@ -90,7 +90,8 @@ def mostrar_resumen_compras_chat(telefono_activo):
     st.markdown("##### 🛍️ Historial de Compras")
     
     query = """
-        SELECT v.fecha_venta, d.sku, d.descripcion as producto, 
+        SELECT v.fecha_venta, v.id_venta, substring(v.nota from '^Web #([0-9]+)') AS pedido_web,
+               d.sku, d.descripcion as producto, 
                COALESCE(p.categoria, d.macro_categoria, 'Otros') as categoria, 
                d.precio_unitario, d.cantidad, d.subtotal
         FROM Ventas v
@@ -115,6 +116,8 @@ def mostrar_resumen_compras_chat(telefono_activo):
             return
 
         df['fecha_venta'] = pd.to_datetime(df['fecha_venta'])
+        # N° del pedido: la venta del panel y, si vino de kmlentes.pe, también el N° de la web
+        df['pedido'] = df.apply(lambda r: f"{int(r['id_venta'])}" + (f" · Web #{r['pedido_web']}" if pd.notna(r['pedido_web']) else ""), axis=1)
         current_year = datetime.now().year
         
         df_current = df[df['fecha_venta'].dt.year == current_year]
@@ -122,10 +125,11 @@ def mostrar_resumen_compras_chat(telefono_activo):
         
         if not df_current.empty:
             st.markdown(f"**Detalle del Año Actual ({current_year})**")
-            df_show = df_current[['fecha_venta', 'sku', 'producto', 'categoria', 'precio_unitario', 'cantidad', 'subtotal']].copy()
+            df_show = df_current[['fecha_venta', 'pedido', 'sku', 'producto', 'categoria', 'precio_unitario', 'cantidad', 'subtotal']].copy()
             df_show['fecha_venta'] = df_show['fecha_venta'].dt.strftime('%d/%m/%Y')
             df_show.rename(columns={
                 'fecha_venta': 'Fecha', 
+                'pedido': 'N° pedido',
                 'sku': 'SKU',
                 'producto': 'Producto', 
                 'categoria': 'Categoría', 
