@@ -66,7 +66,8 @@ def info_sku(c, sku):
     """Datos de un SKU (acepta base de lente con medidas → -0000). None si no existe."""
     sku = sku.strip().upper()
     q = """SELECT v.sku, v.nombre_variante, v.stock_interno, v.stock_externo, v.stock_transito, v.precio,
-                  v.precio_rebajado, v.medida, p.marca, p.modelo, p.categoria, p.nombre, p.publicado, p.nombre_proveedor
+                  v.precio_rebajado, v.medida, p.marca, p.modelo, p.categoria, p.nombre, p.publicado, p.nombre_proveedor,
+                  COALESCE(NULLIF(v.url_imagen, ''), p.url_imagen) AS imagen
            FROM variantes v JOIN productos p USING (id_producto) WHERE UPPER(v.sku) = :s"""
     v = c.execute(text(q), {"s": sku}).mappings().fetchone()
     if not v:
@@ -324,8 +325,66 @@ def armar_pdf(cliente, telefono, destino, items, grupos, precios_mayor):
                             ("ALIGN", (0, 0), (0, -1), "CENTER"), ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
                             ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
     partes.append(t2)
+    partes += anexo_imagenes(items)
     doc.build(partes)
     return buf.getvalue()
+
+
+CARPETA_IMG = os.path.join(CARPETA_FOTOS, "img")
+
+
+def imagen_jpg(v, lado=700):
+    """Foto del producto (la de la web, que trae nombre y SKU) en JPEG chico para el PDF. None si no hay."""
+    url = v.get("imagen")
+    if not url:
+        return None
+    os.makedirs(CARPETA_IMG, exist_ok=True)
+    ruta = os.path.join(CARPETA_IMG, re.sub(r"[^\w\-]+", "_", url.rsplit("/", 1)[-1]) + f"_{lado}.jpg")
+    if not os.path.exists(ruta):
+        try:
+            from PIL import Image
+            r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0 (KM panel)"})
+            r.raise_for_status()
+            img = Image.open(io.BytesIO(r.content)).convert("RGB")
+            img.thumbnail((lado, lado))
+            img.save(ruta, "JPEG", quality=82, optimize=True)
+        except Exception as e:
+            print(f"(sin imagen para {v['sku']}: {e})")
+            return None
+    return ruta
+
+
+def anexo_imagenes(items):
+    """Páginas siguientes del PDF: foto de cada producto pedido con su cantidad (sin precios). 3 × 3 por página."""
+    from reportlab.lib import colors
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import cm
+    from reportlab.platypus import Image as RLImage, PageBreak, Paragraph, Table, TableStyle
+
+    titulo = ParagraphStyle("anexo", fontName="Helvetica-Bold", fontSize=15, spaceAfter=10)
+    pie = ParagraphStyle("cant", fontName="Helvetica-Bold", fontSize=11, alignment=1)
+    lado = 5.4 * cm
+    celdas = []
+    for v, cant in items:
+        ruta = imagen_jpg(v)
+        foto = RLImage(ruta, width=lado, height=lado) if ruta else Paragraph(
+            f"{v['descripcion']}<br/>({v['sku']})", ParagraphStyle("sin", fontSize=10, alignment=1))
+        celdas.append([foto, Paragraph(f"Cantidad: {cant}", pie)])
+    if not celdas:
+        return []
+    partes, por_pagina = [], 9
+    for i in range(0, len(celdas), por_pagina):
+        partes += [PageBreak(), Paragraph("Anexo: productos solicitados" + (" (cont.)" if i else ""), titulo)]
+        bloque = celdas[i:i + por_pagina]
+        filas = []
+        for j in range(0, len(bloque), 3):
+            trio = bloque[j:j + 3] + [["", ""]] * (3 - len(bloque[j:j + 3]))
+            filas += [[c[0] for c in trio], [c[1] for c in trio]]
+        t = Table(filas, colWidths=[6 * cm] * 3, rowHeights=[5.7 * cm, 0.9 * cm] * (len(filas) // 2))
+        t.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                               ("TEXTCOLOR", (0, 0), (-1, -1), colors.HexColor("#1F3864"))]))
+        partes.append(t)
+    return partes
 
 
 YAPE = "986203398 (David Perez Ayala)"
