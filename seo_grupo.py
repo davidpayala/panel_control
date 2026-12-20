@@ -149,7 +149,7 @@ def texto_pendientes(lista=None):
 # ==========================================
 def _claude_json(prompt):
     r = subprocess.run([CLAUDE, "-p", prompt, "--model", MODELO, "--output-format", "json", "--tools", "",
-                        "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"],
+                        "--strict-mcp-config", "--setting-sources", ""],
                        capture_output=True, text=True, timeout=300, cwd=RAIZ)
     salida = json.loads(r.stdout)
     if salida.get("is_error"):

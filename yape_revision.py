@@ -183,7 +183,7 @@ def por_claude(p):
                            c_desde=f(t - dt.timedelta(hours=3)), c_hasta=f(t + dt.timedelta(hours=2)))
     r = subprocess.run([CLAUDE, "-p", prompt, "--model", "sonnet", "--output-format", "json", "--tools", "Bash",
                         "--allowedTools", *permitidos, "--permission-mode", "dontAsk", "--strict-mcp-config",
-                        "--setting-sources", "", "--no-session-persistence"],
+                        "--setting-sources", ""],
                        capture_output=True, text=True, timeout=600, cwd=RAIZ)
     salida = json.loads(r.stdout)
     if salida.get("is_error"):

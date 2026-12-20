@@ -219,7 +219,7 @@ def _analizar(id_cliente, cliente, monto, fecha, contexto, img):
     r = subprocess.run([CLAUDE, "-p", prompt, "--model", "sonnet", "--output-format", "json", "--tools", "Bash,Read",
                         "--add-dir", img,
                         "--allowedTools", *permitidos, "--permission-mode", "dontAsk", "--strict-mcp-config",
-                        "--setting-sources", "", "--no-session-persistence"],
+                        "--setting-sources", ""],
                        capture_output=True, text=True, timeout=900, cwd=RAIZ)
     salida = json.loads(r.stdout)
     if salida.get("is_error"):
@@ -236,7 +236,7 @@ def _analizar(id_cliente, cliente, monto, fecha, contexto, img):
 
 def haiku_json(prompt):
     r = subprocess.run([CLAUDE, "-p", prompt, "--model", "haiku", "--output-format", "json", "--tools", "",
-                        "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"],
+                        "--strict-mcp-config", "--setting-sources", ""],
                        capture_output=True, text=True, timeout=300, cwd=RAIZ)
     salida = json.loads(r.stdout)
     if salida.get("is_error"):
