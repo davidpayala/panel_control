@@ -161,9 +161,12 @@ AGENTES = {
     },
     "SUNAT": {
         "herramienta": "./sunat_cli.py",
+        "fotos_del_proceso": True,     # foto/PDF de factura (+ texto) → facturas_compra.py
         "objetivo": (
             "Boletas electrónicas SUNAT de KM Lentes: la emisión automática diaria (5:00) en SEE-SOL, sus límites, "
-            "las ventas sin boleta y los problemas de registro (boletas por revisar, errores, ventas que no cuadran)."),
+            "las ventas sin boleta y los problemas de registro (boletas por revisar, errores, ventas que no cuadran). "
+            "También las FACTURAS DE COMPRA de los proveedores (llegan del correo Gmail o como foto/PDF a este grupo) "
+            "y su registro en el Synology."),
         "notas": (
             "- Desde aquí NO se emiten boletas: las emite la corrida de las 5:00 o el botón del panel "
             "(Ventas → Facturación Individual → Boletas automáticas).\n"
@@ -174,7 +177,11 @@ AGENTES = {
             "(«ya la declaré», «listo lo de SUNAT»), usa «declaracion-hecha» (con el periodo AAAA-MM si nombra un mes; sin "
             "periodo marca todas las pendientes) y confírmale qué mes quedó.\n"
             "- Las ventas con «el detalle suma … y el total es …» o «sin productos con precio» se corrigen en el panel "
-            "(Ventas): explica qué no cuadra."),
+            "(Ventas): explica qué no cuadra.\n"
+            "- Facturas de compra: las fotos/PDF que mandan al grupo las lee y registra otro proceso (facturas_compra.py) y "
+            "confirma solo; tú no las proceses. Usa «facturas», «factura ID» y «factura-corregir» cuando pregunten por ellas "
+            "o den datos para corregir una «por revisar» (p. ej. «la 3 es F001-456 del 12/12»). Usa --aceptar solo si el "
+            "usuario dice que igual se registre (a nombre de otro documento, montos que no cuadran)."),
     },
     "Cotización X mayor": {
         "id": "120363414242930854@g.us",       # por id: el grupo se puede renombrar

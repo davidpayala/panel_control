@@ -1267,3 +1267,49 @@ def render_reporte_mensual():
                 df_detalle = pd.read_sql(query_detalle, conn, params={"mes": mes_seleccionar})
             st.write(f"Detalle de {mes_seleccionar}:")
             st.table(df_detalle)
+    render_reporte_compras()
+
+
+def render_reporte_compras():
+    """Compras del mes: facturas de proveedores registradas por facturas_compra.py (correo Gmail + grupo SUNAT).
+    Solo cuentan las aceptadas: tipo «Factura» y a nombre del RUC del negocio; las demás quedan «por revisar»."""
+    st.divider()
+    st.subheader("🧾 Reporte Mensual de Compras (facturas de proveedores)")
+    try:
+        with engine.connect() as conn:
+            df_c = pd.read_sql(text("""
+                SELECT TO_CHAR(fecha_emision, 'YYYY-MM') AS "Mes", moneda AS "Moneda",
+                       COUNT(*) AS "Cant. Facturas",
+                       SUM(subtotal) AS "Subtotal", SUM(igv) AS "IGV", SUM(total) AS "Total Compras"
+                FROM facturas_compra
+                WHERE estado = 'registrada' AND tipo = 'Factura' AND fecha_emision IS NOT NULL
+                GROUP BY 1, 2 ORDER BY 1 DESC, 2"""), conn)
+            por_revisar = conn.execute(text("SELECT COUNT(*) FROM facturas_compra WHERE estado = 'revisar'")).scalar()
+    except Exception:
+        st.info("Todavía no hay facturas de compra registradas (Compras → 🧾 Facturas de compra).")
+        return
+
+    if por_revisar:
+        st.warning(f"⚠️ {por_revisar} comprobante(s) de compra por revisar no se cuentan aquí "
+                   "(no dicen «Factura», no están a nombre de tu RUC o no cuadran). Revísalos en Compras → 🧾 Facturas de compra.")
+    if df_c.empty:
+        st.info("Todavía no hay facturas de compra registradas.")
+        return
+
+    df_c = df_c.rename(columns={"Subtotal": "Subtotal (sin IGV)", "IGV": "IGV (crédito fiscal)"})
+    st.dataframe(df_c, use_container_width=True, hide_index=True)
+    st.download_button("📥 Descargar Reporte de Compras (CSV)", df_c.to_csv(index=False).encode("utf-8"),
+                       file_name="reporte_mensual_compras.csv", mime="text/csv")
+
+    mes = st.selectbox("Ver facturas de compra de un mes:", df_c["Mes"].unique(), key="mes_compras")
+    if mes:
+        with engine.connect() as conn:
+            df_det = pd.read_sql(text("""
+                SELECT fecha_emision AS "Fecha", serie_numero AS "Factura", ruc_emisor AS "RUC",
+                       razon_social AS "Proveedor", moneda AS "Moneda", subtotal AS "Subtotal", igv AS "IGV",
+                       total AS "Total", descripcion AS "Descripción"
+                FROM facturas_compra
+                WHERE estado = 'registrada' AND tipo = 'Factura' AND TO_CHAR(fecha_emision, 'YYYY-MM') = :m
+                ORDER BY fecha_emision, serie_numero"""), conn, params={"m": mes})
+        st.write(f"Facturas de compra de {mes}:")
+        st.dataframe(df_det, use_container_width=True, hide_index=True)

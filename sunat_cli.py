@@ -13,6 +13,12 @@ Es lo ÚNICO que Claude puede ejecutar desde el grupo. No emite boletas: eso lo 
     ./sunat_cli.py declaraciones               # declaraciones mensuales: pendientes y hechas
     ./sunat_cli.py declaracion-hecha [AAAA-MM] [--nota TEXTO]   # el usuario ya la registró (por defecto, todas las pendientes)
     ./sunat_cli.py config [CLAVE VALOR]         # ver o cambiar límites: activo (1/0), monto_max, max_dia, max_mes, espera_seg
+  Facturas de COMPRA (las que emiten los proveedores; facturas_compra.py las registra desde Gmail y desde este grupo):
+    ./sunat_cli.py facturas [AAAA-MM]           # lista del mes (por defecto el actual) + por revisar + totales e IGV
+    ./sunat_cli.py factura ID                   # detalle de una factura y sus archivos en el Synology
+    ./sunat_cli.py factura-corregir ID campo=valor [campo=valor ...] [--aceptar]
+        campos: tipo, serie_numero, fecha_emision (AAAA-MM-DD), ruc_emisor, razon_social, ruc_receptor, moneda (PEN/USD),
+        subtotal, igv, total, descripcion. --aceptar la registra aunque siga con observaciones (p. ej. otro RUC).
 """
 import argparse
 import os
@@ -178,6 +184,62 @@ def config(a):
             print(f"  {k} = {v}")
 
 
+def facturas(a):
+    import facturas_compra as fc
+    fc.asegurar_tablas()
+    periodo = a.periodo or date.today().strftime("%Y-%m")
+    with engine.connect() as c:
+        filas = c.execute(text("""
+            SELECT id, fecha_emision, tipo, serie_numero, ruc_emisor, razon_social, moneda, igv, total, origen, estado, motivo
+            FROM facturas_compra WHERE TO_CHAR(fecha_emision, 'YYYY-MM') = :p OR estado = 'revisar'
+            ORDER BY estado DESC, fecha_emision, id"""), {"p": periodo}).mappings().fetchall()
+    if not filas:
+        print(f"No hay facturas de compra de {periodo} ni por revisar.")
+        return
+    tot = {}
+    for f in filas:
+        print(f"#{f['id']} [{f['estado']}] {f['fecha_emision'] or '?'} {f['tipo'] or ''} {f['serie_numero'] or '?'} · "
+              f"{f['razon_social'] or '?'} (RUC {f['ruc_emisor'] or '?'}) · {f['moneda']} {f['total']} IGV {f['igv']} · {f['origen']}"
+              + (f" · REVISAR: {f['motivo']}" if f["estado"] == "revisar" else ""))
+        if f["estado"] == "registrada" and f["fecha_emision"] and f["fecha_emision"].strftime("%Y-%m") == periodo:
+            s = -1 if f["tipo"] == "Nota de crédito" else 1
+            t = tot.setdefault(f["moneda"], [0, 0, 0])
+            t[0] += 1; t[1] += s * float(f["total"] or 0); t[2] += s * float(f["igv"] or 0)
+    for mon, (n, total, igv) in tot.items():
+        print(f"Totales {periodo} ({mon}): {n} comprobantes, total {total:,.2f}, IGV {igv:,.2f}")
+
+
+def factura(a):
+    import facturas_compra as fc
+    with engine.connect() as c:
+        f = c.execute(text("SELECT * FROM facturas_compra WHERE id = :i"), {"i": a.id}).mappings().first()
+        arch = c.execute(text("SELECT ruta_nas FROM facturas_compra_archivos WHERE id_factura = :i ORDER BY id"), {"i": a.id}).fetchall()
+    if not f:
+        sys.exit(f"No existe la factura #{a.id}.")
+    for k in ("id", "estado", "motivo", "tipo", "serie_numero", "fecha_emision", "ruc_emisor", "razon_social", "ruc_receptor",
+              "moneda", "subtotal", "igv", "total", "descripcion", "origen", "origen_detalle", "creado"):
+        print(f"{k}: {f[k]}")
+    for (r,) in arch:
+        print("archivo: Synology → " + r.replace("/volume1/Neko/", ""))
+
+
+def factura_corregir(a):
+    import facturas_compra as fc
+    cambios = {}
+    for par in a.cambios:
+        if "=" not in par:
+            sys.exit(f"Formato campo=valor: {par}")
+        k, v = par.split("=", 1)
+        if k not in fc.CAMPOS_EDITABLES:
+            sys.exit(f"Campo desconocido {k}. Válidos: {sorted(fc.CAMPOS_EDITABLES)}")
+        cambios[k] = v
+    try:
+        estado, motivo = fc.corregir(a.id, cambios, a.aceptar)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(f"Factura #{a.id}: {estado}" + (f" ({motivo})" if motivo else ""))
+
+
 def main():
     ap = argparse.ArgumentParser(description="Acciones de boletas SUNAT")
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -190,6 +252,10 @@ def main():
     p = sp.add_parser("declaracion-hecha"); p.add_argument("periodo", nargs="?"); p.add_argument("--nota")
     p.set_defaults(f=declaracion_hecha)
     p = sp.add_parser("config"); p.add_argument("clave", nargs="?"); p.add_argument("valor", nargs="?"); p.set_defaults(f=config)
+    p = sp.add_parser("facturas"); p.add_argument("periodo", nargs="?"); p.set_defaults(f=facturas)
+    p = sp.add_parser("factura"); p.add_argument("id", type=int); p.set_defaults(f=factura)
+    p = sp.add_parser("factura-corregir"); p.add_argument("id", type=int); p.add_argument("cambios", nargs="*")
+    p.add_argument("--aceptar", action="store_true"); p.set_defaults(f=factura_corregir)
     a = ap.parse_args()
     a.f(a)
 

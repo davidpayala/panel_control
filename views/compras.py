@@ -14,11 +14,16 @@ def render_compras():
     st.subheader("🚢 Gestión de Importaciones y Reposición")
 
     # Pestañas desacopladas de nombres comerciales específicos
-    tab_asistente, tab_pedir, tab_recepcionar = st.tabs([
+    tab_asistente, tab_pedir, tab_recepcionar, tab_facturas = st.tabs([
         "💡 Asistente de Compras (IA)",
         "✈️ Registrar Compra",
-        "📦 Recepcionar Mercadería (Llegó)"
+        "📦 Recepcionar Mercadería (Llegó)",
+        "🧾 Facturas de compra"
     ])
+
+    with tab_facturas:
+        from views.facturas_compra_view import render_facturas_compra
+        render_facturas_compra()
 
     # -------------------------------------------------------------------------
     # A) ASISTENTE INTELIGENTE
