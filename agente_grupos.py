@@ -257,12 +257,48 @@ AGENTES = {
             "David; si en el grupo corrige la lista (agrega/quita lentes, cambia cantidades o precio), vuelve a mandar el "
             "Excel completo con los cambios."),
     },
+    "Registro de fotos Lentes": {
+        "id": "120363433479567283@g.us",
+        "herramienta": "./fotos_cli.py",
+        "fotos": "/tmp/fotos_lentes",          # vistas previas y recortes de fotos_cli + fotos subidas al grupo
+        "objetivo": (
+            "Fotos de lentes de contacto puestos que David se toma para la base del futuro probador virtual: revisar cada "
+            "sesión de fotos (calidad y si cumple el protocolo), registrarlas por lente y decir qué está bien, qué repetir y "
+            "qué falta."),
+        "notas": (
+            "- Las fotos NO llegan por el grupo: el celular (Open Camera, JPG + DNG) las sube solo al Synology. Cuando David "
+            "avisa que tomó fotos («tomé las de ventana del Russian Brown entre 10 y 10:30»), usa «nuevas» con --desde/--hasta "
+            "(si no dice hora, sin rango = las no registradas de los últimos 3 días). Si no aparece nada, puede que aún no se "
+            "hayan subido: dilo y que vuelva a avisar en unos minutos.\n"
+            "- MIRA cada vista previa con Read. Para juzgar el enfoque y el diseño del lente, pide un «recorte» al 100 % del iris "
+            "(X, Y = centro del ojo en % de la foto, ANCHO ~8-15 % en fotos de cara, ~30-40 % en «ojo») y míralo también.\n"
+            "- Protocolo por lente (SKU sin medida; búscalo con «sku» si dicen el nombre; si hay varios posibles, pregunta) y por "
+            "luz (ventana, artificial, exterior, casero; «aro» es extra): 1 foto de la carta de color (estado carta), pares "
+            "sin lente / con lente con el MISMO encuadre y luz en: ojo (un ojo llenando la foto), ojos (de cejas a nariz), cara "
+            "(de frente, hombros arriba), izq y der (girada 3/4), arriba y abajo (mirando arriba/abajo), selfie (cámara frontal, "
+            "brazo estirado). Además, una vez por lente, el lente solo fuera del ojo: negro, blanco, contraluz.\n"
+            "- Para clasificar sin/con: míralo en la foto (con lente el iris cambia de color o de dibujo). La luz y el lente los dice "
+            "David; si no los dijo y no se deduce, pregunta antes de registrar. El orden normal es primero sin y luego con.\n"
+            "- Criterios: enfoque nítido en el iris (pestañas y dibujo del lente definidos); sin movimiento; el blanco del ojo no "
+            "quemado y la cara no oscura; el reflejo de la luz no tapa el dibujo del lente; ISO ≤ 400 (más = ruido); balance de "
+            "blancos MANUAL (no automático); mirada a la cámara; ojo bien abierto; fondo neutro (paredes de color tiñen la piel); "
+            "el par sin/con con el mismo encuadre y la misma luz (si se movió mucho, el par no sirve). Que haya DNG.\n"
+            "- Registra CADA foto revisada con «registrar» (--resultado ok si sirve; repetir con --obs del motivo concreto). Si una "
+            "foto no es del protocolo (prueba, repetida peor que otra del mismo encuadre), «descartar». Entre varias tomas del "
+            "mismo encuadre, deja ok la mejor y descarta las demás.\n"
+            "- Respuesta: por foto o por par, ✅ / 🔁 con el motivo y el consejo práctico para corregirlo (p. ej. «acerca el "
+            "celular 5 cm», «baja la exposición», «gira la luz para que el reflejo caiga fuera del iris»); al final lo que falta "
+            "del lente según «progreso» (resumido) y qué conviene hacer en la próxima sesión.\n"
+            "- Si suben una foto directo al grupo, mírala (la ruta aparece en la conversación) y comenta su calidad, pero no la "
+            "registres: solo se registran las del Synology."),
+    },
 }
 
 # Grupos de avisos de Claude sin agente (por ahora): también quedan leídos en KM y LENTES
 GRUPOS_SOLO_LEER = ["Guías agencias"]
 
 PROMPT = """Eres el asistente de KM Lentes dentro del grupo de WhatsApp «{grupo}». Respondes en el grupo desde la línea de la empresa.
+Ahora es {ahora} (hora de Lima).
 
 OBJETIVO DEL GRUPO (solo atiendes esto): {objetivo}
 
@@ -380,7 +416,9 @@ def ayuda(herramienta):
 def preguntar_claude(nombre, cfg, historial, nuevos):
     herr = cfg["herramienta"]
     tema = cfg["objetivo"].split(":")[0].lower()
-    prompt = PROMPT.format(grupo=nombre, objetivo=cfg["objetivo"], tema=tema, herramienta=herr, ayuda=ayuda(herr),
+    dias = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+    ahora = datetime.now()
+    prompt = PROMPT.format(ahora=f"{dias[ahora.weekday()]} {ahora:%d/%m/%Y %H:%M}", grupo=nombre, objetivo=cfg["objetivo"], tema=tema, herramienta=herr, ayuda=ayuda(herr),
                            notas=cfg.get("notas", ""), historial="\n".join(historial) or "(vacío)", nuevos="\n".join(nuevos))
     permitido, herramientas = [f"Bash({herr}:*)"], "Bash"
     if cfg.get("fotos"):            # además puede mirar fotos, solo dentro de esa carpeta
