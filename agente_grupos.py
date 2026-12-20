@@ -178,10 +178,17 @@ AGENTES = {
             "periodo marca todas las pendientes) y confírmale qué mes quedó.\n"
             "- Las ventas con «el detalle suma … y el total es …» o «sin productos con precio» se corrigen en el panel "
             "(Ventas): explica qué no cuadra.\n"
-            "- Facturas de compra: las fotos/PDF que mandan al grupo las lee y registra otro proceso (facturas_compra.py) y "
-            "confirma solo; tú no las proceses. Usa «facturas», «factura ID» y «factura-corregir» cuando pregunten por ellas "
-            "o den datos para corregir una «por revisar» (p. ej. «la 3 es F001-456 del 12/12»). Usa --aceptar solo si el "
-            "usuario dice que igual se registre (a nombre de otro documento, montos que no cuadran)."),
+            "- Compras: las fotos/PDF que mandan al grupo las lee y registra otro proceso (facturas_compra.py) y confirma "
+            "solo; tú no las proceses. Con sustento = factura o boleta a nombre del RUC 10432992883; lo demás queda «sin "
+            "sustento» pero suma para el total de compras del mes (la categoría del Nuevo RUS se calcula con todas las "
+            "compras). Usa «facturas», «factura ID» y «factura-corregir» cuando pregunten o den datos para corregir una "
+            "«por revisar» (p. ej. «la 3 es F001-456 del 12/12»); --aceptar solo si el usuario dice que igual se registre. "
+            "Si el usuario escribe una compra SIN documento ni foto («compré 300 de lentes al proveedor el 18»), anótala con "
+            "«compra-manual» (fecha AAAA-MM-DD; si no dice el día, pregunta) y confirma lo anotado.\n"
+            "- Gastos «por confirmar» (consumos de tarjeta BCP y reembolsos de AliExpress del correo personal; el mensaje "
+            "«❓ Compras por confirmar» los lista con #id): cuando el usuario responda («#13 sí», «no #14 #17», «los de botica "
+            "no»), usa «compra-confirmar si|no ID…» y confirma qué quedó. Solo cuentan los gastos del negocio (mercadería, "
+            "publicidad, dominio, servidores, envíos)."),
     },
     "Cotización X mayor": {
         "id": "120363414242930854@g.us",       # por id: el grupo se puede renombrar

@@ -1271,45 +1271,102 @@ def render_reporte_mensual():
 
 
 def render_reporte_compras():
-    """Compras del mes: facturas de proveedores registradas por facturas_compra.py (correo Gmail + grupo SUNAT).
-    Solo cuentan las aceptadas: tipo «Factura» y a nombre del RUC del negocio; las demás quedan «por revisar»."""
+    """Compras del mes (facturas_compra.py: correo Gmail, grupo SUNAT y anotadas a mano) y categoría Nuevo RUS.
+    Con sustento = factura o boleta a nombre del RUC; sin sustento = lo demás (boleta sin RUC, ticket, sin documento).
+    Para la categoría cuentan TODAS las compras del negocio (art. 7 D. Leg. 937), con o sin sustento."""
+    import calendar
+    from datetime import date as _date
     st.divider()
-    st.subheader("🧾 Reporte Mensual de Compras (facturas de proveedores)")
+    st.subheader("🧾 Reporte Mensual de Compras y Categoría Nuevo RUS")
     try:
         with engine.connect() as conn:
             df_c = pd.read_sql(text("""
-                SELECT TO_CHAR(fecha_emision, 'YYYY-MM') AS "Mes", moneda AS "Moneda",
-                       COUNT(*) AS "Cant. Facturas",
-                       SUM(subtotal) AS "Subtotal", SUM(igv) AS "IGV", SUM(total) AS "Total Compras"
+                SELECT TO_CHAR(fecha_emision, 'YYYY-MM') AS mes,
+                       COUNT(*) AS compras,
+                       SUM(CASE WHEN sustento THEN total_pen * (CASE WHEN tipo = 'Nota de crédito' THEN -1 ELSE 1 END) ELSE 0 END) AS con_sustento,
+                       SUM(CASE WHEN NOT sustento THEN total_pen ELSE 0 END) AS sin_sustento
                 FROM facturas_compra
-                WHERE estado = 'registrada' AND tipo = 'Factura' AND fecha_emision IS NOT NULL
-                GROUP BY 1, 2 ORDER BY 1 DESC, 2"""), conn)
+                WHERE estado = 'registrada' AND fecha_emision IS NOT NULL AND total_pen IS NOT NULL
+                GROUP BY 1"""), conn)
+            df_v = pd.read_sql(text("""
+                SELECT TO_CHAR(fecha_facturacion, 'YYYY-MM') AS mes, SUM(total_venta) AS ventas
+                FROM ventas WHERE facturado = TRUE AND numero_boleta LIKE 'EB%%' AND COALESCE(anulado, FALSE) = FALSE
+                GROUP BY 1"""), conn)
             por_revisar = conn.execute(text("SELECT COUNT(*) FROM facturas_compra WHERE estado = 'revisar'")).scalar()
+            por_confirmar = conn.execute(text("SELECT COUNT(*) FROM facturas_compra WHERE estado = 'confirmar'")).scalar()
     except Exception:
-        st.info("Todavía no hay facturas de compra registradas (Compras → 🧾 Facturas de compra).")
+        st.info("Todavía no hay compras registradas (Compras → 🧾 Facturas de compra).")
         return
 
     if por_revisar:
-        st.warning(f"⚠️ {por_revisar} comprobante(s) de compra por revisar no se cuentan aquí "
-                   "(no dicen «Factura», no están a nombre de tu RUC o no cuadran). Revísalos en Compras → 🧾 Facturas de compra.")
+        st.warning(f"⚠️ {por_revisar} compra(s) por revisar no se cuentan aquí (no se pudieron leer bien). "
+                   "Corrígelas en Compras → 🧾 Facturas de compra.")
+    if por_confirmar:
+        st.warning(f"❓ {por_confirmar} gasto(s) esperan que confirmes si son del negocio (grupo SUNAT o Compras → "
+                   "🧾 Facturas de compra); hasta entonces no suman.")
+    st.caption("Las compras en dólares (AliExpress, etc.) se convierten a soles con el tipo de cambio SUNAT del día de la compra.")
     if df_c.empty:
-        st.info("Todavía no hay facturas de compra registradas.")
+        st.info("Todavía no hay compras registradas.")
         return
 
-    df_c = df_c.rename(columns={"Subtotal": "Subtotal (sin IGV)", "IGV": "IGV (crédito fiscal)"})
-    st.dataframe(df_c, use_container_width=True, hide_index=True)
-    st.download_button("📥 Descargar Reporte de Compras (CSV)", df_c.to_csv(index=False).encode("utf-8"),
+    df = df_c.merge(df_v, on="mes", how="left").fillna({"ventas": 0})
+    for col in ("con_sustento", "sin_sustento", "ventas"):
+        df[col] = df[col].astype(float)
+    df["total_compras"] = df["con_sustento"] + df["sin_sustento"]
+
+    def categoria(ventas, compras):
+        mayor = max(ventas, compras)
+        if mayor <= 5000:
+            return "1 (S/ 20)"
+        if mayor <= 8000:
+            return "2 (S/ 50)"
+        return "⛔ Supera S/ 8,000"
+
+    df["categoria"] = [categoria(v, c) for v, c in zip(df["ventas"], df["total_compras"])]
+    df = df.sort_values("mes", ascending=False)
+
+    # mes en curso: avance y proyección a fin de mes
+    hoy = _date.today()
+    mes_actual = hoy.strftime("%Y-%m")
+    fila = df[df["mes"] == mes_actual]
+    if not fila.empty:
+        f = fila.iloc[0]
+        dias_mes = calendar.monthrange(hoy.year, hoy.month)[1]
+        proy = f["total_compras"] / hoy.day * dias_mes
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Compras del mes (todas)", f"S/ {f['total_compras']:,.2f}")
+        c2.metric("Con sustento", f"S/ {f['con_sustento']:,.2f}")
+        c3.metric("Sin sustento", f"S/ {f['sin_sustento']:,.2f}")
+        c4.metric("Proyección a fin de mes", f"S/ {proy:,.2f}", help="Ritmo de compras de los días pasados × días del mes.")
+        if f["total_compras"] > 8000:
+            st.error("⛔ Las compras de este mes ya superan S/ 8,000, el tope de la categoría más alta del Nuevo RUS.")
+        elif f["total_compras"] > 5000:
+            st.warning("Las compras de este mes ya superan S/ 5,000: este mes corresponde la categoría 2 (S/ 50).")
+        elif proy > 5000:
+            st.info(f"Al ritmo actual las compras cerrarían el mes en unos S/ {proy:,.0f}: pasarían el tope de la "
+                    "categoría 1 (S/ 5,000).")
+
+    vista = df.rename(columns={"mes": "Mes", "compras": "N.º compras", "con_sustento": "Con sustento (S/)",
+                               "sin_sustento": "Sin sustento (S/)", "total_compras": "Total compras (S/)",
+                               "ventas": "Ventas con boleta (S/)", "categoria": "Categoría que corresponde"})
+    st.dataframe(vista[["Mes", "N.º compras", "Con sustento (S/)", "Sin sustento (S/)", "Total compras (S/)",
+                        "Ventas con boleta (S/)", "Categoría que corresponde"]], use_container_width=True, hide_index=True)
+    st.caption("La categoría sale del mayor entre ventas y compras del mes (categoría 1: hasta S/ 5,000; categoría 2: "
+               "hasta S/ 8,000). Para las compras cuentan todas las del negocio, con o sin sustento; no cuentan los "
+               "activos fijos.")
+    st.download_button("📥 Descargar Reporte de Compras (CSV)", vista.to_csv(index=False).encode("utf-8"),
                        file_name="reporte_mensual_compras.csv", mime="text/csv")
 
-    mes = st.selectbox("Ver facturas de compra de un mes:", df_c["Mes"].unique(), key="mes_compras")
+    mes = st.selectbox("Ver compras de un mes:", df["mes"].unique(), key="mes_compras")
     if mes:
         with engine.connect() as conn:
             df_det = pd.read_sql(text("""
-                SELECT fecha_emision AS "Fecha", serie_numero AS "Factura", ruc_emisor AS "RUC",
-                       razon_social AS "Proveedor", moneda AS "Moneda", subtotal AS "Subtotal", igv AS "IGV",
-                       total AS "Total", descripcion AS "Descripción"
+                SELECT fecha_emision AS "Fecha", tipo AS "Tipo", serie_numero AS "Número", razon_social AS "Proveedor",
+                       CASE WHEN sustento THEN 'Sí' ELSE 'No' END AS "Sustento", moneda AS "Moneda", total AS "Total",
+                       tipo_cambio AS "T.C.", total_pen AS "Total S/", igv AS "IGV", descripcion AS "Descripción",
+                       motivo AS "Observación"
                 FROM facturas_compra
-                WHERE estado = 'registrada' AND tipo = 'Factura' AND TO_CHAR(fecha_emision, 'YYYY-MM') = :m
-                ORDER BY fecha_emision, serie_numero"""), conn, params={"m": mes})
-        st.write(f"Facturas de compra de {mes}:")
+                WHERE estado = 'registrada' AND TO_CHAR(fecha_emision, 'YYYY-MM') = :m
+                ORDER BY fecha_emision, id"""), conn, params={"m": mes})
+        st.write(f"Compras de {mes}:")
         st.dataframe(df_det, use_container_width=True, hide_index=True)

@@ -66,11 +66,13 @@ MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto
          "Noviembre", "Diciembre"]
 TIPOS = {"01": "Factura", "03": "Boleta", "07": "Nota de crédito", "08": "Nota de débito"}
 
-PROMPT = """Lee el archivo {ruta}. Debe ser un comprobante de pago peruano (factura, boleta, nota de crédito/débito,
-recibo) emitido por un proveedor. Si NO es un comprobante de pago (cotización, guía, estado de cuenta, publicidad,
-captura de un chat, foto de un producto, etc.) responde solo {{"es_comprobante": false, "que_es": "..."}}.
-Si lo es, responde SOLO un JSON (sin texto adicional):
-{{"es_comprobante": true, "tipo": "Factura" | "Boleta" | "Nota de crédito" | "Nota de débito" | "Recibo" | "Otro",
+PROMPT = """Lee el archivo {ruta}. Debe ser el documento de una COMPRA de un negocio peruano: un comprobante de pago
+(factura, boleta, nota de crédito/débito, ticket, recibo) o, si la compra no tuvo comprobante, otra prueba de la compra
+con proveedor y monto (nota de venta, recibo simple, constancia de pago/Yape/transferencia a un proveedor).
+Si NO documenta una compra (cotización, guía de remisión, estado de cuenta, publicidad, captura de un chat, foto de un
+producto, etc.) responde solo {{"es_comprobante": false, "que_es": "..."}}.
+Si la documenta, responde SOLO un JSON (sin texto adicional):
+{{"es_comprobante": true, "tipo": "Factura" | "Boleta" | "Nota de crédito" | "Nota de débito" | "Ticket" | "Recibo" | "Nota de venta" | "Pago sin comprobante" | "Otro",
  "serie_numero": "F001-00001234", "fecha_emision": "AAAA-MM-DD",
  "ruc_emisor": "11 dígitos", "razon_social_emisor": "...",
  "ruc_receptor": "11 dígitos u otro documento del cliente", "nombre_receptor": "...",
@@ -99,6 +101,14 @@ def asegurar_tablas():
                 motivo TEXT,
                 datos JSONB,
                 creado TIMESTAMP DEFAULT (NOW() - INTERVAL '5 hours'))"""))
+        c.execute(text("ALTER TABLE facturas_compra ADD COLUMN IF NOT EXISTS sustento BOOLEAN DEFAULT TRUE"))
+        c.execute(text("ALTER TABLE facturas_compra ADD COLUMN IF NOT EXISTS ref_externa TEXT"))
+        c.execute(text("ALTER TABLE facturas_compra ADD COLUMN IF NOT EXISTS total_pen NUMERIC(12,2)"))
+        c.execute(text("ALTER TABLE facturas_compra ADD COLUMN IF NOT EXISTS tipo_cambio NUMERIC(8,4)"))
+        c.execute(text("UPDATE facturas_compra SET total_pen = total WHERE total_pen IS NULL AND moneda = 'PEN'"))
+        c.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_facturas_compra_ref ON facturas_compra (ref_externa) WHERE ref_externa IS NOT NULL"))
+        c.execute(text("""CREATE TABLE IF NOT EXISTS tipo_cambio_sunat (
+                              fecha DATE PRIMARY KEY, compra NUMERIC(8,4), venta NUMERIC(8,4), fuente TEXT)"""))
         c.execute(text("""CREATE UNIQUE INDEX IF NOT EXISTS ux_facturas_compra_doc
                           ON facturas_compra (ruc_emisor, serie_numero) WHERE ruc_emisor IS NOT NULL AND serie_numero IS NOT NULL"""))
         c.execute(text("""
@@ -114,7 +124,8 @@ def asegurar_tablas():
                 resultado TEXT, PRIMARY KEY (origen, ref))"""))
         c.execute(text("CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT)"))
         ahora = datetime.now().isoformat(timespec="seconds")
-        for k, v in (("facturas_wsp_desde", ahora), ("facturas_correo_desde", date.today().replace(day=1).isoformat())):
+        for k, v in (("facturas_wsp_desde", ahora), ("facturas_correo_desde", date.today().replace(day=1).isoformat()),
+                     ("facturas_correo2_desde", "2026-12-01"), ("compras_preguntar_desde_soles", "20")):
             c.execute(text("INSERT INTO ajustes (clave, valor) VALUES (:k, :v) ON CONFLICT (clave) DO NOTHING"),
                       {"k": k, "v": v})
 
@@ -182,7 +193,8 @@ def limpiar_datos(d):
     d["ruc_emisor"] = re.sub(r"\D", "", str(d.get("ruc_emisor") or "")) or None
     d["ruc_receptor"] = re.sub(r"\D", "", str(d.get("ruc_receptor") or "")) or None
     sn = re.sub(r"\s+", "", str(d.get("serie_numero") or "")).upper()
-    m = re.match(r"^([A-Z0-9]{1,4})-?0*(\d+)$", sn)
+    # formato serie-número solo para comprobantes (F001-123, B001-45, E001-9); los pedidos (8216734425791266) quedan igual
+    m = re.match(r"^([A-Z0-9]{1,4})-?0*(\d+)$", sn) if ("-" in sn or sn[:1].isalpha()) else None
     d["serie_numero"] = f"{m.group(1)}-{int(m.group(2))}" if m else (sn or None)
     try:
         d["fecha_emision"] = date.fromisoformat(str(d.get("fecha_emision") or "")[:10]).isoformat()
@@ -198,28 +210,93 @@ def limpiar_datos(d):
     return d
 
 
+COMPROBANTES = ("Factura", "Boleta", "Nota de crédito", "Nota de débito")
+CON_SUSTENTO = ("Factura", "Boleta", "Nota de crédito", "Nota de débito")   # a nombre del RUC del negocio
+
+
+def tipo_cambio(fecha, _profundidad=0):
+    """Tipo de cambio SUNAT (venta) del día de la compra. Si ese día no hay publicación (domingo, feriado) se usa el
+    último anterior. Fuente: www.sunat.gob.pe/a/txt/tipoCambio.txt (hoy) o api.apis.net.pe (fechas pasadas, origen SUNAT)."""
+    import urllib.request
+    f = date.fromisoformat(str(fecha)[:10])
+    with engine.connect() as c:
+        v = c.execute(text("SELECT venta FROM tipo_cambio_sunat WHERE fecha = :f"), {"f": f}).scalar()
+    if v:
+        return Decimal(v)
+    import time as _t
+    venta = compra = fuente = None
+    for intento in range(4):          # la API gratuita limita consultas seguidas (HTTP 429): se espera y reintenta
+        try:
+            req = urllib.request.Request(f"https://api.apis.net.pe/v1/tipo-cambio-sunat?fecha={f.isoformat()}",
+                                         headers={"User-Agent": "Mozilla/5.0"})
+            j = json.loads(urllib.request.urlopen(req, timeout=20).read())
+            if j.get("venta"):
+                venta, compra, fuente = Decimal(str(j["venta"])), Decimal(str(j.get("compra") or j["venta"])), "apis.net.pe (SUNAT)"
+            break
+        except Exception as e:
+            print(f"   tipo de cambio {f}: {e}")
+            if "429" not in str(e):
+                break
+            _t.sleep(5 * (intento + 1))
+    if venta is None and f == date.today():
+        try:
+            req = urllib.request.Request("https://www.sunat.gob.pe/a/txt/tipoCambio.txt", headers={"User-Agent": "Mozilla/5.0"})
+            partes = urllib.request.urlopen(req, timeout=20).read().decode().strip().split("|")
+            compra, venta, fuente = Decimal(partes[1]), Decimal(partes[2]), "sunat.gob.pe"
+        except Exception as e:
+            print(f"   tipo de cambio SUNAT hoy: {e}")
+    if venta is None:
+        with engine.connect() as c:
+            v = c.execute(text("""SELECT venta FROM tipo_cambio_sunat WHERE fecha < :f AND fecha >= :f - 7
+                                  ORDER BY fecha DESC LIMIT 1"""), {"f": f}).scalar()
+        if v:
+            return Decimal(v)
+        if _profundidad < 7:                       # día sin publicación: el último día anterior publicado
+            return tipo_cambio(f - timedelta(days=1), _profundidad + 1)
+        raise RuntimeError(f"no hay tipo de cambio para {f}")
+    with engine.begin() as c:
+        c.execute(text("""INSERT INTO tipo_cambio_sunat (fecha, compra, venta, fuente) VALUES (:f, :c, :v, :s)
+                          ON CONFLICT (fecha) DO NOTHING"""), {"f": f, "c": compra, "v": venta, "s": fuente})
+    return venta
+
+
+def en_soles(d):
+    """(total_pen, tipo_cambio) de una compra."""
+    if d.get("total") is None:
+        return None, None
+    if d.get("moneda") == "USD" and d.get("fecha_emision"):
+        tc = tipo_cambio(d["fecha_emision"])
+        return (d["total"] * tc).quantize(Decimal("0.01")), tc
+    return d["total"], None
+
+
 def problemas(d):
-    """Por qué una factura leída queda «revisar» (lista vacía = todo bien)."""
+    """Por qué una compra leída queda «revisar»: solo problemas de LECTURA (lista vacía = se registra)."""
     p = []
-    if not d.get("ruc_emisor") or len(d["ruc_emisor"]) != 11:
-        p.append("no se leyó bien el RUC del proveedor")
-    if not d.get("serie_numero") or "-" not in d["serie_numero"]:
-        p.append("no se leyó bien la serie-número")
     if not d.get("fecha_emision"):
         p.append("no se leyó la fecha")
     if d.get("total") is None:
         p.append("no se leyó el total")
-    # Regla del usuario (19-dic): solo vale como factura si dice «Factura» y está a nombre de su RUC
-    if d.get("tipo") != "Factura":
-        p.append(f"no es una factura (es {d.get('tipo') or 'otro comprobante'})")
-    if MI_RUC and d.get("ruc_receptor") and d["ruc_receptor"] != MI_RUC:
-        p.append(f"está a nombre de otro documento ({d['ruc_receptor']}), no de tu RUC {MI_RUC}")
-    elif MI_RUC and not d.get("ruc_receptor"):
-        p.append(f"no aparece tu RUC {MI_RUC}")
+    if d.get("tipo") in COMPROBANTES:
+        if not d.get("ruc_emisor") or len(d["ruc_emisor"]) != 11:
+            p.append("no se leyó bien el RUC del proveedor")
+        if not d.get("serie_numero") or "-" not in d["serie_numero"]:
+            p.append("no se leyó bien la serie-número")
     if d.get("subtotal") is not None and d.get("igv") is not None and d.get("total") is not None:
         if abs(d["subtotal"] + d["igv"] - d["total"]) > Decimal("1.00"):
             p.append(f"subtotal + IGV ({d['subtotal'] + d['igv']}) no da el total ({d['total']})")
     return p
+
+
+def motivo_sin_sustento(d):
+    """Regla del usuario (19-dic): con sustento = factura o boleta (o su nota) a nombre de su RUC. Lo demás se registra
+    igual como compra «sin sustento» (cuenta para el total de compras del mes y el estimado). None = con sustento."""
+    if d.get("tipo") not in CON_SUSTENTO:
+        return f"es {(d.get('tipo') or 'otro documento').lower()}, no factura ni boleta"
+    if MI_RUC and d.get("ruc_receptor") != MI_RUC:
+        return (f"está a nombre de otro documento ({d['ruc_receptor']}), no de tu RUC {MI_RUC}" if d.get("ruc_receptor")
+                else f"no aparece tu RUC {MI_RUC}")
+    return None
 
 
 # ==========================================
@@ -359,7 +436,9 @@ def carpeta_y_nombre(d, ext, estado):
     if estado == "registrada" and d.get("fecha_emision"):
         f = date.fromisoformat(d["fecha_emision"])
         carpeta = f"{NAS_FACTURAS}/{f.year}/{f.month:02d}-{MESES[f.month - 1]}"
-        nombre = f"{f.isoformat()}_{d['ruc_emisor']}_{d['serie_numero']}_{slug(d.get('razon_social_emisor'))}.{ext}"
+        partes = [f.isoformat(), d.get("ruc_emisor") or "", d.get("serie_numero") or "",
+                  slug(d.get("razon_social_emisor")) if d.get("razon_social_emisor") else slug(d.get("tipo") or "COMPRA")]
+        nombre = "_".join(p for p in partes if p) + f".{ext}"
     else:
         carpeta = f"{NAS_FACTURAS}/Por revisar"
         partes = [datetime.now().strftime("%Y-%m-%d_%H%M%S"), d.get("ruc_emisor") or "", d.get("serie_numero") or "",
@@ -374,11 +453,17 @@ def carpeta_y_nombre(d, ext, estado):
 def registrar(d, archivos, origen, origen_detalle):
     """d = datos leídos (limpios); archivos = [(nombre, bytes, ext)]. Devuelve (id, estado, nuevo, motivo)."""
     probs = problemas(d)
-    estado = "revisar" if probs else "registrada"
-    motivo = "; ".join(probs) or None
+    sin = motivo_sin_sustento(d)
+    estado = "revisar" if probs else (d.get("_estado") or "registrada")     # _estado: «confirmar» (preguntar)
+    motivo = "; ".join(probs) or d.get("_motivo") or sin
+    sustento = sin is None
+    d["_sustento"] = sustento
+    total_pen, tc = en_soles(d)
     with engine.begin() as c:
         existente = None
-        if d.get("ruc_emisor") and d.get("serie_numero"):
+        if d.get("_ref"):
+            existente = c.execute(text("SELECT id, estado FROM facturas_compra WHERE ref_externa = :r"), {"r": d["_ref"]}).fetchone()
+        if not existente and d.get("ruc_emisor") and d.get("serie_numero"):
             existente = c.execute(text("SELECT id, estado FROM facturas_compra WHERE ruc_emisor = :r AND serie_numero = :s"),
                                   {"r": d["ruc_emisor"], "s": d["serie_numero"]}).fetchone()
         if existente:
@@ -388,24 +473,27 @@ def registrar(d, archivos, origen, origen_detalle):
             if d.get("_fuente") == "xml":
                 c.execute(text("""UPDATE facturas_compra SET tipo=:tipo, fecha_emision=:fe, razon_social=:rs, ruc_receptor=:rr,
                                   moneda=:mon, subtotal=:sub, igv=:igv, total=:tot, descripcion=COALESCE(:desc, descripcion),
-                                  estado=:est, motivo=:mot WHERE id=:id"""),
+                                  estado=:est, motivo=:mot, sustento=:sus, total_pen=:tpen, tipo_cambio=:tc WHERE id=:id"""),
                           {"tipo": d.get("tipo"), "fe": d["fecha_emision"], "rs": d.get("razon_social_emisor"),
                            "rr": d.get("ruc_receptor"), "mon": d["moneda"], "sub": d["subtotal"], "igv": d["igv"],
                            "tot": d["total"], "desc": d.get("descripcion"), "est": "revisar" if probs else "registrada",
-                           "mot": motivo, "id": id_f})
+                           "mot": motivo, "sus": sustento, "tpen": total_pen, "tc": tc, "id": id_f})
                 estado = "revisar" if probs else "registrada"
         else:
             nuevo = True
             id_f = c.execute(text("""
                 INSERT INTO facturas_compra (tipo, serie_numero, fecha_emision, ruc_emisor, razon_social, ruc_receptor,
-                    moneda, subtotal, igv, total, descripcion, origen, origen_detalle, estado, motivo, datos)
-                VALUES (:tipo, :sn, :fe, :re, :rs, :rr, :mon, :sub, :igv, :tot, :desc, :ori, :det, :est, :mot, CAST(:datos AS JSONB))
+                    moneda, subtotal, igv, total, descripcion, origen, origen_detalle, estado, motivo, sustento, datos,
+                    ref_externa, total_pen, tipo_cambio)
+                VALUES (:tipo, :sn, :fe, :re, :rs, :rr, :mon, :sub, :igv, :tot, :desc, :ori, :det, :est, :mot, :sus,
+                        CAST(:datos AS JSONB), :ref, :tpen, :tc)
                 RETURNING id"""),
                 {"tipo": d.get("tipo"), "sn": d.get("serie_numero"), "fe": d.get("fecha_emision"), "re": d.get("ruc_emisor"),
                  "rs": d.get("razon_social_emisor"), "rr": d.get("ruc_receptor"), "mon": d["moneda"], "sub": d["subtotal"],
                  "igv": d["igv"], "tot": d["total"], "desc": d.get("descripcion"), "ori": origen,
-                 "det": (origen_detalle or "")[:500], "est": estado, "mot": motivo,
-                 "datos": json.dumps(d, default=str, ensure_ascii=False)}).scalar()
+                 "det": (origen_detalle or "")[:500], "est": estado, "mot": motivo, "sus": sustento,
+                 "datos": json.dumps(d, default=str, ensure_ascii=False), "ref": d.get("_ref"), "tpen": total_pen,
+                 "tc": tc}).scalar()
     agregados = 0
     for nombre, datos, ext in archivos:
         h = sha(datos)
@@ -446,9 +534,12 @@ def aviso_registro(d, id_f, estado, nuevo, motivo, agregados, origen):
         return None  # el mismo archivo otra vez: no se molesta
     if not nuevo:
         return f"🧾 {descripcion_corta(d)} ya estaba registrada (#{id_f}); guardé el archivo que faltaba ({via})."
+    if estado == "registrada" and d.get("_sustento"):
+        return f"🧾 Compra registrada *con sustento* (#{id_f}, {via}): {descripcion_corta(d)}. Guardada en el Synology."
     if estado == "registrada":
-        return f"🧾 Factura de compra registrada (#{id_f}, {via}): {descripcion_corta(d)}. Guardada en el Synology."
-    return (f"⚠️ Factura #{id_f} ({via}) quedó *por revisar*: {motivo}.\n{descripcion_corta(d)}\n"
+        return (f"🧾 Compra registrada *sin sustento* (#{id_f}, {via}): {descripcion_corta(d)}.\n"
+                f"Motivo: {motivo}. Suma para el total de compras del mes, pero no vale como comprobante.")
+    return (f"⚠️ Compra #{id_f} ({via}) quedó *por revisar*: {motivo}.\n{descripcion_corta(d)}\n"
             f"Está en Synology → Facturas/Por revisar. Dime aquí los datos correctos o corrígela en el panel "
             f"(Compras → Facturas de compra).")
 
@@ -488,7 +579,12 @@ def procesar_documentos(adjuntos, origen, origen_detalle, nota=None):
         if not leido.get("es_comprobante"):
             print(f"   {nombre}: no es comprobante ({leido.get('que_es')})")
             continue
+        if origen == "correo" and leido.get("tipo") not in COMPROBANTES + ("Ticket", "Recibo"):
+            print(f"   {nombre}: en el correo solo se toman comprobantes ({leido.get('tipo')})")
+            continue
         facturas.append((limpiar_datos(leido), [archivo]))
+    # las boletas que emite el propio negocio (EB01-…) son ventas, no compras
+    facturas = [(d, a) for d, a in facturas if not (MI_RUC and d.get("ruc_emisor") == MI_RUC)]
     avisos = []
     for d, archivos in facturas:
         id_f, estado, nuevo, motivo, agregados = registrar(d, archivos, origen, origen_detalle)
@@ -562,11 +658,12 @@ def _decod(v):
     return "".join(partes)
 
 
-def conectar_gmail():
-    usuario = os.getenv("GMAIL_USER", "").strip()
-    clave = os.getenv("GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
+def conectar_gmail(cuenta=1):
+    sufijo = "" if cuenta == 1 else str(cuenta)
+    usuario = os.getenv(f"GMAIL_USER{sufijo}", "").strip()
+    clave = os.getenv(f"GMAIL_APP_PASSWORD{sufijo}", "").replace(" ", "").strip()
     if not usuario or not clave:
-        raise RuntimeError("faltan GMAIL_USER y GMAIL_APP_PASSWORD en el .env")
+        raise RuntimeError(f"faltan GMAIL_USER{sufijo} y GMAIL_APP_PASSWORD{sufijo} en el .env")
     m = imaplib.IMAP4_SSL("imap.gmail.com", timeout=60)
     m.login(usuario, clave)
     # «Todos» los correos (también los archivados o con etiqueta), en solo lectura
@@ -655,17 +752,20 @@ def corregir(id_f, cambios, aceptar=False):
         d["razon_social_emisor" if k == "razon_social" else k] = v
     d = limpiar_datos(d)
     probs = problemas(d)
+    sin = motivo_sin_sustento(d)
     estado = "registrada" if (aceptar or not probs) else "revisar"
-    motivo = None if estado == "registrada" else "; ".join(probs)
+    motivo = sin if estado == "registrada" else "; ".join(probs)
     if estado == "registrada" and aceptar and probs:
-        motivo = "aceptada a mano: " + "; ".join(probs)
+        motivo = "aceptada a mano: " + "; ".join(probs + ([sin] if sin else []))
     with engine.begin() as c:
         c.execute(text("""UPDATE facturas_compra SET tipo=:tipo, serie_numero=:sn, fecha_emision=:fe, ruc_emisor=:re,
                           razon_social=:rs, ruc_receptor=:rr, moneda=:mon, subtotal=:sub, igv=:igv, total=:tot,
-                          descripcion=:desc, estado=:est, motivo=:mot WHERE id=:id"""),
+                          descripcion=:desc, estado=:est, motivo=:mot, sustento=:sus, total_pen=:tpen,
+                          tipo_cambio=:tc WHERE id=:id"""),
                   {"tipo": d.get("tipo"), "sn": d.get("serie_numero"), "fe": d.get("fecha_emision"), "re": d.get("ruc_emisor"),
                    "rs": d.get("razon_social_emisor"), "rr": d.get("ruc_receptor"), "mon": d["moneda"], "sub": d["subtotal"],
-                   "igv": d["igv"], "tot": d["total"], "desc": d.get("descripcion"), "est": estado, "mot": motivo, "id": id_f})
+                   "igv": d["igv"], "tot": d["total"], "desc": d.get("descripcion"), "est": estado, "mot": motivo,
+                   "sus": sin is None, "tpen": en_soles(d)[0], "tc": en_soles(d)[1], "id": id_f})
         archivos = c.execute(text("SELECT id, extension, ruta_nas FROM facturas_compra_archivos WHERE id_factura = :i"),
                              {"i": id_f}).fetchall()
     if estado == "registrada" and d.get("fecha_emision"):
@@ -683,12 +783,246 @@ def corregir(id_f, cambios, aceptar=False):
     return estado, motivo
 
 
+def registrar_manual(fecha, total, proveedor=None, descripcion=None, moneda="PEN", origen="manual", detalle=None):
+    """Compra sin documento (o con uno que no se puede adjuntar): se anota para el total del mes, sin sustento."""
+    d = limpiar_datos({"tipo": "Pago sin comprobante", "fecha_emision": fecha, "total": total, "moneda": moneda,
+                       "razon_social_emisor": proveedor, "descripcion": descripcion})
+    if not d["fecha_emision"] or d["total"] is None or d["total"] <= 0:
+        raise ValueError("falta la fecha (AAAA-MM-DD) o el monto")
+    id_f, estado, nuevo, motivo, _ = registrar(d, [], origen, detalle or "anotada a mano")
+    generar_indice()
+    return id_f
+
+
 def leer_archivo_nas(ruta):
     r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", NAS_SSH, f"cat {shlex.quote(ruta)}"],
                        capture_output=True, timeout=120)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.decode(errors="ignore")[-200:])
     return r.stdout
+
+
+# ==========================================
+# Segunda cuenta Gmail (personal): pedidos AliExpress y consumos de tarjeta BCP
+# ==========================================
+# En esta cuenta NO se leen adjuntos: hay recibos personales (luz, edificio, internet) y los consumos ya llegan por BCP.
+GASTO_NEGOCIO = r"FACEBK|FACEBOOK|META ?ADS|META PLATFORMS|TIKTOK|GOOGLE|ANTHROPIC|CLAUDE|OPENAI|PUNTO\.?PE|HOSTINGER|" \
+                r"CLOUDFLARE|DIGITALOCEAN|AMAZON WEB|AWS|CANVA|CAPCUT|NAMECHEAP|GODADDY|WOOCOMMERCE|WORDPRESS"
+GASTO_OTRO_PROCESO = r"ALIEXPRESS|SHALOM|SUNAT"        # AliExpress por sus correos; Shalom por factura; SUNAT = impuestos
+GASTO_PERSONAL = r"SUPERMARKET|SUPERMERCADO|PLAZA ?VEA|TOTTUS|WONG|METRO|OXXO|TAMBO|KFC|BEMBOS|PIZZA|RESTAUR|" \
+                 r"NETFLIX|SPOTIFY|DISNEY|UBER|CABIFY|DIDI|RAPPI|PEDIDOSYA"
+
+
+def texto_correo(msg):
+    import html as _html
+    for tipo in ("text/html", "text/plain"):
+        for parte in msg.walk():
+            if parte.get_content_type() == tipo:
+                t = parte.get_payload(decode=True).decode(parte.get_content_charset() or "utf-8", "ignore")
+                if tipo == "text/html":
+                    t = re.sub(r"(?is)<(script|style).*?</\1>", " ", t)
+                    t = re.sub(r"<br\s*/?>|</(p|div|tr|td|li|h\d)>", "\n", t)
+                    t = _html.unescape(re.sub(r"<[^>]+>", " ", t))
+                lineas = [l.strip() for l in t.splitlines() if l.strip() and not set(l.strip()) <= set("\u200c .")]
+                return "\n".join(lineas)
+    return ""
+
+
+def fecha_correo(msg):
+    from zoneinfo import ZoneInfo
+    try:
+        return email.utils.parsedate_to_datetime(msg.get("Date")).astimezone(ZoneInfo("America/Lima")).date().isoformat()
+    except Exception:
+        return date.today().isoformat()
+
+
+def _usd(t):
+    m = re.search(r"Total del pedido\s*(US\s*\$|S/|\$)\s*([\d,.]+)", t)
+    if not m:
+        return None, None
+    return ("PEN" if m.group(1) == "S/" else "USD"), num(m.group(2))
+
+
+def procesar_aliexpress(msg, asunto, gid):
+    """Devuelve (texto para el log, cambió algo)."""
+    t = texto_correo(msg)
+    fecha = fecha_correo(msg)
+    pedido = re.search(r"\b(\d{15,17})\b", asunto + " " + t)
+    pedido = pedido.group(1) if pedido else None
+    a = asunto.lower()
+    if "cancelado" in a or "cancelad" in t[:600].lower():
+        if not pedido:
+            return "cancelación sin número de pedido", False
+        with engine.begin() as c:
+            n = c.execute(text("""UPDATE facturas_compra SET estado = 'anulada', motivo = 'pedido cancelado por AliExpress'
+                                  WHERE ref_externa = :r AND estado <> 'anulada'"""), {"r": f"aliexpress:{pedido}"}).rowcount
+        return f"pedido {pedido} cancelado ({'anulado' if n else 'no estaba registrado'})", bool(n)
+    if "reembolso" in a:
+        m = re.search(r"([\d.,]+)\s*USD", t) or re.search(r"US\s*\$\s*([\d.,]+)", t)
+        monto = num(m.group(1)) if m else None
+        if not monto:
+            return "reembolso sin monto", False
+        with engine.connect() as c:
+            ped = c.execute(text("SELECT id, estado FROM facturas_compra WHERE ref_externa = :r"),
+                            {"r": f"aliexpress:{pedido}"}).fetchone() if pedido else None
+        if pedido and not ped:
+            return f"reembolso de pedido {pedido}, que no es del negocio", False
+        if ped and ped[1] == "anulada":
+            return f"reembolso de pedido {pedido} cancelado (ya no cuenta)", False
+        d = {"tipo": "Reembolso", "fecha_emision": fecha, "moneda": "USD", "total": -monto,
+             "razon_social_emisor": "AliExpress", "serie_numero": pedido,
+             "descripcion": f"Reembolso AliExpress{' pedido ' + pedido if pedido else ''}", "_ref": f"aliexpress-reemb:{gid}"}
+        if not pedido:      # no dice de qué pedido es: puede ser de otro negocio → se pregunta
+            d["_estado"] = "confirmar"
+            d["_motivo"] = "reembolso sin número de pedido: ¿es de un pedido de tu negocio?"
+        registrar(limpiar_datos(d) | {"_estado": d.get("_estado"), "_motivo": d.get("_motivo"), "_ref": d["_ref"]},
+                  [], "correo", asunto)
+        return f"reembolso US$ {monto}", True
+    if not pedido or not ("confirmado" in a or "enviado" in a):
+        return "aviso de AliExpress sin compra", False
+    moneda, total = _usd(t)
+    if total is None:
+        return f"pedido {pedido} sin total", False
+    envio = re.search(r"Env[ií]o a\s*\n(.+?)\n", t)
+    envio = envio.group(1) if envio else ""
+    rucs = re.findall(r"RUC\s*:?\s*(\d{11})", envio)
+    if rucs and MI_RUC not in rucs:
+        return f"pedido {pedido} enviado a otro negocio (RUC {rucs[0]})", False
+    items = re.findall(r"\n([^\n]{6,60}\.\.\.)\n", t)
+    d = limpiar_datos({"tipo": "Pedido AliExpress", "fecha_emision": fecha, "moneda": moneda, "total": total,
+                       "razon_social_emisor": "AliExpress", "serie_numero": pedido,
+                       "descripcion": "; ".join(dict.fromkeys(items))[:120] or f"Pedido AliExpress {pedido}"})
+    d["_ref"] = f"aliexpress:{pedido}"
+    if not rucs:
+        d["_estado"], d["_motivo"] = "confirmar", f"pedido AliExpress enviado a «{envio[:60]}»: ¿es de tu negocio?"
+    with engine.connect() as c:
+        if c.execute(text("SELECT 1 FROM facturas_compra WHERE ref_externa = :r"), {"r": d["_ref"]}).scalar():
+            return f"pedido {pedido} ya registrado", False
+    registrar(d, [], "correo", asunto)
+    return f"pedido {pedido} {moneda} {total}", True
+
+
+def procesar_consumo_bcp(msg, asunto, gid):
+    t = texto_correo(msg).replace("\n", " ")
+    m = re.search(r"consumo de\s+(S/|\$|US\$)\s*([\d,.]+)\s+con tu\s+(.+?)\s+en\s+(.+?)\.\s", t)
+    if not m:
+        return "consumo sin datos", False
+    moneda = "PEN" if m.group(1) == "S/" else "USD"
+    monto, comercio = num(m.group(2)), re.sub(r"\s+", " ", m.group(4)).strip()
+    op = re.search(r"N[úu]mero de operaci[óo]n\s+(\d+)", t)
+    f = re.search(r"Fecha y hora\s+(\d{1,2}) de (\w+) de (\d{4})", t)
+    fecha = fecha_correo(msg)
+    if f:
+        mes = [x.lower() for x in MESES].index(f.group(2).lower()) + 1 if f.group(2).capitalize() in MESES else None
+        if mes:
+            fecha = date(int(f.group(3)), mes, int(f.group(1))).isoformat()
+    cu = comercio.upper()
+    palabra = lambda patron: re.search(rf"(?<![A-Z])(?:{patron})(?![A-Z])", cu)   # palabras completas (HUBERT ≠ UBER)
+    if palabra(GASTO_OTRO_PROCESO):
+        return f"{comercio}: lo registra otro proceso", False
+    if palabra(GASTO_PERSONAL):
+        return f"{comercio}: personal", False
+    d = limpiar_datos({"tipo": "Pago con tarjeta", "fecha_emision": fecha, "moneda": moneda, "total": monto,
+                       "razon_social_emisor": comercio, "descripcion": f"Consumo tarjeta BCP en {comercio}"})
+    d["_ref"] = f"bcp:{op.group(1) if op else gid}:{fecha}"
+    if not palabra(GASTO_NEGOCIO):
+        umbral = Decimal(ajuste("compras_preguntar_desde_soles") or "20")
+        soles = en_soles(d)[0] or monto
+        if soles < umbral:
+            return f"{comercio} S/ {soles}: menor a S/ {umbral}, no se pregunta", False
+        d["_estado"], d["_motivo"] = "confirmar", "¿es un gasto del negocio?"
+    with engine.connect() as c:
+        if c.execute(text("SELECT 1 FROM facturas_compra WHERE ref_externa = :r"), {"r": d["_ref"]}).scalar():
+            return f"{comercio}: ya registrado", False
+    registrar(d, [], "correo", asunto)
+    return f"{comercio} {moneda} {monto} ({d.get('_estado') or 'negocio'})", True
+
+
+def procesar_correo2(simular=False):
+    desde = date.fromisoformat(ajuste("facturas_correo2_desde")[:10])
+    m = conectar_gmail(2)
+    cambios = False
+    with engine.connect() as c:
+        ultimo_id = c.execute(text("SELECT COALESCE(MAX(id), 0) FROM facturas_compra")).scalar()
+    try:
+        for consulta, funcion in ((f"from:aliexpress after:{desde:%Y/%m/%d}", procesar_aliexpress),
+                                  (f'subject:"Realizaste un consumo" after:{desde:%Y/%m/%d}', procesar_consumo_bcp)):
+            typ, data = m.search(None, "X-GM-RAW", f'"{consulta.replace(chr(34), chr(92) + chr(34))}"')
+            ids = (data[0] or b"").split()
+            print(f"[compras] cuenta 2 · {consulta}: {len(ids)} correos")
+            for i in ids:
+                typ, meta = m.fetch(i, "(X-GM-MSGID)")
+                gid = re.search(rb"X-GM-MSGID (\d+)", meta[0] if isinstance(meta[0], bytes) else meta[0][0]).group(1).decode()
+                if ya_visto("correo2", gid):
+                    continue
+                typ, raw = m.fetch(i, "(BODY.PEEK[])")
+                msg = email.message_from_bytes(raw[0][1])
+                asunto = _decod(msg.get("Subject"))
+                if simular:
+                    print(" ·", asunto[:90])
+                    continue
+                try:
+                    resultado, cambio = funcion(msg, asunto, gid)
+                except Exception as e:
+                    print(f"   error en «{asunto[:60]}»: {e}")
+                    continue
+                print(f" · {asunto[:70]} → {resultado}")
+                marcar_visto("correo2", gid, resultado)
+                cambios = cambios or cambio
+    finally:
+        try:
+            m.logout()
+        except Exception:
+            pass
+    # resumen al grupo de lo que se registró solo (lo «por confirmar» va en su propio mensaje)
+    with engine.connect() as c:
+        nuevas = c.execute(text("""SELECT id, fecha_emision, razon_social, moneda, total, total_pen, tipo FROM facturas_compra
+                                   WHERE id > :u AND estado = 'registrada' AND origen = 'correo' ORDER BY fecha_emision, id"""),
+                           {"u": ultimo_id}).fetchall()
+        anuladas = c.execute(text("""SELECT id, serie_numero FROM facturas_compra WHERE estado = 'anulada'
+                                     AND COALESCE(datos->>'_avisada', '') = ''""")).fetchall()
+    if nuevas or anuladas:
+        lineas = [f"• #{f.id} {f.fecha_emision:%d/%m} · {f.razon_social} · S/ {f.total_pen:,.2f}"
+                  + (f" (US$ {f.total:,.2f})" if f.moneda == "USD" else "") for f in nuevas]
+        lineas += [f"• #{f.id} pedido AliExpress {f.serie_numero}: cancelado, no cuenta" for f in anuladas]
+        avisar("🧾 *Compras del correo personal* (sin sustento, suman al total del mes):\n" + "\n".join(lineas))
+        if anuladas:
+            with engine.begin() as c:
+                c.execute(text("""UPDATE facturas_compra SET datos = COALESCE(datos, '{}'::jsonb) || '{"_avisada": "1"}'::jsonb
+                                  WHERE id = ANY(:ids)"""), {"ids": [f.id for f in anuladas]})
+    return cambios
+
+
+def preguntar_pendientes():
+    """Avisa en el grupo SUNAT las compras que esperan «sí/no» (una vez por compra)."""
+    with engine.connect() as c:
+        filas = c.execute(text("""SELECT id, fecha_emision, razon_social, moneda, total, total_pen, motivo FROM facturas_compra
+                                  WHERE estado = 'confirmar' AND COALESCE(datos->>'_preguntado', '') = ''
+                                  ORDER BY fecha_emision, id""")).fetchall()
+    if not filas:
+        return
+    lineas = []
+    for f in filas:
+        monto = f"S/ {f.total_pen:,.2f}" + (f" (US$ {f.total:,.2f})" if f.moneda == "USD" else "")
+        lineas.append(f"• *#{f.id}* {f.fecha_emision:%d/%m} · {f.razon_social} · {monto} — {f.motivo}")
+    avisar("❓ *Compras por confirmar* (no sé si son del negocio; mientras tanto no suman):\n" + "\n".join(lineas)
+           + "\nResponde por ejemplo «#12 sí» o «#12 no» (puedes poner varias: «sí #12 #13, no #14»).")
+    with engine.begin() as c:
+        c.execute(text("""UPDATE facturas_compra SET datos = COALESCE(datos, '{}'::jsonb) || '{"_preguntado": "1"}'::jsonb
+                          WHERE id = ANY(:ids)"""), {"ids": [f.id for f in filas]})
+
+
+def confirmar(id_f, es_negocio):
+    with engine.begin() as c:
+        f = c.execute(text("SELECT estado FROM facturas_compra WHERE id = :i"), {"i": id_f}).fetchone()
+        if not f:
+            raise ValueError(f"no existe la compra #{id_f}")
+        if f[0] != "confirmar":
+            raise ValueError(f"la compra #{id_f} no está por confirmar (estado {f[0]})")
+        c.execute(text("""UPDATE facturas_compra SET estado = :e, motivo = :m WHERE id = :i"""),
+                  {"e": "registrada" if es_negocio else "descartada",
+                   "m": "confirmada como gasto del negocio" if es_negocio else "no es del negocio (confirmado)", "i": id_f})
+    generar_indice()
 
 
 # ==========================================
@@ -700,34 +1034,37 @@ def generar_indice():
     with engine.connect() as c:
         filas = c.execute(text("""
             SELECT f.id, f.fecha_emision, f.tipo, f.serie_numero, f.ruc_emisor, f.razon_social, f.moneda, f.subtotal,
-                   f.igv, f.total, f.descripcion, f.origen, f.estado, f.motivo, f.creado,
+                   f.igv, f.total, f.tipo_cambio, f.total_pen, f.descripcion, f.origen, f.estado, f.sustento, f.motivo,
+                   f.creado,
                    (SELECT string_agg(a.ruta_nas, ' | ' ORDER BY a.id) FROM facturas_compra_archivos a WHERE a.id_factura = f.id)
-            FROM facturas_compra f ORDER BY f.fecha_emision NULLS LAST, f.id""")).fetchall()
+                       AS archivos
+            FROM facturas_compra f ORDER BY f.fecha_emision NULLS LAST, f.id""")).mappings().fetchall()
+    fl = lambda v: float(v) if v is not None else None
     wb = Workbook()
     ws = wb.active
-    ws.title = "Facturas"
-    cab = ["#", "Fecha emisión", "Tipo", "Serie-Número", "RUC proveedor", "Proveedor", "Moneda", "Subtotal", "IGV",
-           "Total", "Descripción", "Origen", "Estado", "Observación", "Registrada", "Archivos en Synology"]
-    ws.append(cab)
+    ws.title = "Compras"
+    ws.append(["#", "Fecha emisión", "Tipo", "Serie-Número / Pedido", "RUC proveedor", "Proveedor", "Moneda", "Subtotal",
+               "IGV", "Total", "Tipo de cambio", "Total S/", "Descripción", "Origen", "Estado", "Sustento", "Observación",
+               "Registrada", "Archivos en Synology"])
     for f in filas:
-        ws.append([f[0], f[1], f[2], f[3], f[4], f[5], f[6], float(f[7]) if f[7] is not None else None,
-                   float(f[8]) if f[8] is not None else None, float(f[9]) if f[9] is not None else None,
-                   f[10], f[11], f[12], f[13], f[14], (f[15] or "").replace(NAS_FACTURAS + "/", "")])
+        ws.append([f["id"], f["fecha_emision"], f["tipo"], f["serie_numero"], f["ruc_emisor"], f["razon_social"], f["moneda"],
+                   fl(f["subtotal"]), fl(f["igv"]), fl(f["total"]), fl(f["tipo_cambio"]), fl(f["total_pen"]), f["descripcion"],
+                   f["origen"], f["estado"], "Sí" if f["sustento"] else "No", f["motivo"], f["creado"],
+                   (f["archivos"] or "").replace(NAS_FACTURAS + "/", "")])
     resumen = wb.create_sheet("Por mes")
-    resumen.append(["Mes", "Moneda", "Comprobantes", "Subtotal", "IGV (crédito fiscal)", "Total"])
+    resumen.append(["Mes", "Compras", "Con sustento (S/)", "Sin sustento (S/)", "Total compras (S/)", "IGV (de las con sustento)"])
     meses = {}
     for f in filas:
-        if f[12] != "registrada" or not f[1]:
+        if f["estado"] != "registrada" or not f["fecha_emision"]:
             continue
-        signo = -1 if f[2] == "Nota de crédito" else 1
-        k = (f[1].strftime("%Y-%m"), f[6])
-        r = meses.setdefault(k, [0, 0.0, 0.0, 0.0])
+        signo = -1 if f["tipo"] == "Nota de crédito" else 1
+        r = meses.setdefault(f["fecha_emision"].strftime("%Y-%m"), [0, 0.0, 0.0, 0.0])
         r[0] += 1
-        r[1] += signo * float(f[7] or 0)
-        r[2] += signo * float(f[8] or 0)
-        r[3] += signo * float(f[9] or 0)
-    for (mes, mon), r in sorted(meses.items(), reverse=True):
-        resumen.append([mes, mon, r[0], round(r[1], 2), round(r[2], 2), round(r[3], 2)])
+        r[1 if f["sustento"] else 2] += signo * float(f["total_pen"] or 0)
+        if f["sustento"]:
+            r[3] += signo * float(f["igv"] or 0)
+    for mes, r in sorted(meses.items(), reverse=True):
+        resumen.append([mes, r[0], round(r[1], 2), round(r[2], 2), round(r[1] + r[2], 2), round(r[3], 2)])
     for hoja in (ws, resumen):
         for celda in hoja[1]:
             celda.font = Font(bold=True, color="FFFFFF")
@@ -777,6 +1114,13 @@ def main():
     cambios = False
     if a.whatsapp:
         cambios |= bool(procesar_whatsapp())
+    if a.correo and os.getenv("GMAIL_USER2"):
+        try:
+            cambios |= bool(procesar_correo2(a.simular))
+            if not a.simular:
+                preguntar_pendientes()
+        except Exception as e:
+            print(f"[compras] cuenta 2: {e}")
     if a.correo:
         try:
             cambios |= bool(procesar_correo(a.simular))
