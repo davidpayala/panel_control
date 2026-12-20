@@ -1,12 +1,11 @@
 #!/home/panel-control/panel-control/.venv/bin/python
 """
-claude_consumo.py — Cuánto se consume de Claude y en qué (pedido del usuario, 19-dic-2026).
+claude_consumo.py — Cuánto consumen de Claude los procesos automáticos y en qué (pedido del usuario, 19-dic-2026).
 
 Fuente: los registros que Claude Code guarda de cada sesión en ~/.claude/projects/*/*.jsonl (cada respuesta
 trae su modelo y sus tokens). Se importan de forma incremental a la tabla claude_consumo (una fila por
-respuesta) y cada sesión se clasifica por proceso:
-  · conversaciones con Claude Code (las que tiene David, como esta),
-  · procesos automáticos (claude -p): guías Shalom, E-service, agentes de los grupos, Yape, SEO, perfiles…
+respuesta) y cada sesión se clasifica por proceso automático (claude -p): guías Shalom, E-service, agentes de
+los grupos, Yape, SEO, perfiles… Las conversaciones con Claude Code (las de David) NO se incluyen, a pedido suyo.
 El costo es el EQUIVALENTE a precio de API (US$ por millón de tokens); si la cuenta usa un plan de Claude,
 sirve para comparar en qué se consume, no es lo que se cobra.
 
@@ -14,7 +13,6 @@ Uso (también es la herramienta del agente del grupo «Claude»):
     ./claude_consumo.py resumen [--dias N]          # total, por proceso y por modelo, contra el periodo anterior
     ./claude_consumo.py por-dia [--dias N]          # total de cada día
     ./claude_consumo.py proceso "NOMBRE" [--dias N] # detalle de un proceso: llamadas, modelo, costo medio, días
-    ./claude_consumo.py sesiones [--dias N] [--n N] # conversaciones más caras con su tema (primer mensaje)
     ./claude_consumo.py semanal                     # publica el resumen de la semana en el grupo «Claude» (cron)
     ./claude_consumo.py importar                    # solo importa lo nuevo
 """
@@ -49,7 +47,7 @@ REGLAS = [
     (r"dentro del grupo de WhatsApp «([^»]+)»", None),          # agentes de grupos (nombre del grupo)
     (r"Llegó este Yape", "Revisión Yape (investigar pagos)"),
     (r"análisis semanal de SEO", "Resumen SEO semanal"),
-    (r"gu[ií]a/ticket de la agencia Shalom", "Guías Shalom (leer fotos)"),
+    (r"gu[ií]a/ticket de la agencia Shalom|foto de gu[ií]a Shalom", "Guías Shalom (leer fotos)"),
     (r"motorizado|cuadre|comprobante de pago|-tmp-eserv", "E-service (leer fotos y cuadres)"),
     (r"lente de contacto de color \(producto|-tmp-mlfotos", "Mercado Libre (revisar fotos)"),
     (r"foto ORIGINAL|foto original|-tmp-buscar-raw|fotos de producto del lente", "Búsqueda de fotos RAW"),
@@ -160,6 +158,8 @@ def importar():
             if not proceso:
                 tipo, proceso = clasificar(carpeta, entry, primero)
                 tema = re.sub(r"\s+", " ", primero or "")[:200]
+        if tipo == "conversacion":       # el usuario no quiere incluir sus conversaciones con Claude Code (19-dic)
+            filas = {}
         with engine.begin() as c:
             for f in filas.values():
                 fecha = None
@@ -222,7 +222,7 @@ def resumen(a):
     importar()
     act, ant, proc, proc_ant, mods = totales(a.dias)
     cambio = f" ({(float(act[0]) / float(ant[0]) - 1) * 100:+.0f} % vs los {a.dias} días anteriores: {_usd(ant[0])})" if ant[0] else ""
-    print(f"ÚLTIMOS {a.dias} DÍAS: {_usd(act[0])} equivalente API{cambio} · {act[2]} sesiones · {act[1]} respuestas")
+    print(f"ÚLTIMOS {a.dias} DÍAS (solo procesos automáticos): {_usd(act[0])} equivalente API{cambio} · {act[2]} llamadas · {act[1]} respuestas")
     print("POR PROCESO:")
     for p in proc:
         pa = proc_ant.get(p.proceso)
@@ -236,11 +236,10 @@ def resumen(a):
 def por_dia(a):
     importar()
     with engine.connect() as c:
-        for r in c.execute(text("""SELECT fecha::date AS d, SUM(costo_usd) AS c,
-                                          SUM(CASE WHEN tipo = 'conversacion' THEN costo_usd ELSE 0 END) AS conv
+        for r in c.execute(text("""SELECT fecha::date AS d, SUM(costo_usd) AS c, COUNT(DISTINCT sesion) AS n
                                    FROM claude_consumo WHERE fecha >= NOW() - make_interval(days => :n) GROUP BY 1 ORDER BY 1"""),
                             {"n": a.dias}):
-            print(f"  {r.d:%a %d-%m}: {_usd(r.c)} (conversaciones {_usd(r.conv)}, automáticos {_usd(float(r.c) - float(r.conv))})")
+            print(f"  {r.d:%a %d-%m}: {_usd(r.c)} · {r.n} llamadas")
 
 
 def proceso(a):
@@ -261,26 +260,13 @@ def proceso(a):
     print("POR DÍA: " + " · ".join(f"{d.d:%d-%m} {_usd(d.c)} ({d.ses})" for d in dias))
 
 
-def sesiones(a):
-    importar()
-    with engine.connect() as c:
-        for s in c.execute(text("""SELECT k.sesion, MIN(k.fecha) AS ini, MAX(k.fecha) AS fin, SUM(k.costo_usd) AS c, COUNT(*) AS n,
-                                          MAX(ar.tema) AS tema
-                                   FROM claude_consumo k LEFT JOIN claude_consumo_archivos ar ON ar.ruta LIKE '%' || k.sesion || '.jsonl'
-                                   WHERE k.tipo = 'conversacion' AND k.fecha >= NOW() - make_interval(days => :d)
-                                   GROUP BY k.sesion ORDER BY c DESC LIMIT :n"""), {"d": a.dias, "n": a.n}):
-            print(f"  {_usd(s.c)} · {s.ini:%d-%m %H:%M}→{s.fin:%d-%m %H:%M} · {s.n} respuestas · tema: {(s.tema or '—')[:140]}")
-
-
 def semanal(_a):
     importar()
     act, ant, proc, proc_ant, mods = totales(7)
     total = float(act[0])
-    conv = sum(float(p.c) for p in proc if p.tipo == "conversacion")
-    lineas = [f"🤖 *Consumo de Claude · últimos 7 días*",
-              f"Total: *{_usd(total)}*" + (f" ({(total / float(ant[0]) - 1) * 100:+.0f} % vs la semana anterior, {_usd(ant[0])})" if ant[0] else ""),
-              f"• Conversaciones con Claude Code: {_usd(conv)} ({conv / total * 100:.0f} %)" if total else "",
-              f"• Procesos automáticos: {_usd(total - conv)} ({(total - conv) / total * 100:.0f} %)" if total else "",
+    lineas = [f"🤖 *Consumo de Claude · procesos automáticos · últimos 7 días*",
+              f"Total: *{_usd(total)}*" + (f" ({(total / float(ant[0]) - 1) * 100:+.0f} % vs la semana anterior, {_usd(ant[0])})" if ant[0] else "")
+              + f" · {act[2]} llamadas",
               "", "*Dónde más se consume:*"]
     for p in proc[:7]:
         pa = proc_ant.get(p.proceso)
@@ -288,7 +274,7 @@ def semanal(_a):
         lineas.append(f"• {p.proceso}: {_usd(p.c)} ({float(p.c) / total * 100:.0f} %){tend}")
     lineas += ["", "*Por modelo:* " + " · ".join(f"{m.modelo.replace('claude-', '')} {_usd(m.c)}" for m in mods),
                "", "_Es el equivalente a precio de API (sirve para comparar). Pregúntame aquí: «¿en qué más se consume?», "
-                   "«¿cuánto gastó E-service?», «¿qué conversación costó más?»._"]
+                   "«¿cuánto gastó E-service?», «¿cómo va por día?»._"]
     msg = "\n".join(l for l in lineas if l is not None)
     print(msg)
     import grupos_wsp
@@ -301,8 +287,6 @@ def main():
     p = sp.add_parser("resumen"); p.add_argument("--dias", type=int, default=7); p.set_defaults(f=resumen)
     p = sp.add_parser("por-dia"); p.add_argument("--dias", type=int, default=14); p.set_defaults(f=por_dia)
     p = sp.add_parser("proceso"); p.add_argument("nombre"); p.add_argument("--dias", type=int, default=30); p.set_defaults(f=proceso)
-    p = sp.add_parser("sesiones"); p.add_argument("--dias", type=int, default=7); p.add_argument("--n", type=int, default=10)
-    p.set_defaults(f=sesiones)
     sp.add_parser("semanal").set_defaults(f=semanal)
     sp.add_parser("importar").set_defaults(f=lambda a: print("nuevas respuestas:", importar()))
     a = ap.parse_args()

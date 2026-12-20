@@ -163,16 +163,14 @@ AGENTES = {
         "id": "120363435188404161@g.us",
         "herramienta": "./claude_consumo.py",
         "objetivo": (
-            "El consumo de Claude en KM Lentes: cuánto se consume en total, en qué procesos, conversaciones y modelos, "
+            "El consumo de Claude de los procesos automáticos de KM Lentes: cuánto en total, en qué procesos y modelos, "
             "cómo cambia por día o semana, y cómo se podría consumir menos."),
         "notas": (
             "- Las cifras son el EQUIVALENTE a precio de API (US$), sirven para comparar; si la cuenta usa un plan de Claude no "
             "es lo que se cobra. Dilo cuando hables de dinero.\n"
-            "- «Conversaciones con Claude Code» son las sesiones donde David le pide cambios a Claude (con Opus): suelen ser casi "
-            "todo el consumo. En una conversación larga cada respuesta vuelve a leer todo lo anterior (lectura de caché), por eso "
-            "una conversación que dura días sale cara: empezar una nueva por tema la abarata. Usa «sesiones» para ver cuáles.\n"
-            "- Los procesos automáticos (E-service, guías, Yape, grupos…) usan Haiku o Sonnet y cuestan poco; usa «proceso» "
-            "para el detalle de uno.\n"
+            "- Solo se miden los procesos automáticos (E-service, guías, Yape, agentes de los grupos, perfiles, Mercado Libre…). "
+            "Las conversaciones de David con Claude Code NO se incluyen (pedido suyo): no las menciones ni las estimes.\n"
+            "- Usa «proceso» para el detalle de uno (modelo, llamadas, costo por llamada, días).\n"
             "- Solo consultas: no cambies modelos ni procesos desde aquí; si sugiere un cambio, lo ve David con Claude Code."),
     },
     "SUNAT": {
