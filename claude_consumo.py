@@ -56,6 +56,8 @@ REGLAS = [
     (r"revisor quincenal de WAHA", "Revisión WAHA (quincenal)"),
     (r"factura", "Facturas de compra (leer)"),
     (r"Revisión mensual de TikTok Shop", "TikTok Shop (revisión mensual)"),
+    (r"REGLA DE ORO DE CATEGOR", "Textos del bot de marketing"),
+    (r"proponerle tareas de gestión", "Agente semanal (plan de tareas)"),
     (r"^\s*responde solo: ok", "Pruebas"),
 ]
 

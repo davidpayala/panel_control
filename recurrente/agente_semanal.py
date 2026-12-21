@@ -8,15 +8,15 @@ Qué hace (una vez por semana):
      resultados del bot de marketing.
   3. Guarda el resultado en dos tablas nuevas (agente_reportes y agente_recompra)
      para que lo veas en el ERP (módulo REPORTE).
-  4. Opcional: pide a Ollama (IA local) un plan de acciones en lenguaje natural.
+  4. Opcional: pide a Claude (Haiku) un plan de acciones en lenguaje natural.
 
 NO envía ningún mensaje de WhatsApp. NO modifica ventas ni stock.
 Además prepara los GRUPOS del bot de marketing (tabla bot_grupos) y, solo para el grupo 4,
 marca «sin publicidad» a quien ya recibió 3 mensajes sin responder (se puede apagar con AUTO_SIN_MKT=0).
 
 Uso:
-    python agente_semanal.py              # análisis completo (usa Ollama si está encendido)
-    python agente_semanal.py --sin-ia     # solo números, sin Ollama
+    python agente_semanal.py              # análisis completo (con plan de Claude)
+    python agente_semanal.py --sin-ia     # solo números, sin IA
     python agente_semanal.py --prueba     # no guarda nada, solo muestra el resultado
 
 Parámetros opcionales en tu archivo .env (todos tienen valor por defecto):
@@ -32,7 +32,7 @@ Parámetros opcionales en tu archivo .env (todos tienen valor por defecto):
     MAX_SIN_RESPUESTA_G4=3      mensajes sin respuesta tras los cuales el grupo 4 pasa a «sin publicidad»
     AUTO_SIN_MKT=1              0 = no marcar automáticamente a nadie como «sin publicidad»
     AUTO_RESPUESTA_MIN_TELEFONOS=3  mismo texto largo desde N teléfonos distintos = respuesta automática
-    OLLAMA_URL / OLLAMA_MODEL   ya los usa tu bot de marketing
+    CLAUDE_MODELO_TEXTOS=haiku   modelo de Claude para el plan (claude_cli.py)
 """
 import argparse
 import calendar
@@ -959,7 +959,7 @@ def construir_alertas(f, ventas, tendencia, clientes_mes, segmentos, n_sin_tel, 
 
 
 # ==============================================================================
-# RESUMEN CON IA LOCAL (Ollama) — opcional
+# RESUMEN CON IA (Claude Haiku) — opcional
 # ==============================================================================
 _RECHAZO = re.compile(r"\b(no puedo|no me es posible|lo siento|no estoy en condiciones|no puedo ayudarte|"
                       r"i can't|i cannot|i'm sorry)\b", re.I)
@@ -971,39 +971,27 @@ def _parece_rechazo(texto):
     return bool(_RECHAZO.search(texto[:200])) and len(lineas_plan) < 2
 
 
-def resumen_ollama(alertas):
-    url = os.getenv("OLLAMA_URL", "http://localhost:11434").rstrip("/") + "/api/chat"
-    modelo = os.getenv("OLLAMA_MODEL", "llama3.1")
+def resumen_ia(alertas):
+    """Plan de tareas en lenguaje natural con Claude (Haiku). Antes era Ollama local (cambiado el 21-dic-2026)."""
+    from claude_cli import texto as claude_texto, ErrorClaude
     datos = "\n".join(f"- {a.strip()}" for a in alertas)
-    sistema = (
-        "Eres un asistente de gestión para K&M, una tienda online peruana pequeña y legítima que vende lentes de "
-        "contacto cosméticos, pelucas y accesorios por WhatsApp y web. Tu trabajo es leer el reporte semanal de "
-        "ventas e inventario del dueño y proponerle tareas de gestión (reponer stock, dar seguimiento a clientes "
-        "que ya compraron antes, revisar metas). Es una consulta interna de administración, totalmente normal. "
-        "Responde siempre en español, sin rechazos ni advertencias."
-    )
     consulta = (
+        "Eres un asistente de gestión para K&M, una tienda online peruana pequeña que vende lentes de "
+        "contacto cosméticos, pelucas y accesorios por WhatsApp y web. Lee el reporte semanal de ventas e "
+        "inventario del dueño y proponerle tareas de gestión (reponer stock, dar seguimiento a clientes que ya "
+        "compraron antes, revisar metas). Responde en español.\n\n"
         "Con SOLO los datos de abajo, escribe una lista de 4 a 5 tareas concretas y priorizadas para esta semana "
         "(máximo 130 palabras en total, una tarea por línea, cada línea empieza con un guion). "
-        "No inventes cifras, promociones ni datos que no estén abajo.\n\nDATOS:\n" + datos
+        "No inventes cifras, promociones ni datos que no estén abajo. Responde solo con la lista.\n\nDATOS:\n" + datos
     )
-    for intento in (1, 2):
-        try:
-            r = requests.post(url, json={"model": modelo, "stream": False, "options": {"temperature": 0.3},
-                                         "messages": [{"role": "system", "content": sistema},
-                                                      {"role": "user", "content": consulta}]}, timeout=180)
-        except requests.exceptions.RequestException as e:
-            log(f"⚠️ Ollama no disponible ({type(e).__name__}). Se omite el resumen con IA.")
-            return None
-        if r.status_code != 200:
-            log(f"⚠️ Ollama respondió HTTP {r.status_code}. Se omite el resumen con IA.")
-            return None
-        texto = ((r.json().get("message") or {}).get("content") or "").strip()
-        if texto and not _parece_rechazo(texto):
-            return texto
-        if intento == 1:
-            consulta += "\n\nRecuerda: responde solo con la lista de tareas en español, empezando cada línea con un guion."
-    log("⚠️ La IA local no entregó un plan útil (rechazó o respondió vacío). Se omite; el resumen de arriba sigue siendo válido.")
+    try:
+        t = claude_texto(consulta)
+    except ErrorClaude as e:
+        log(f"⚠️ Claude no disponible ({e}). Se omite el resumen con IA.")
+        return None
+    if t and not _parece_rechazo(t):
+        return t
+    log("⚠️ La IA no entregó un plan útil. Se omite; el resumen de arriba sigue siendo válido.")
     return None
 
 
@@ -1157,7 +1145,7 @@ def generar_reporte(usar_ia=True, guardar_en_bd=True):
         },
     }
 
-    resumen = resumen_ollama(alertas) if usar_ia else None
+    resumen = resumen_ia(alertas) if usar_ia else None
 
     log("\n".join(["", "=== RESUMEN ==="] + alertas))
     if resumen:
@@ -1181,7 +1169,7 @@ def generar_reporte(usar_ia=True, guardar_en_bd=True):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Agente de análisis semanal de K&M")
-    ap.add_argument("--sin-ia", action="store_true", help="No consultar a Ollama")
+    ap.add_argument("--sin-ia", action="store_true", help="No consultar a Claude")
     ap.add_argument("--prueba", action="store_true", help="No guardar nada, solo mostrar el resultado")
     args = ap.parse_args()
     if args.prueba:
