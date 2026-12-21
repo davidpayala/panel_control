@@ -1100,12 +1100,38 @@ def generar_texto_producto_ia(producto, es_estado=False, cliente_info=None, prim
 
     # 2. Construcción inteligente del nombre y enlace
     marca = producto.get('marca') or ''
+    if str(marca).strip().lower() in ('genérico', 'generico', 'varios', 'none', 'nan'):
+        marca = ''      # «Genérico Kit Mini Suave» → «Kit Mini Suave»
     modelo = producto.get('modelo') or ''
     nom_color = producto.get('nombre') or 'Producto'
     precio = producto.get('precio', '')
-    
-    titulo_prod = f"{marca} {modelo} ({nom_color})".strip() if marca and modelo else str(nom_color)
+
+    if modelo:
+        titulo_prod = f"{marca} {modelo} ({nom_color})".strip()
+    else:
+        titulo_prod = str(nom_color)
     categoria = str(producto.get('categoria', 'General')).lower()
+
+    # Qué es exactamente el producto según su subcategoría (21-dic-2026: los accesorios se describían como lentes)
+    if macro == 'Lentes' and 'acces' in categoria:
+        tipo_articulo = "este accesorio para lentes de contacto"
+        regla_tipo = (f"Este producto es un ACCESORIO para lentes de contacto (estuche, kit, aplicador, pinza o líquido), "
+                      f"NO un lente. El color «{nom_color}» es el del accesorio. No prometas cambiar el color de los ojos "
+                      f"ni hables del iris: habla de guardar, llevar y poner tus lentes con higiene, practicidad y un diseño bonito.")
+    elif macro == 'Pelucas' and 'pesta' in categoria:
+        tipo_articulo = "estas pestañas postizas"
+        regla_tipo = "Este producto son PESTAÑAS POSTIZAS: habla de pestañas, volumen y mirada. NO hables de cabello ni de pelucas."
+    elif macro == 'Pelucas' and 'acces' in categoria:
+        tipo_articulo = "este accesorio para pelucas"
+        regla_tipo = ("Este producto es un ACCESORIO para pelucas (pegamento, malla, etc.), NO una peluca: habla de cómo ayuda "
+                      "a colocar, sujetar o cuidar la peluca.")
+    elif macro == 'Pelucas' and 'extensi' in categoria:
+        tipo_articulo = "esta extensión de cabello"
+        regla_tipo = "Este producto es una EXTENSIÓN de cabello (no una peluca completa): habla de volumen, largo y peinados."
+    elif macro == 'Pelucas':
+        regla_tipo = "Habla exclusivamente de cabello, peinados, cambios de look y volumen. Nada de ojos ni lentes."
+    else:
+        regla_tipo = "Habla exclusivamente de ojos, miradas, color de iris y cosmética ocular. Nada de cabello ni pelucas."
     desc_grupo = producto.get('descripcion_grupo') or ''
 
     enlace_tienda = producto.get('url_tienda')
@@ -1159,11 +1185,9 @@ def generar_texto_producto_ia(producto, es_estado=False, cliente_info=None, prim
 
     # 5. Bifurcación del Prompt (BLINDAJE JSON Y ANTI-CONFUSIÓN)
     regla_anti_confusion = f"""
-    REGLA DE ORO DE CATEGORÍA: 
-    Este producto pertenece estrictamente a la línea de: {macro.upper()}.
-    - Si es PELUCAS: Habla exclusivamente de cabello, peinados, cambios de look y volumen.
-    - Si es LENTES: Habla exclusivamente de ojos, miradas, color de iris y cosmética ocular.
-    BAJO NINGUNA CIRCUNSTANCIA hables de cabello si es un lente, ni de ojos si es una peluca.
+    REGLA DE ORO DE CATEGORÍA:
+    Este producto pertenece a la línea {macro.upper()}, subcategoría «{producto.get('categoria') or 'General'}».
+    {regla_tipo}
     """
 
     if es_estado:

@@ -270,7 +270,8 @@ def buscar_producto_dinamico(conn, col_probabilidad, excluir_macro=None):
         
     if prod:
         producto_dict = dict(prod._mapping)
-        contexto_base = f"REGLA DE ORO: ESTE PRODUCTO ES UN/UNA {producto_dict.get('macro_categoria', '').upper()}. HABLA ESTRICTAMENTE DE ESA CATEGORÍA."
+        contexto_base = (f"REGLA DE ORO: ESTE PRODUCTO ES DE LA LÍNEA {producto_dict.get('macro_categoria', '').upper()}, "
+                         f"SUBCATEGORÍA «{producto_dict.get('categoria', '')}». HABLA ESTRICTAMENTE DE ESE TIPO DE PRODUCTO.")
         
         query_eventos = text("""
             SELECT nombre_evento, descripcion
