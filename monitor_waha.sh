@@ -4,10 +4,13 @@
 cd "$(dirname "$0")"
 
 # --- CARGAR VARIABLES DESDE .env ---
+# Solo las variables que usa este script (cargar todo el .env con source ejecutaba líneas inválidas
+# y podía imprimir secretos en el log). 21-dic-2026.
+leer_env() { grep -m1 "^$1=" .env | cut -d= -f2- | sed -E -e 's/^[[:space:]]+//' -e 's/[[:space:]]+$//' -e 's/^"(.*)"$/\1/' -e "s/^'(.*)'\$/\1/"; }
 if [ -f .env ]; then
-    set -a
-    source .env
-    set +a
+    WAHA_KEY="$(leer_env WAHA_KEY)"
+    PANEL_WEBHOOK="$(leer_env PANEL_WEBHOOK)"
+    WAHA_URL_GOWS="$(leer_env WAHA_URL_GOWS)"
 else
     echo "Error: Archivo .env no encontrado."
     exit 1
