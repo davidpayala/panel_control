@@ -99,6 +99,9 @@ AGENTES = {
             "(publicación automática, mensajes sin responder y resumen semanal)."),
         "notas": (
             "- TikTok está en modo borrador: Claude no puede publicar; el usuario publica desde la app con el texto sugerido.\n"
+            "- Cada lente del video lleva su número (#n); la página kmlentes.pe/videos (recurrente/pagina_videos.py, diaria 07:05) "
+            "lista los lentes de los videos de los últimos 14 días con ese número, precio y enlace. TikTok Shop / enlaces de "
+            "producto NO están disponibles en Perú: recurrente/tiktok_shop_revision.py lo revisa el día 3 de cada mes y avisa aquí.\n"
             "- Si piden el texto para copiar, responde SOLO con el texto (sin nada más) para que sea fácil de copiar.\n"
             "- Cambiar texto, hora o apagar los borradores solo si lo piden; muestra el antes y el después.\n"
             "- Los videos con publicidad pagada se excluyen del análisis: márcalos con «promocionado» si el usuario lo dice.\n"

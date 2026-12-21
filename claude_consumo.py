@@ -54,6 +54,7 @@ REGLAS = [
     (r"analista de clientes", "Perfiles de clientes (semanal)"),
     (r"revisor quincenal de WAHA", "Revisión WAHA (quincenal)"),
     (r"factura", "Facturas de compra (leer)"),
+    (r"Revisión mensual de TikTok Shop", "TikTok Shop (revisión mensual)"),
     (r"^\s*responde solo: ok", "Pruebas"),
 ]
 

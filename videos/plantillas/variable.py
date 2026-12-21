@@ -261,6 +261,10 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
         e = e.rotate(-12, resample=Image.BICUBIC, expand=True)
         img.alpha_composite(e, (int(cx - e.width / 2), int(cy - e.height / 2)))
 
+    def insignia(dd, cx, cy, i):
+        """Número del lente (#n) en la esquina de la foto: el mismo que muestra la página kmlentes.pe/videos."""
+        pastilla(dd, cx, cy, f'#{numero(i)}', mont(54 * S, 'Black'), ACC, (255, 255, 255) if sum(ACC) < 500 else (20, 20, 20), 30, 8, S)
+
     def textos_producto(dd, p, i, y):
         """Textos bajo la foto según la dimensión 'texto' y 'precio'."""
         if v['texto'] == 'numerado':
@@ -308,8 +312,8 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
                 img.alpha_composite(capa, (x, y))
                 dd = ImageDraw.Draw(img)
                 i = productos.index(p)
-                lab = f'#{numero(i)}' if v['texto'] == 'numerado' else ('A' if j == 0 else 'B')
-                pastilla(dd, x + 70 * S, y + 70 * S, lab, mont(54 * S, 'Black'), ACC, (255, 255, 255) if sum(ACC) < 500 else (20, 20, 20), 30, 8, S)
+                lab = f'#{numero(i)}'          # siempre el número: con él se busca el lente en kmlentes.pe/videos
+                pastilla(dd, x + 80 * S, y + capa.height - 70 * S, lab, mont(54 * S, 'Black'), ACC, (255, 255, 255) if sum(ACC) < 500 else (20, 20, 20), 30, 8, S)
                 if v['texto'] in ('nombre_color', 'solo_color') and p.get('color') and v['foto'] != 'polaroid':
                     texto_c(dd, W, y + capa.height + 46 * S, p['color'],
                             ajustar_fuente(dd, p['color'], lambda s: mont(s, 'Bold'), int(44 * S), W * .8), fill=TXT, sombra=sombra_txt)
@@ -329,6 +333,8 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
                 textos_producto(dd, p, i, CY_COMPLETA + LADO_COMPLETA / 2 + 70 * S)
             if v['precio'] == 'etiqueta':
                 etiqueta(img, W - 150 * S, CY_COMPLETA - LADO_COMPLETA / 2 + 110 * S, soles(p['precio']))
+            if v['texto'] != 'numerado':
+                insignia(dd, 130 * S, CY_COMPLETA + LADO_COMPLETA / 2 - 110 * S, i)
             return fondo, img
         lado = int(800 * S) if v['foto'] != 'polaroid' else int(720 * S)
         capa = foto_estilizada(p, lado, rot=rnd_rot[i])
@@ -343,6 +349,8 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
         textos_producto(dd, p, i, y0 + capa.height + 80 * S)
         if v['precio'] == 'etiqueta':
             etiqueta(img, x + capa.width - 40 * S, y0 + 40 * S, soles(p['precio']))
+        if v['texto'] != 'numerado':
+            insignia(ImageDraw.Draw(img), x + 80 * S, y0 + capa.height - 70 * S, i)
         return fondo, img
 
     rr = random.Random(len(productos))
@@ -429,7 +437,9 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
         y += 150 * S
         pastilla(dd, W / 2, y, 'Pide por WhatsApp', mont(50 * S, 'ExtraBold'), (37, 211, 102), (255, 255, 255), S=S)
         texto_c(dd, W, y + 120 * S, '936 041 531', mont(78 * S, 'Black'), fill=TXT, sombra=sombra_txt)
-        texto_c(dd, W, y + 205 * S, 'kmlentes.pe', mont(46 * S, 'SemiBold'), fill=ACC, sombra=sombra_txt)
+        texto_c(dd, W, y + 205 * S, 'kmlentes.pe/videos', mont(46 * S, 'SemiBold'), fill=ACC, sombra=sombra_txt)
+        texto_c(dd, W, y + 265 * S, 'Busca el número de tu lente · link en el perfil', mont(32 * S, 'Medium'), fill=TXT2,
+                sombra=sombra_txt)
         nota(dd)
         return fondo, img
 

@@ -35,12 +35,18 @@ DEFECTO_TIKTOK = {
     'tiktok_hora_naturales': '09:00',
     'tiktok_hora_fantasia': '16:00',
     'tiktok_aviso_tel': '',           # se configura en el panel (no va en el código)
-    'tiktok_texto_naturales': ('🎄 Lentes de contacto naturales para brillar esta Navidad ✨ ¿Cuál es tu favorito? '
-                               'Pide los tuyos por WhatsApp 📲 Envío gratis* a todo el Perú 🇵🇪 (*según cobertura)\n'
-                               '#lentesdecontacto #lentesnaturales #kmlentes #peru #lima #navidad #maquillaje #ojos'),
-    'tiktok_texto_fantasia': ('🎄 Lentes de fantasía para tus looks, cosplay y fiestas de fin de año 🔥 ¿Cuál te atreves a usar? '
-                              'Pide los tuyos por WhatsApp 📲 Envío gratis* a todo el Perú 🇵🇪 (*según cobertura)\n'
-                              '#lentesdecontacto #lentesdefantasia #cosplay #kmlentes #peru #lima #navidad #makeup'),
+    # Palabras que la gente busca dentro de TikTok (pupilentes, lentes de contacto de color, Lima/Perú) y la página
+    # kmlentes.pe/videos, donde cada lente aparece con el mismo número (#n) que lleva en el video (21-dic-2026).
+    'tiktok_texto_naturales': ('✨ Lentes de contacto de color naturales (pupilentes) que sí parecen tus ojos 👀 '
+                               '¿Cuál te queda mejor? Comenta su número 👇\n'
+                               '🛒 Encuéntralos por su número en kmlentes.pe/videos (link en el perfil) o pídelos por WhatsApp 📲 '
+                               'Envío gratis* a todo el Perú 🇵🇪 (*según cobertura)\n'
+                               '#lentesdecontacto #pupilentes #lentesdecolor #lentesnaturales #kmlentes #lima #peru #maquillaje #ojos'),
+    'tiktok_texto_fantasia': ('🔥 Lentes de contacto de fantasía (pupilentes) para cosplay, fiestas de fin de año y looks únicos 😈 '
+                              '¿Cuál te atreves a usar? Comenta su número 👇\n'
+                              '🛒 Encuéntralos por su número en kmlentes.pe/videos (link en el perfil) o pídelos por WhatsApp 📲 '
+                              'Envío gratis* a todo el Perú 🇵🇪 (*según cobertura)\n'
+                              '#lentesdecontacto #pupilentes #lentesdefantasia #cosplay #anime #kmlentes #lima #peru #makeup'),
 }
 
 
