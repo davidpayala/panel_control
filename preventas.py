@@ -48,6 +48,7 @@ def asegurar_tablas(c=None):
         c.execute(text("ALTER TABLE preventas ADD COLUMN IF NOT EXISTS yapes_previos_revisados TIMESTAMP"))
         c.execute(text("ALTER TABLE preventas ADD COLUMN IF NOT EXISTS editada TIMESTAMP"))
         c.execute(text("ALTER TABLE preventas ADD COLUMN IF NOT EXISTS archivada_en TIMESTAMP"))
+        c.execute(text("ALTER TABLE preventa_detalle ADD COLUMN IF NOT EXISTS precio_lista NUMERIC"))
         c.execute(text("""CREATE TABLE IF NOT EXISTS preventa_detalle (
             id SERIAL PRIMARY KEY, id_preventa INTEGER REFERENCES preventas(id_preventa) ON DELETE CASCADE,
             sku VARCHAR(100), descripcion TEXT, cantidad INTEGER, precio NUMERIC, subtotal NUMERIC,
@@ -93,14 +94,19 @@ def crear(id_cliente, items, *, tipo_envio, tipo_envio_db, costo_envio, total, p
 
 
 def _items_detalle(c, idp, items):
+    """items del carrito: «precio» = precio de venta normal; «precio_desc» (opcional) = precio rebajado, que es lo que se
+    cobra. En la tabla: precio = lo cobrado, precio_lista = el normal (solo si hay rebaja)."""
     for it in items:
         sku = it.get("sku")
         sku = None if sku is None or sku != sku or str(sku).strip() in ("", "None", "nan") else sku
-        c.execute(text("""INSERT INTO preventa_detalle (id_preventa, sku, descripcion, cantidad, precio, subtotal, es_inventario, macro_categoria)
-            VALUES (:p, :s, :d, :c, :pu, :st, :inv, :mac)"""),
-            {"p": idp, "s": sku, "d": sin_estante(it["descripcion"]), "c": int(it["cantidad"]), "pu": float(it["precio"]),
-             "st": float(it["cantidad"]) * float(it["precio"]), "inv": bool(it.get("es_inventario")) and sku is not None,
-             "mac": it.get("macro_categoria") or "Otros"})
+        lista = float(it["precio"])
+        cobra = it.get("precio_desc")
+        cobra = lista if cobra is None or cobra != cobra else float(cobra)
+        c.execute(text("""INSERT INTO preventa_detalle (id_preventa, sku, descripcion, cantidad, precio, subtotal, es_inventario,
+                macro_categoria, precio_lista) VALUES (:p, :s, :d, :c, :pu, :st, :inv, :mac, :pl)"""),
+            {"p": idp, "s": sku, "d": sin_estante(it["descripcion"]), "c": int(it["cantidad"]), "pu": cobra,
+             "st": float(it["cantidad"]) * cobra, "inv": bool(it.get("es_inventario")) and sku is not None,
+             "mac": it.get("macro_categoria") or "Otros", "pl": lista if abs(lista - cobra) > 0.005 else None})
 
 
 def actualizar(id_preventa, id_cliente, items, *, tipo_envio, tipo_envio_db, costo_envio, total, pago_esperado, nota="",
@@ -130,8 +136,9 @@ def para_editar(id_preventa):
     with engine.connect() as c:
         p = c.execute(text("SELECT * FROM preventas WHERE id_preventa=:i"), {"i": int(id_preventa)}).mappings().fetchone()
         det = c.execute(text("SELECT * FROM preventa_detalle WHERE id_preventa=:i ORDER BY id"), {"i": int(id_preventa)}).mappings().fetchall()
-    carrito = [{"sku": d["sku"], "descripcion": d["descripcion"], "cantidad": int(d["cantidad"]), "precio": _num(d["precio"]),
-                "subtotal": _num(d["subtotal"]), "es_inventario": bool(d["es_inventario"]),
+    carrito = [{"sku": d["sku"], "descripcion": d["descripcion"], "cantidad": int(d["cantidad"]),
+                "precio": _num(d["precio_lista"]) if d.get("precio_lista") is not None else _num(d["precio"]),
+                "precio_desc": _num(d["precio"]), "subtotal": _num(d["subtotal"]), "es_inventario": bool(d["es_inventario"]),
                 "macro_categoria": d["macro_categoria"] or "Otros", "id_ubicacion": None, "nombre_ubicacion": ""} for d in det]
     return dict(p), carrito
 
@@ -196,22 +203,93 @@ def texto_aviso_faltantes(faltantes):
     return "🏭 *Hay que pedir al proveedor:*\n" + "\n".join(lineas)
 
 
+def destino_corto(d, tipo=None, texto=""):
+    """Lugar corto para la línea de envío: distrito (moto) o agencia y sede. d: dict con tipo/dist/age/sede."""
+    d = d or {}
+    tipo = d.get("tipo") or tipo
+    if tipo == "MOTO" and (d.get("dist") or "").strip():
+        return d["dist"].strip().title()
+    if tipo == "AGENCIA" and (d.get("age") or d.get("sede")):
+        return " ".join(x.strip() for x in (d.get("age") or "", d.get("sede") or "") if x and x.strip())
+    if tipo == "AGENCIA" and (texto or "").strip():      # p. ej. cotización por mayor: «Marvisur Huacho»
+        return texto.split("[DNI")[0].strip()
+    return ""
+
+
+def _destino_envio(c, p):
+    d = {}
+    if p["id_direccion"]:
+        r = c.execute(text("SELECT * FROM direcciones WHERE id_direccion=:i"), {"i": int(p["id_direccion"])}).mappings().fetchone()
+        if r:
+            d = {"tipo": r["tipo_envio"], "dist": r["distrito"], "age": r["agencia_nombre"], "sede": r["sede_entrega"]}
+    elif p["direccion_nueva"]:
+        d = dict(p["direccion_nueva"])
+    return destino_corto(d, p["tipo_envio_db"], p["texto_direccion"] or "")
+
+
+def armar_resumen(items, costo_envio, destino, tipo_envio_db, envio_moto, total, pago=None, es_venta=False):
+    """Resumen del pedido para WhatsApp (formato pedido por el usuario el 20-dic), para preventas y ventas:
+        * 1u Peluca Rosado WIG-100X - ~S/98~ - S/90     (precio normal tachado solo si hay rebaja; montos por línea)
+        * Envío San Isidro - Gratis
+        * Total S/153
+        * Total con descuento S/120
+    items: dicts con sku, descripcion, cantidad, cobra (subtotal cobrado) y lista (subtotal a precio normal).
+    Las filas del mismo producto (p. ej. de dos estantes) se juntan."""
+    juntos = {}
+    for it in items:
+        sku = it.get("sku")
+        sku = None if sku is None or sku != sku or str(sku).strip() in ("", "None", "nan") else str(sku)
+        nombre = re.sub(r"^\[[^\]]*\]\s*", "", sin_estante(it["descripcion"]))
+        nombre = re.sub(r"\s*\((por pedir al proveedor|llegó del proveedor)\)", "", nombre)
+        if sku and sku not in nombre:
+            nombre += f" {sku}"
+        cant = int(it["cantidad"])
+        cobra, lista = _num(it["cobra"]), _num(it.get("lista", it["cobra"]))
+        k = (nombre, round(cobra / cant, 2) if cant else cobra, round(lista / cant, 2) if cant else lista)
+        a = juntos.setdefault(k, {"nombre": nombre, "cant": 0, "cobra": 0.0, "lista": 0.0})
+        a["cant"] += cant
+        a["cobra"] += cobra
+        a["lista"] += max(lista, cobra)
+    lineas = ["Le enviamos un resumen de su pedido:", ""]
+    total_lista = 0.0
+    for a in juntos.values():
+        total_lista += a["lista"]
+        precio = f"~S/{_m(a['lista'])}~ - S/{_m(a['cobra'])}" if a["lista"] - a["cobra"] > 0.005 else f"S/{_m(a['cobra'])}"
+        lineas.append(f"* {a['cant']}u {a['nombre']} - {precio}")
+    costo = _num(costo_envio)
+    em = dict(envio_moto or {})
+    if costo > 0:
+        envio = f"S/{_m(costo)}"
+    elif em.get("courier") in ("INDRIVER", "OTRO") and em.get("envio_paga", "cliente") == "cliente":
+        envio = "se paga al conductor al recibir"
+    elif tipo_envio_db == "AGENCIA":
+        envio = "se paga en la agencia al recoger"
+    else:
+        envio = "Gratis"
+    lineas.append(f"* Envío{' ' + destino if destino else ''} - {envio}")
+    total = _num(total)
+    total_lista += costo
+    lineas.append(f"* Total S/{_m(total_lista)}")
+    if total_lista - total > 0.005:
+        lineas.append(f"* Total con descuento S/{_m(total)}")
+    if pago is not None and 0 <= _num(pago) < total - 0.01:
+        if es_venta:
+            lineas.append(f"* Pagado S/{_m(pago)} · saldo al recibir S/{_m(total - _num(pago))}")
+        elif _num(pago) > 0:
+            lineas.append(f"* Para confirmar: S/{_m(pago)} (el resto, al recibir)")
+    return "\n".join(lineas)
+
+
 def texto_cliente(id_preventa):
-    """Proforma lista para copiar y mandar al cliente."""
+    """Resumen de la preventa para copiar y mandar al cliente por WhatsApp (ver armar_resumen)."""
     with engine.connect() as c:
+        asegurar_tablas(c)
         p = cabecera(c, id_preventa)
         det = c.execute(text("SELECT * FROM preventa_detalle WHERE id_preventa=:i ORDER BY id"), {"i": int(id_preventa)}).mappings().fetchall()
-    lineas = [f"🧾 *Proforma N° {p['id_preventa']}* · {p['creada']:%d-%m-%Y}", f"Cliente: {p['nombre_corto'].strip()}", ""]
-    for d in det:
-        desc = d["descripcion"].split(" (Ubi:")[0]
-        lineas.append(f"• {d['cantidad']} × {desc} — S/ {_m(d['subtotal'])}")
-    if _num(p["costo_envio"]):
-        lineas.append(f"• Envío — S/ {_m(p['costo_envio'])}")
-    lineas += ["", f"*Total: S/ {_m(p['total'])}*"]
-    if _num(p["pago_esperado"]) and abs(_num(p["pago_esperado"]) - _num(p["total"])) > 0.01:
-        lineas.append(f"Para confirmar el pedido: S/ {_m(p['pago_esperado'])} (el resto, al recibir).")
-    lineas.append("Puedes pagar por Yape al 986 203 398. Apenas llegue el pago, confirmamos tu pedido. 💜")
-    return "\n".join(lineas)
+        destino = _destino_envio(c, p)
+    items = [{"sku": d["sku"], "descripcion": d["descripcion"], "cantidad": d["cantidad"], "cobra": d["subtotal"],
+              "lista": _num(d["cantidad"]) * _num(d["precio_lista"]) if d["precio_lista"] is not None else d["subtotal"]} for d in det]
+    return armar_resumen(items, p["costo_envio"], destino, p["tipo_envio_db"], p["envio_moto"], p["total"], p["pago_esperado"])
 
 
 # ------------------------------------------------------------------ convertir en venta

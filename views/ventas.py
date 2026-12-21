@@ -18,6 +18,7 @@ try:
         conn.execute(text("ALTER TABLE Clientes ADD COLUMN IF NOT EXISTS id_etapa INTEGER"))
         conn.execute(text("ALTER TABLE DetalleVenta ADD COLUMN IF NOT EXISTS macro_categoria VARCHAR(50)"))
         conn.execute(text("ALTER TABLE DetalleVenta ADD COLUMN IF NOT EXISTS id_ubicacion INTEGER"))
+        conn.execute(text("ALTER TABLE DetalleVenta ADD COLUMN IF NOT EXISTS precio_lista NUMERIC"))   # precio normal si hubo rebaja
 except:
     pass
 
@@ -52,6 +53,42 @@ def render_ventas():
     with tab_reportes:
         render_reporte_mensual()
 
+def _completar_estantes(es_preventa):
+    """Filas de inventario sin estante (agregadas en modo 📝 Preventa o cargadas al editar una preventa):
+    - Venta / Salida: se les asigna el estante que vence primero con stock suficiente, para que se descuente de ahí.
+    - Preventa: solo se muestra de qué estante saldría al convertirla (no se guarda)."""
+    import re as _re
+    for it in st.session_state.carrito:
+        sku = it.get('sku')
+        if not it.get('es_inventario') or sku is None or sku != sku:
+            continue
+        id_ubi = it.get('id_ubicacion')
+        tiene_ubi = id_ubi is not None and id_ubi == id_ubi
+        if tiene_ubi and not es_preventa:
+            continue
+        with engine.connect() as conn:
+            ubi = conn.execute(text(f"""
+                SELECT su.id_ubicacion, u.nombre || COALESCE(' · ' || um.marca, '') AS nombre, su.cantidad
+                FROM Stock_Ubicaciones su
+                JOIN Ubicaciones_Estandar u ON su.id_ubicacion = u.id_ubicacion
+                LEFT JOIN Ubicacion_Marca um ON um.sku = su.sku AND um.id_ubicacion = su.id_ubicacion
+                {venc.JOIN_VENCE}
+                WHERE su.sku = :sku AND su.cantidad >= :c
+                ORDER BY {venc.ORDEN_SALIDA}, u.nombre LIMIT 1"""), {"sku": sku, "c": int(it['cantidad'])}).fetchone()
+        base = _re.sub(r"\s*\(Ubi: [^)]*\)", "", str(it.get('descripcion') or "")).strip()
+        if es_preventa:
+            if tiene_ubi:       # venía de una venta: la preventa no guarda estante
+                it['id_ubicacion'], it['descripcion'] = None, base
+            it['nombre_ubicacion'] = f"{ubi.nombre} (al convertir)" if ubi else "🏭 proveedor / sin estante"
+        elif ubi:
+            it['id_ubicacion'], it['nombre_ubicacion'] = int(ubi.id_ubicacion), ubi.nombre
+            it['descripcion'] = f"{base} (Ubi: {ubi.nombre})"
+        else:
+            it['nombre_ubicacion'] = ""
+            st.warning(f"⚠️ {sku}: ningún estante tiene {int(it['cantidad'])} unidades; se descontará solo del stock general. "
+                       "Si está repartido en varios estantes, agrégalo desde el buscador una vez por estante.")
+
+
 def render_nueva_venta():
     
     # =========================================================================
@@ -76,7 +113,7 @@ def render_nueva_venta():
                     st.error(f"❌ Stock insuficiente en el estante {nombre_ubi or 'General'}. Disponibles: {stock_max}, En carrito: {item['cantidad']}")
                     return
                 item['cantidad'] += int(cantidad)
-                item['subtotal'] = item['cantidad'] * item['precio']
+                item['subtotal'] = item['cantidad'] * item.get('precio_desc', item['precio'])
                 st.toast(f"Actualizado: {nombre}")
                 return
 
@@ -89,6 +126,7 @@ def render_nueva_venta():
             "descripcion": nombre + (f" (Ubi: {nombre_ubi})" if nombre_ubi else ""),
             "cantidad": int(cantidad),
             "precio": float(precio),
+            "precio_desc": float(precio),       # precio rebajado = lo que se cobra (Venta y 📝 Preventa)
             "subtotal": float(precio * cantidad),
             "es_inventario": es_inventario,
             "macro_categoria": macro_cat,
@@ -171,7 +209,9 @@ def render_nueva_venta():
 
     st.divider()
 
-    col_izq, col_der = st.columns([1, 1])
+    # 1. Buscador arriba y 2. Confirmación debajo, a todo el ancho (pedido del usuario, 20-dic)
+    col_izq = st.container()
+    col_der = st.container()
 
     # ------------------------------------------------------------------
     # COLUMNA IZQUIERDA: BUSCADOR
@@ -298,19 +338,34 @@ def render_nueva_venta():
     # COLUMNA DERECHA: PROCESAR (CARRITO EDITABLE)
     # ------------------------------------------------------------------
     with col_der:
+        st.divider()
         st.caption("2. Confirmación (Puedes editar Cantidad/Precio o eliminar filas)")
+        if st.session_state.get('venta_recien'):
+            vr = st.session_state['venta_recien']
+            st.success(f"✅ Venta #{vr['id']} registrada.")
+            st.caption("Mensaje para el cliente (WhatsApp):")
+            st.code(vr['msg'], language=None)
+            if st.button("Cerrar", key="cerrar_venta_recien"):
+                del st.session_state['venta_recien']
+                st.rerun()
         if st.session_state.get('preventa_recien'):
             import preventas
             idp = st.session_state['preventa_recien']
             st.success(f"📝 Preventa #{idp} guardada (no se tocó el stock). Está en la pestaña «📝 Preventas».")
-            st.caption("Texto para el cliente:")
+            st.caption("Mensaje para el cliente (WhatsApp):")
             st.code(preventas.texto_cliente(idp), language=None)
             if st.button("Cerrar", key="cerrar_prev_recien"):
                 del st.session_state['preventa_recien']
                 st.rerun()
         
         if len(st.session_state.carrito) > 0:
+            _completar_estantes(es_preventa)
             df_cart = pd.DataFrame(st.session_state.carrito)
+            if 'precio_desc' not in df_cart.columns:
+                df_cart['precio_desc'] = df_cart['precio']
+            df_cart['precio_desc'] = df_cart['precio_desc'].fillna(df_cart['precio'])
+            cols_cart = [c for c in ['sku', 'descripcion', 'cantidad', 'precio', 'precio_desc', 'subtotal'] if c in df_cart.columns]
+            df_cart = df_cart[cols_cart + [c for c in df_cart.columns if c not in cols_cart]]
             
             edited_cart = st.data_editor(
                 df_cart,
@@ -318,6 +373,9 @@ def render_nueva_venta():
                     "cantidad": st.column_config.NumberColumn("Cant.", min_value=1, step=1, width="small"),
                     "macro_categoria": st.column_config.TextColumn("Línea", disabled=True, width="small"),
                     "precio": st.column_config.NumberColumn("Precio", min_value=0.0, width="small"),
+                    "precio_desc": (st.column_config.NumberColumn("Precio rebajado", min_value=0.0, width="small",
+                                                                  help="Lo que se le cobra (por unidad). El precio normal sale tachado en el mensaje al cliente.")
+                                    if not es_salida else None),
                     "subtotal": st.column_config.NumberColumn("Subtotal", disabled=True, width="small"),
                     "descripcion": st.column_config.TextColumn("Descripción", width="medium"),
                     "sku": st.column_config.TextColumn("SKU", disabled=True),
@@ -331,10 +389,15 @@ def render_nueva_venta():
                 key="editor_carrito"
             )
 
-            edited_cart['subtotal'] = edited_cart['cantidad'] * edited_cart['precio']
+            if not es_salida:
+                edited_cart['precio_desc'] = edited_cart['precio_desc'].fillna(edited_cart['precio'])
+            else:
+                edited_cart['precio_desc'] = edited_cart['precio']      # la salida no cobra
+            edited_cart['subtotal'] = edited_cart['cantidad'] * edited_cart['precio_desc']
             st.session_state.carrito = edited_cart.to_dict('records')
             
             suma_subtotal = float(edited_cart['subtotal'].sum()) if not edited_cart.empty else 0.0
+            suma_lista = float((edited_cart['cantidad'] * edited_cart['precio']).sum()) if not edited_cart.empty else 0.0
             
             st.divider()
 
@@ -346,7 +409,9 @@ def render_nueva_venta():
             # MODO A: VENTA
             # ==========================================================
             if not es_salida:
-                st.markdown(f"**Subtotal Items:** S/ {suma_subtotal:.2f}")
+                st.markdown(f"**Subtotal Items:** S/ {suma_subtotal:.2f}"
+                            + (f" · sin descuento ~~S/ {suma_lista:.2f}~~ (ahorra S/ {suma_lista - suma_subtotal:.2f})"
+                               if suma_lista - suma_subtotal > 0.005 else ""))
 
                 with engine.connect() as conn:
                     grupos_df = pd.read_sql(text("SELECT DISTINCT grupo FROM EtapasCliente WHERE activo = TRUE ORDER BY grupo"), conn)
@@ -702,22 +767,25 @@ def render_nueva_venta():
                                 
                                 # 💡 NUEVA LÍNEA: Convertir NaN de Pandas a None para SQL
                                 sku_val = None if pd.isna(item['sku']) else item['sku']
+                                cobra_u = item.get('precio_desc')        # precio rebajado = lo que se cobra
+                                cobra_u = float(item['precio']) if cobra_u is None or pd.isna(cobra_u) else float(cobra_u)
                                 
                                 if has_macro_col and has_ubi_col:
                                     conn.execute(text("""
-                                        INSERT INTO DetalleVenta (id_venta, sku, descripcion, cantidad, precio_unitario, subtotal, es_inventario, macro_categoria, id_ubicacion)
-                                        VALUES (:idv, :sku, :desc, :cant, :pu, :sub, :inv, :mac, :idu)
-                                    """), {"idv": id_venta, "sku": sku_val, "desc": item['descripcion'], "cant": int(item['cantidad']), "pu": float(item['precio']), "sub": float(item['subtotal']), "inv": item['es_inventario'], "mac": mac_val, "idu": id_ubi})
+                                        INSERT INTO DetalleVenta (id_venta, sku, descripcion, cantidad, precio_unitario, subtotal, es_inventario, macro_categoria, id_ubicacion, precio_lista)
+                                        VALUES (:idv, :sku, :desc, :cant, :pu, :sub, :inv, :mac, :idu, :pl)
+                                    """), {"idv": id_venta, "sku": sku_val, "desc": item['descripcion'], "cant": int(item['cantidad']), "pu": cobra_u, "sub": float(item['subtotal']), "inv": item['es_inventario'], "mac": mac_val, "idu": id_ubi,
+                                           "pl": float(item['precio']) if float(item['precio']) - cobra_u > 0.005 else None})
                                 elif has_macro_col:
                                     conn.execute(text("""
                                         INSERT INTO DetalleVenta (id_venta, sku, descripcion, cantidad, precio_unitario, subtotal, es_inventario, macro_categoria)
                                         VALUES (:idv, :sku, :desc, :cant, :pu, :sub, :inv, :mac)
-                                    """), {"idv": id_venta, "sku": sku_val, "desc": item['descripcion'], "cant": int(item['cantidad']), "pu": float(item['precio']), "sub": float(item['subtotal']), "inv": item['es_inventario'], "mac": mac_val})
+                                    """), {"idv": id_venta, "sku": sku_val, "desc": item['descripcion'], "cant": int(item['cantidad']), "pu": cobra_u, "sub": float(item['subtotal']), "inv": item['es_inventario'], "mac": mac_val})
                                 else:
                                     conn.execute(text("""
                                         INSERT INTO DetalleVenta (id_venta, sku, descripcion, cantidad, precio_unitario, subtotal, es_inventario)
                                         VALUES (:idv, :sku, :desc, :cant, :pu, :sub, :inv)
-                                    """), {"idv": id_venta, "sku": sku_val, "desc": item['descripcion'], "cant": int(item['cantidad']), "pu": float(item['precio']), "sub": float(item['subtotal']), "inv": item['es_inventario']})
+                                    """), {"idv": id_venta, "sku": sku_val, "desc": item['descripcion'], "cant": int(item['cantidad']), "pu": cobra_u, "sub": float(item['subtotal']), "inv": item['es_inventario']})
 
                                 if item['es_inventario']:
                                     res_s = conn.execute(text("UPDATE Variantes SET stock_interno = stock_interno - :c WHERE sku=:s RETURNING stock_interno"),
@@ -745,6 +813,22 @@ def render_nueva_venta():
                         st.balloons()
                         recalcular_comprador_en_segundo_plano(id_cliente)
                         st.success(f"¡Venta #{id_venta} registrada exitosamente!")
+                        try:
+                            import preventas
+                            if usar_guardada:
+                                d_dest = {"tipo": tipo_envio_db, "dist": dir_data.get('distrito'), "age": dir_data.get('agencia_nombre'),
+                                          "sede": dir_data.get('sede_entrega')}
+                            else:
+                                d_dest = datos_nuevos
+                            d_dest = {k: (None if (v is not None and not isinstance(v, str) and pd.isna(v)) else v) for k, v in (d_dest or {}).items()}
+                            items_msg = [{"sku": it['sku'], "descripcion": it['descripcion'], "cantidad": it['cantidad'],
+                                          "cobra": float(it['subtotal']), "lista": float(it['cantidad']) * float(it['precio'])}
+                                         for it in st.session_state.carrito]
+                            st.session_state['venta_recien'] = {"id": id_venta, "msg": preventas.armar_resumen(
+                                items_msg, costo_envio, preventas.destino_corto(d_dest, tipo_envio_db, texto_direccion_final),
+                                tipo_envio_db, envio_moto, total_final, adelanto, es_venta=True)}
+                        except Exception as e_msg:
+                            print(f"[ventas] no se pudo armar el mensaje: {e_msg}")
                         st.session_state.carrito = []
                         if 'clave_temp' in st.session_state: del st.session_state['clave_temp']
                         time.sleep(2)

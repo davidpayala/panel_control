@@ -53,14 +53,15 @@ def _tarjeta(p, archivada=False):
             else:
                 origen = "manual"
             filas.append({"SKU": d["sku"] or "", "Descripción": d["descripcion"], "Cant.": d["cantidad"],
-                          "Precio": float(d["precio"]), "Subtotal": float(d["subtotal"]), "Sale de": origen})
+                          "Precio": float(d["precio_lista"]) if d.get("precio_lista") is not None else float(d["precio"]),
+                          "Precio rebajado": float(d["precio"]), "Subtotal": float(d["subtotal"]), "Sale de": origen})
         st.dataframe(pd.DataFrame(filas), hide_index=True, use_container_width=True)
         st.caption(f"Envío: {p['tipo_envio']} · {p['texto_direccion'] or ''}"
                    + (f" (dirección nueva: se guarda al convertir)" if p["direccion_nueva"] else "")
                    + (f" · costo envío S/ {float(p['costo_envio']):.2f}" if p["costo_envio"] else "")
                    + (f" · nota: {p['nota']}" if p["nota"] else ""))
         b1, b2, b3 = st.columns(3)
-        with b1.popover("📋 Texto para el cliente", use_container_width=True):
+        with b1.popover("📋 Mensaje para el cliente", use_container_width=True):
             st.code(preventas.texto_cliente(p["id_preventa"]), language=None)
         if b2.button("✏️ Editar", key=f"pv_edit_{p['id_preventa']}", use_container_width=True,
                      on_click=_cargar_para_editar, args=(p["id_preventa"],),
