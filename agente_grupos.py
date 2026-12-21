@@ -116,7 +116,7 @@ AGENTES = {
             "Pedidos de KM Lentes: los de la tienda web kmlentes.pe (registro automático en el panel, confirmación del "
             "cliente por WhatsApp, alertas de stock, datos para el courier, lista de clientes con adelanto) y las ventas que "
             "se registran solas con un pago Yape (preventas convertidas, adelantos y pagos completos aplicados, pagos de "
-            "clientes que aún no tienen venta)."),
+            "clientes que aún no tienen venta) y los seguimientos a clientes «Interesado en venta» sin conversación."),
         "notas": (
             "- Avisos 💜/📸 = ventas o pagos que se registraron solos con un Yape (ya están hechos). «Falta elaborar la venta» = "
             "el cliente pagó y no hay venta ni preventa: se hace en el panel.\n"
@@ -125,6 +125,11 @@ AGENTES = {
             "envía» / «dale», usa «aprobar N» (el #N está en el mensaje citado; si no cita y hay varios en «por-aprobar», "
             "pregunta cuál). «descarta», «no lo envíes», «lo veo yo» → «descartar N». Si pide cambiar el mensaje o el pedido, "
             "no lo apruebes: dile que lo corrija en el panel o que lo atienda en el chat y descártalo si lo pide.\n"
+            "- Avisos «💬 Seguimiento #N» = clientes «Interesado en venta» sin conversación en 2 días, con un mensaje "
+            "redactado por Claude. «conforme» / «envíalo» / «dale» → «seguimiento-enviar N»; «descarta» / «lo veo yo» → "
+            "«seguimiento-descartar N» (el #N está en el mensaje citado; si no cita y hay varios en «seguimientos», pregunta "
+            "cuál). No confundas «Seguimiento #N» con «Pedido #N». Si pide cambiar el texto, no lo envíes: que le escriba "
+            "desde el chat del panel y descártalo.\n"
             "- Los pedidos se registran solos cada 5 min; desde aquí no se crean, anulan ni editan ventas (eso en el panel).\n"
             "- «confirmar» solo si el usuario dice que el cliente confirmó (por llamada u otro medio); muestra los datos para "
             "el courier que devuelve.\n"

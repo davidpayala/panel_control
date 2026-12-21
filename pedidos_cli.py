@@ -13,6 +13,9 @@ Es lo ÚNICO que Claude puede ejecutar desde el grupo. Los pedidos los registra 
     ./pedidos_cli.py por-aprobar              # pedidos armados del chat que esperan el «conforme» (con su #)
     ./pedidos_cli.py aprobar ID               # «conforme»: crea la venta (si corresponde) y le envía el mensaje al cliente
     ./pedidos_cli.py descartar ID             # no se envía nada (lo atiende una persona)
+    ./pedidos_cli.py seguimientos             # «💬 Seguimiento #N» (Interesado en venta sin conversación) por aprobar
+    ./pedidos_cli.py seguimiento-enviar ID    # «conforme» a un seguimiento: le envía el mensaje al cliente
+    ./pedidos_cli.py seguimiento-descartar ID # no se le envía (lo atiende una persona)
     ./pedidos_cli.py preventas                # preventas (proformas) abiertas, con lo que falta pedir al proveedor
     ./pedidos_cli.py ventas-auto [--dias N]   # ventas y pagos registrados solos con un Yape (preventas convertidas,
                                               #   adelantos, pagos completos) y pagos de clientes sin venta
@@ -173,6 +176,31 @@ def descartar(a):
           else f"El pedido #{a.id} no está esperando aprobación.")
 
 
+def seguimientos(_a):
+    import seguimiento_interes as si
+    si.asegurar()
+    filas = si.por_aprobar()
+    if not filas:
+        print("No hay seguimientos esperando el «conforme».")
+    for f in filas:
+        print(f"  seguimiento #{f['id']} · {f['creado']:%d-%m %H:%M} · {(f['nombre_corto'] or '').strip()} · {f['interes']}\n"
+              f"    mensaje: {f['mensaje']}")
+
+
+def seguimiento_enviar(a):
+    import seguimiento_interes as si
+    try:
+        print(si.enviar(a.id, por="aprobado en el grupo"))
+    except ValueError as e:
+        sys.exit(str(e))
+
+
+def seguimiento_descartar(a):
+    import seguimiento_interes as si
+    print(f"Seguimiento #{a.id} descartado: no se le envía nada." if si.descartar(a.id)
+          else f"El seguimiento #{a.id} no está esperando aprobación.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Acciones de pedidos web")
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -185,6 +213,9 @@ def main():
     sp.add_parser("por-aprobar").set_defaults(f=por_aprobar)
     p = sp.add_parser("aprobar"); p.add_argument("id", type=int); p.set_defaults(f=aprobar)
     p = sp.add_parser("descartar"); p.add_argument("id", type=int); p.set_defaults(f=descartar)
+    sp.add_parser("seguimientos").set_defaults(f=seguimientos)
+    p = sp.add_parser("seguimiento-enviar"); p.add_argument("id", type=int); p.set_defaults(f=seguimiento_enviar)
+    p = sp.add_parser("seguimiento-descartar"); p.add_argument("id", type=int); p.set_defaults(f=seguimiento_descartar)
     p = sp.add_parser("ventas-auto"); p.add_argument("--dias", type=int, default=7); p.set_defaults(f=ventas_auto)
     a = ap.parse_args()
     sys.argv = [sys.argv[0]]       # pedidos_web lee sys.argv al importarse (--sin-wsp)

@@ -45,6 +45,7 @@ PRECIOS = [
 # (expresión sobre el primer mensaje o la carpeta, nombre del proceso)
 REGLAS = [
     (r"dentro del grupo de WhatsApp «([^»]+)»", None),          # agentes de grupos (nombre del grupo)
+    (r"está en la etapa «Interesado en venta»", "Seguimiento interesados (2 días)"),
     (r"Llegó este Yape", "Revisión Yape (investigar pagos)"),
     (r"análisis semanal de SEO", "Resumen SEO semanal"),
     (r"gu[ií]a/ticket de la agencia Shalom|foto de gu[ií]a Shalom", "Guías Shalom (leer fotos)"),
