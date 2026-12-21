@@ -21,6 +21,7 @@ Parámetros opcionales en .env (todos tienen valor por defecto):
     RESPALDO_LOCAL=~/respaldos                        carpeta temporal en el servidor
     RESPALDO_SEMANAS_BD=8                             copias de la base a conservar en el NAS
     RESPALDO_SEMANAS_WSP=2                            copias de WhatsApp a conservar en el NAS
+    RESPALDO_LOCAL_CONSERVAR=1                        1 = deja el último dump en el servidor; 0 = no deja nada (ya está en el NAS)
 
 Uso:
     python recurrente/respaldo_semanal.py            # respaldo completo
@@ -190,7 +191,9 @@ def rotar_nas(prefijo, conservar):
 
 
 def limpiar_local(ultimo_dump):
-    """En el servidor solo se queda el último dump de la base; lo demás ya está en el NAS."""
+    """En el servidor solo se queda el último dump de la base (o nada con RESPALDO_LOCAL_CONSERVAR=0); todo está en el NAS."""
+    if os.getenv("RESPALDO_LOCAL_CONSERVAR", "1").strip() == "0":
+        ultimo_dump = None
     borrados = 0
     for f in LOCAL.iterdir():
         if f.is_file() and f != ultimo_dump and (f.name.startswith(("erp_", "whatsapp_"))):
