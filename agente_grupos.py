@@ -205,7 +205,11 @@ AGENTES = {
             "- Gastos «por confirmar» (consumos de tarjeta BCP y reembolsos de AliExpress del correo personal; el mensaje "
             "«❓ Compras por confirmar» los lista con #id): cuando el usuario responda («#13 sí», «no #14 #17», «los de botica "
             "no»), usa «compra-confirmar si|no ID…» y confirma qué quedó. Solo cuentan los gastos del negocio (mercadería, "
-            "publicidad, dominio, servidores, envíos)."),
+            "publicidad, dominio, servidores, envíos).\n"
+            "- Duplicados: un pago con tarjeta y su comprobante (factura/boleta que llega después o antes) son la misma "
+            "compra; el proceso los une solo («🔗 …») o pregunta cuál es («❓ La compra #X podría ser…»). Si el usuario dice "
+            "«#24 es la #20» usa «compra-unir 20 24» (primero el pago sin sustento, luego el comprobante); si dice «#20 es otra» "
+            "usa «compra-separar 20»."),
     },
     "Cotización X mayor": {
         "id": "120363414242930854@g.us",       # por id: el grupo se puede renombrar

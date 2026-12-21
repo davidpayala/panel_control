@@ -105,6 +105,7 @@ def asegurar_tablas():
         c.execute(text("ALTER TABLE facturas_compra ADD COLUMN IF NOT EXISTS ref_externa TEXT"))
         c.execute(text("ALTER TABLE facturas_compra ADD COLUMN IF NOT EXISTS total_pen NUMERIC(12,2)"))
         c.execute(text("ALTER TABLE facturas_compra ADD COLUMN IF NOT EXISTS tipo_cambio NUMERIC(8,4)"))
+        c.execute(text("ALTER TABLE facturas_compra ADD COLUMN IF NOT EXISTS id_relacionada INTEGER"))
         c.execute(text("UPDATE facturas_compra SET total_pen = total WHERE total_pen IS NULL AND moneda = 'PEN'"))
         c.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_facturas_compra_ref ON facturas_compra (ref_externa) WHERE ref_externa IS NOT NULL"))
         c.execute(text("""CREATE TABLE IF NOT EXISTS tipo_cambio_sunat (
@@ -507,7 +508,87 @@ def registrar(d, archivos, origen, origen_detalle):
                               VALUES (:f, :h, :n, :e, :r, :b) ON CONFLICT (sha256) DO NOTHING"""),
                       {"f": id_f, "h": h, "n": (nombre or "")[:200], "e": ext, "r": ruta, "b": len(datos)})
         agregados += 1
+    if nuevo:
+        try:
+            enlazar_duplicado(id_f)
+        except Exception as e:
+            print(f"   no se pudo revisar duplicados de #{id_f}: {e}")
     return id_f, estado, nuevo, motivo, agregados
+
+
+PAGOS_SIN_COMPROBANTE = ("Pago con tarjeta", "Pago sin comprobante")
+DIAS_DUPLICADO = 5
+
+
+def enlazar_duplicado(id_f):
+    """Un pago sin sustento (tarjeta, sin comprobante) y el comprobante que llega antes o después son la MISMA compra.
+    Se busca la pareja por monto igual y fecha cercana (±5 días; el nombre no sirve: «PUNTO.PE» en la tarjeta es
+    «RED CIENTIFICA PERUANA» en la factura). Una sola pareja → el pago queda «duplicada» (no suma) y se avisa;
+    varias → se pregunta en el grupo SUNAT. Devuelve el id del pago marcado o None."""
+    with engine.connect() as c:
+        f = c.execute(text("SELECT * FROM facturas_compra WHERE id = :i"), {"i": id_f}).mappings().first()
+    if not f or f["estado"] not in ("registrada", "confirmar") or f["total"] is None or not f["fecha_emision"]:
+        return None
+    es_pago = f["tipo"] in PAGOS_SIN_COMPROBANTE and not f["sustento"]
+    if not es_pago and not f["sustento"]:
+        return None          # p. ej. boleta sin RUC o pedido AliExpress: no tienen «pareja»
+    otro_lado = ("sustento = TRUE AND estado = 'registrada' AND NOT EXISTS (SELECT 1 FROM facturas_compra x "
+                 "WHERE x.id_relacionada = facturas_compra.id)") if es_pago else \
+                ("sustento = FALSE AND tipo IN :pagos AND estado IN ('registrada', 'confirmar') AND id_relacionada IS NULL")
+    from sqlalchemy import bindparam
+    q = text(f"""SELECT id, fecha_emision, razon_social, tipo, total, moneda, total_pen, estado FROM facturas_compra
+                 WHERE id <> :i AND {otro_lado}
+                   AND ABS(fecha_emision - CAST(:f AS DATE)) <= :dias
+                   AND ((moneda = :mon AND total = :tot)
+                        OR (moneda <> :mon AND ABS(total_pen - :tpen) <= GREATEST(0.05, ABS(:tpen) * 0.03)))
+                 ORDER BY ABS(fecha_emision - CAST(:f AS DATE)), id""")
+    if not es_pago:
+        q = q.bindparams(bindparam("pagos", expanding=True))
+    with engine.connect() as c:
+        params = {"i": id_f, "f": f["fecha_emision"], "dias": DIAS_DUPLICADO, "mon": f["moneda"], "tot": f["total"],
+                  "tpen": f["total_pen"] or f["total"]}
+        if not es_pago:
+            params["pagos"] = list(PAGOS_SIN_COMPROBANTE)
+        cands = c.execute(q, params).mappings().fetchall()
+    if not cands:
+        return None
+    if len(cands) > 1:
+        lista = ", ".join(f"#{x['id']} {x['fecha_emision']:%d/%m} {x['razon_social']}" for x in cands)
+        avisar(f"❓ La compra *#{id_f}* ({f['razon_social']}, S/ {f['total_pen']:,.2f}, {f['fecha_emision']:%d/%m}) podría ser "
+               f"la misma que: {lista}. ¿Cuál es? Responde por ejemplo «#{id_f} es la #{cands[0]['id']}» o «#{id_f} es otra».")
+        return None
+    o = cands[0]
+    pago, comp = (f, o) if es_pago else (o, f)
+    with engine.begin() as c:
+        c.execute(text("""UPDATE facturas_compra SET estado = 'duplicada', id_relacionada = :c,
+                          motivo = :m WHERE id = :p"""),
+                  {"c": comp["id"], "p": pago["id"],
+                   "m": f"misma compra que la #{comp['id']} ({comp['tipo']}, que sí suma)"})
+    avisar(f"🔗 El pago *#{pago['id']}* ({pago['razon_social']}, S/ {pago['total_pen']:,.2f}) es la misma compra que la "
+           f"*#{comp['id']}* ({comp['tipo']} de {comp['razon_social']}): dejo solo la #{comp['id']} para no contarla dos veces. "
+           f"Si no es así, dime «#{pago['id']} es otra».")
+    return pago["id"]
+
+
+def separar_duplicado(id_pago):
+    """Deshace el enlace: el pago vuelve a sumar por su cuenta."""
+    with engine.begin() as c:
+        n = c.execute(text("""UPDATE facturas_compra SET estado = 'registrada', id_relacionada = NULL,
+                              motivo = 'separada a mano: no es la misma compra' WHERE id = :i AND estado = 'duplicada'"""),
+                      {"i": id_pago}).rowcount
+    if not n:
+        raise ValueError(f"la #{id_pago} no está marcada como duplicada")
+    generar_indice()
+
+
+def unir_duplicado(id_pago, id_comprobante):
+    with engine.begin() as c:
+        n = c.execute(text("""UPDATE facturas_compra SET estado = 'duplicada', id_relacionada = :c,
+                              motivo = :m WHERE id = :p AND sustento = FALSE"""),
+                      {"c": id_comprobante, "p": id_pago, "m": f"misma compra que la #{id_comprobante} (unida a mano)"}).rowcount
+    if not n:
+        raise ValueError(f"la #{id_pago} no es un pago sin sustento")
+    generar_indice()
 
 
 def descripcion_corta(d):

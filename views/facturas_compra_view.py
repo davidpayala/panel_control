@@ -126,7 +126,8 @@ def render_facturas_compra():
     st.dataframe(vista[["#", "Fecha", "Tipo", "Serie-Número", "RUC", "Proveedor", "Moneda", "Total", "Total S/", "IGV",
                         "Descripción", "Sustento", "Origen", "Estado", "Archivos"]], hide_index=True, width='stretch')
     st.caption("Estados: registrada (suma), revisar (no se leyó bien), anulada (pedido cancelado), descartada (no era del "
-               "negocio). Lo de la tarjeta y AliExpress viene del correo personal (sin archivo).")
+               "negocio), duplicada (pago con tarjeta que es la misma compra que un comprobante; no suma). Lo de la tarjeta "
+               "y AliExpress viene del correo personal (sin archivo).")
 
     c1, c2 = st.columns([1, 3])
     elegido = c1.number_input("Ver archivos de la factura #", min_value=0, value=0, step=1)

@@ -21,6 +21,8 @@ Es lo ÚNICO que Claude puede ejecutar desde el grupo. No emite boletas: eso lo 
         subtotal, igv, total, descripcion. --aceptar la registra aunque no cuadre o falten datos.
     ./sunat_cli.py compra-manual AAAA-MM-DD MONTO [--proveedor X] [--descripcion Y]   # compra SIN documento (sin sustento)
     ./sunat_cli.py compra-confirmar si|no ID [ID ...]   # gastos «por confirmar» (tarjeta BCP, reembolsos): ¿son del negocio?
+    ./sunat_cli.py compra-unir ID_PAGO ID_COMPROBANTE   # el pago sin sustento es la misma compra que el comprobante (no suma)
+    ./sunat_cli.py compra-separar ID_PAGO               # deshace la unión: el pago vuelve a sumar por su cuenta
   Regla: con sustento = factura o boleta a nombre del RUC 10432992883; lo demás se registra «sin sustento» y suma igual
   para el total de compras del mes (la categoría del Nuevo RUS se calcula con TODAS las compras).
 """
@@ -270,6 +272,24 @@ def compra_confirmar(a):
             print(f"#{i}: {e}")
 
 
+def compra_unir(a):
+    import facturas_compra as fc
+    try:
+        fc.unir_duplicado(a.pago, a.comprobante)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(f"#{a.pago} unida a la #{a.comprobante}: ya no suma por separado.")
+
+
+def compra_separar(a):
+    import facturas_compra as fc
+    try:
+        fc.separar_duplicado(a.pago)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(f"#{a.pago} separada: vuelve a sumar como compra aparte.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Acciones de boletas SUNAT")
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -288,6 +308,9 @@ def main():
     p.add_argument("--aceptar", action="store_true"); p.set_defaults(f=factura_corregir)
     p = sp.add_parser("compra-confirmar"); p.add_argument("respuesta", choices=["si", "sí", "no"])
     p.add_argument("ids", type=int, nargs="+"); p.set_defaults(f=compra_confirmar)
+    p = sp.add_parser("compra-unir"); p.add_argument("pago", type=int); p.add_argument("comprobante", type=int)
+    p.set_defaults(f=compra_unir)
+    p = sp.add_parser("compra-separar"); p.add_argument("pago", type=int); p.set_defaults(f=compra_separar)
     p = sp.add_parser("compra-manual"); p.add_argument("fecha"); p.add_argument("monto", type=float)
     p.add_argument("--proveedor"); p.add_argument("--descripcion"); p.set_defaults(f=compra_manual)
     a = ap.parse_args()
