@@ -20,6 +20,8 @@ y no escribe a clientes. Lo único que publica es el Excel en el grupo de cotiza
             # mensaje para reenviar al cliente (saludo, pares, precio, total, envío, pago adelantado, Yape, datos).
             # Queda guardada con número (#N) para mandarla al cliente después.
     ./cotizacion_cli.py cotizaciones [--telefono T]   # cotizaciones guardadas y si ya se enviaron al cliente
+    ./cotizacion_cli.py falta-pedir N         # qué falta pedir HOY para la cotización #N, con el stock de ahora: líneas
+            # para el proveedor y, por lente, cuánto pidió el cliente, cuánto tenemos y cuánto falta. No envía nada
     ./cotizacion_cli.py enviar-cliente N --autorizado "texto de David" [--reenviar]
             # manda el PDF y el mensaje de la cotización #N al WhatsApp del cliente (por la línea donde conversa).
             # SOLO cuando David dice explícitamente en el grupo que está conforme / que se la mande.
@@ -663,6 +665,52 @@ def cmd_cotizaciones(a):
               f"S/{float(f['total'] or 0):.2f}{' (FALTA precio)' if f['falta_precio'] else ''} · {est}")
 
 
+def cmd_falta_pedir(a):
+    """Recalcula con el stock de ahora. Si la cotización tiene preventa, manda el detalle de la preventa (pudo editarse)."""
+    with engine.connect() as c:
+        q = c.execute(text("SELECT cliente, items, id_preventa FROM cotizaciones_mayor WHERE id = :i"), {"i": a.id}).fetchone()
+        if not q:
+            sys.exit(f"No existe la cotización #{a.id}.")
+        items = json.loads(q.items) if isinstance(q.items, str) else q.items
+        if q.id_preventa:
+            p = c.execute(text("SELECT estado, id_venta FROM preventas WHERE id_preventa = :p"), {"p": q.id_preventa}).fetchone()
+            if p and p.estado == "convertida":
+                sys.exit(f"La cotización #{a.id} ya es la venta {p.id_venta}: su stock ya se descontó. Lo que falta pedir "
+                         "está en el panel, en Inventario (faltantes de preventas).")
+            det = c.execute(text("SELECT sku, cantidad FROM preventa_detalle WHERE id_preventa = :p AND es_inventario ORDER BY id"),
+                            {"p": q.id_preventa}).mappings().fetchall()
+            items = [dict(d) for d in det] or items
+        if not items:
+            sys.exit(f"La cotización #{a.id} no tiene la lista guardada (es antigua).")
+        cant = {}
+        for it in items:
+            cant[it["sku"]] = cant.get(it["sku"], 0) + int(it["cantidad"])
+        pedir, nadie, parcial, completos, total = [], [], [], 0, 0
+        for sku, n in cant.items():
+            v = info_sku(c, sku)
+            if not v:
+                nadie.append(f"* *❌ {n}u {sku} (ya no existe en el panel)*")
+                continue
+            _, propio, falta = disponibilidad(v, n)
+            if not falta:
+                completos += 1
+                continue
+            if v["prov_disponible"]:
+                pedir.append(f"* {falta}u {v['nombre_compra']}")
+                total += falta
+            else:
+                nadie.append(f"* *❌ {falta}u {v['nombre_compra']}*")
+            if propio:
+                parcial.append(f"• {v['sku']} {v['descripcion']}: pidió {n}, tenemos {propio} → falta {falta}")
+    msg = [f"*Cotización #{a.id} · {q.cliente}*", "", f"*Pedir al proveedor ({total} unidades):*"] + (pedir or ["ninguno"])
+    if parcial:
+        msg += ["", "*Tenemos, pero no alcanza* (ya descontado arriba):"] + parcial
+    if nadie:
+        msg += ["", "*No lo tenemos ni el proveedor:*"] + nadie
+    msg += ["", f"Completos con nuestro stock: {completos} de {len(cant)} productos."]
+    print("\n".join(msg))
+
+
 def cmd_enviar_cliente(a):
     """Manda al WhatsApp del cliente el PDF y el mensaje de la cotización. Solo con autorización explícita de David."""
     import time
@@ -819,6 +867,9 @@ def main():
     p = sub.add_parser("cotizaciones", help="cotizaciones guardadas (número, cliente, total, si ya se envió al cliente)")
     p.add_argument("--telefono")
     p.set_defaults(f=cmd_cotizaciones)
+    p = sub.add_parser("falta-pedir", help="qué falta pedir al proveedor para una cotización, con el stock de ahora")
+    p.add_argument("id", type=int)
+    p.set_defaults(f=cmd_falta_pedir)
     p = sub.add_parser("enviar-cliente", help="manda PDF + mensaje al WhatsApp del cliente (solo si David lo autoriza en el grupo)")
     p.add_argument("id", type=int, help="número de cotización (#)")
     p.add_argument("--autorizado", required=True, help="texto exacto del mensaje de David que autoriza el envío")
