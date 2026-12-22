@@ -6,6 +6,10 @@ Qué hace (domingos 4:00 am, desde cron):
   2. Empaqueta las sesiones de WhatsApp de los contenedores WAHA encendidos (waha-gows; antes waha y waha-estados) SIN los cachés de Chromium.
   3. Sube todo al Synology por SSH (llave dedicada, sin contraseñas).
   4. En el NAS conserva las últimas 8 copias de la base y las últimas 2 de WhatsApp.
+  4b. (21-dic-2026) Paquete de configuración (config_*.tar.gz: .env, credenciales, llaves SSH, crontab,
+      servicios, memoria de Claude), 8 copias; y espejo INCREMENTAL de las carpetas de trabajo
+      (imágenes, catálogo, presentaciones, videos…) en Respaldo/archivos/: solo sube lo nuevo o cambiado,
+      verificado con SHA-256, y lo anota en la tabla respaldo_archivos. Lo borrado en el servidor se conserva.
   5. En el servidor deja solo la copia más reciente de la base (para restaurar rápido).
   6. Registra todo en la tabla logs_respaldo (Diagnóstico → Logs Respaldo).
 
@@ -27,8 +31,10 @@ Uso:
     python recurrente/respaldo_semanal.py            # respaldo completo
     python recurrente/respaldo_semanal.py --sin-wsp  # solo la base de datos
     python recurrente/respaldo_semanal.py --prueba   # solo verifica conexión con el NAS
+    python recurrente/respaldo_semanal.py --solo-archivos   # solo configuración + espejo de carpetas
 """
 import hashlib
+import io
 import os
 import shlex
 import tarfile
@@ -60,6 +66,18 @@ EXCLUIR_WSP = ["Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache"
                "DawnWebGPUCache", "GPUPersistentCache", "CacheStorage", "component_crx_cache",
                "extensions_crx_cache", "Safe Browsing", "OptimizationGuideModelsManifest",
                "segmentation_platform", "BrowserMetrics*", "Singleton*"]
+
+CASA = Path.home()
+# Carpetas de trabajo que se copian en espejo incremental a Respaldo/archivos/<carpeta>/
+CARPETAS_ARCHIVOS = ["biblioteca_presentaciones", "imagenes_km", "catalogo_proveedor", "mercadolibre",
+                     "recap_navidad", "videos_auto", "videos_promo", "muestras_formatos", "shalom_capturas",
+                     "sunat_capturas", "libs_extra"]
+NO_COPIAR = {"_cache", "cache", ".cache", "__pycache__"}
+# Configuración necesaria para reconstruir el servidor (rutas relativas a la carpeta personal)
+CONFIG = ["panel-control/.env", "panel-control/docker-compose.yaml", "panel-control/token.json",
+          "panel-control/token_google", "tiktok", ".streamlit", ".shalom_estado.json", ".shalom_terminales.json",
+          ".ssh", ".config/systemd/user", ".claude/projects/-home-panel-control-panel-control/memory"]
+LOTE = 300
 
 LOG_EN_BD = True
 
@@ -196,11 +214,98 @@ def limpiar_local(ultimo_dump):
         ultimo_dump = None
     borrados = 0
     for f in LOCAL.iterdir():
-        if f.is_file() and f != ultimo_dump and (f.name.startswith(("erp_", "whatsapp_"))):
+        if f.is_file() and f != ultimo_dump and (f.name.startswith(("erp_", "whatsapp_", "config_"))):
             f.unlink()
             borrados += 1
     if borrados:
         log(f"🧹 Servidor: eliminados {borrados} archivos de respaldo locales antiguos")
+
+
+def respaldar_config(sello):
+    """Un .tar.gz con lo que no está en git ni en la base: .env, credenciales, llaves, crontab, servicios, memoria."""
+    destino = LOCAL / f"config_{sello}.tar.gz"
+    parcial = Path(str(destino) + ".parcial")
+    nuevo_archivo(parcial)
+    with tarfile.open(parcial, mode="w:gz") as paquete:
+        for rel in CONFIG:
+            ruta = CASA / rel
+            if ruta.exists():
+                paquete.add(ruta, arcname=rel)
+        extras = {"crontab.txt": subprocess.run(["crontab", "-l"], capture_output=True, text=True).stdout}
+        for unidad in ("panel.service", "webhook.service"):
+            f = Path("/etc/systemd/system") / unidad
+            if f.exists():
+                extras[f"systemd/{unidad}"] = f.read_text()
+        for nombre, contenido in extras.items():
+            datos = contenido.encode()
+            info = tarfile.TarInfo(nombre)
+            info.size, info.mtime, info.mode = len(datos), int(time.time()), 0o600
+            paquete.addfile(info, io.BytesIO(datos))
+    parcial.rename(destino)
+    log(f"🔑 Configuración empaquetada: {destino.name} ({tam(destino)})")
+    return destino
+
+
+def respaldar_archivos():
+    """Espejo incremental de CARPETAS_ARCHIVOS en NAS_RUTA/archivos/. Devuelve (archivos, bytes) subidos."""
+    destino = f"{NAS_RUTA}/archivos"
+    with engine.begin() as c:
+        c.execute(text("""CREATE TABLE IF NOT EXISTS respaldo_archivos (
+            ruta TEXT PRIMARY KEY, bytes BIGINT, mtime DOUBLE PRECISION, sha256 TEXT, respaldado TIMESTAMP DEFAULT NOW())"""))
+        hechos = {r.ruta: (r.bytes, r.mtime) for r in c.execute(text("SELECT ruta, bytes, mtime FROM respaldo_archivos"))}
+    pendientes = []
+    for carpeta in CARPETAS_ARCHIVOS:
+        base = CASA / carpeta
+        if not base.is_dir():
+            continue
+        for raiz, dirs, nombres in os.walk(base):
+            dirs[:] = [d for d in dirs if d not in NO_COPIAR]
+            for n in nombres:
+                ruta = Path(raiz) / n
+                if n.endswith(".parcial") or ruta.is_symlink() or not ruta.is_file():
+                    continue
+                st = ruta.stat()
+                rel = str(ruta.relative_to(CASA))
+                if hechos.get(rel) != (st.st_size, st.st_mtime):
+                    pendientes.append((rel, st.st_size, st.st_mtime))
+    if not pendientes:
+        log("🗂️ Carpetas de trabajo: sin cambios desde el último respaldo")
+        return 0, 0
+    ssh_nas(f"mkdir -p {shlex.quote(destino)}")
+    subidos, peso, fallidos = 0, 0, 0
+    for i in range(0, len(pendientes), LOTE):
+        lote = pendientes[i:i + LOTE]
+        lista = ("\0".join(r for r, _, _ in lote) + "\0").encode()
+        tar = subprocess.Popen(["nice", "-n", "10", "tar", "-C", str(CASA), "--null", "-T", "-", "-cf", "-"],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        tar.stdin.write(lista)
+        tar.stdin.close()
+        r = subprocess.run(["ssh", NAS_SSH, f"umask 077 && tar -C {shlex.quote(destino)} -xf -"],
+                           stdin=tar.stdout, capture_output=True, timeout=7200)
+        tar.wait()
+        if r.returncode != 0:
+            raise RuntimeError(f"Synology (tar): {r.stderr.decode(errors='replace')[-300:]}")
+        remoto = {}
+        sal = subprocess.run(["ssh", NAS_SSH, f"cd {shlex.quote(destino)} && xargs -0 sha256sum --"],
+                             input=lista, capture_output=True, timeout=7200).stdout.decode(errors="replace")
+        for linea in sal.splitlines():
+            h, _, rel = linea.partition("  ")
+            remoto[rel] = h
+        with engine.begin() as c:
+            for rel, b, mt in lote:
+                h = sha256_local(CASA / rel)
+                if remoto.get(rel) != h:
+                    fallidos += 1
+                    continue
+                c.execute(text("""INSERT INTO respaldo_archivos (ruta, bytes, mtime, sha256, respaldado)
+                    VALUES (:r, :b, :m, :h, NOW()) ON CONFLICT (ruta) DO UPDATE
+                    SET bytes = EXCLUDED.bytes, mtime = EXCLUDED.mtime, sha256 = EXCLUDED.sha256, respaldado = NOW()"""),
+                          {"r": rel, "b": b, "m": mt, "h": h})
+                subidos += 1
+                peso += b
+    log(f"🗂️ Carpetas de trabajo: {subidos} archivos nuevos o cambiados ({peso / 1048576:.0f} MB) "
+        f"copiados y verificados en {destino}" + (f" — ⚠️ {fallidos} no coincidieron, se reintentan la próxima vez" if fallidos else ""))
+    return subidos, peso
 
 
 # ==============================================================================
@@ -218,6 +323,23 @@ def main():
     LOCAL.chmod(0o700)
     sello = datetime.now().strftime("%Y-%m-%d_%H%M")
     inicio = time.time()
+
+    if "--solo-archivos" in args:
+        log(f"💾 Respaldo de configuración y carpetas iniciado ({sello})")
+        try:
+            config = respaldar_config(sello)
+            subir([config])
+            rotar_nas("config", SEMANAS_BD)
+            config.unlink(missing_ok=True)
+            respaldar_archivos()
+            log(f"✅ Configuración y carpetas respaldadas en {int(time.time() - inicio)} s")
+        except Exception:
+            log("❌ Falló el respaldo de configuración/carpetas:\n" + traceback.format_exc()[-1500:])
+            for f in LOCAL.glob("*.parcial"):
+                f.unlink(missing_ok=True)
+            sys.exit(1)
+        return
+
     log(f"💾 Respaldo semanal iniciado ({sello})")
 
     try:
@@ -228,10 +350,19 @@ def main():
                 archivos.append(respaldar_wsp(sello))
             except Exception as e:
                 log(f"⚠️ Falló el respaldo de WhatsApp (la base sí se respaldará): {e}")
+        try:
+            archivos.append(respaldar_config(sello))
+        except Exception as e:
+            log(f"⚠️ Falló el paquete de configuración (la base sí se respaldará): {e}")
         subir(archivos)
         rotar_nas("erp", SEMANAS_BD)
         rotar_nas("whatsapp", SEMANAS_WSP)
+        rotar_nas("config", SEMANAS_BD)
         limpiar_local(dump)
+        try:
+            respaldar_archivos()
+        except Exception as e:
+            log(f"⚠️ Falló el espejo de carpetas (la base ya quedó respaldada): {e}")
         log(f"✅ Respaldo semanal completo en {int(time.time() - inicio)} s")
     except Exception:
         log("❌ El respaldo semanal falló:\n" + traceback.format_exc()[-1500:])
