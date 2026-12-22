@@ -513,16 +513,39 @@ class Sunat:
         except Exception:
             pass
 
+    def _carga_completa(self):
+        """Espera a que terminen de cargar los scripts de la página: antes de eso los clics se pierden o fallan."""
+        try:
+            self.page.wait_for_load_state("networkidle", timeout=30000)
+        except Exception:
+            pass                       # algún recurso lento: se sigue igual
+        self.page.wait_for_timeout(1500)
+
+    def _iniciar_sesion(self):
+        """Llena el formulario y espera el menú o la página vacía. Hay que dejar que el formulario cargue del todo:
+        si se pulsa antes, SUNAT manda a api-seguridad.sunat.gob.pe/ («Bienvenidos a SUNAT») sin iniciar sesión."""
+        p = self.page
+        p.goto(URL_LOGIN, timeout=90000)
+        p.wait_for_selector("#txtRuc", timeout=90000)
+        self._carga_completa()
+        p.fill("#txtRuc", self.ruc)
+        p.fill("#txtUsuario", self.usuario)
+        p.fill("#txtContrasena", self.clave)
+        p.click("#btnAceptar")
+        p.wait_for_function("""() => (location.hostname.startsWith('api-seguridad') && location.pathname === '/')
+                               || (document.body && document.body.innerText.includes('Empresas'))""", timeout=90000)
+
     def entrar(self):
         p = self.page
         try:
-            p.goto(URL_LOGIN, timeout=90000)
-            p.wait_for_selector("#txtRuc", timeout=90000)
-            p.fill("#txtRuc", self.ruc)
-            p.fill("#txtUsuario", self.usuario)
-            p.fill("#txtContrasena", self.clave)
-            p.click("#btnAceptar")
-            p.wait_for_selector("text=Empresas", timeout=90000)
+            for intento in range(3):
+                self._iniciar_sesion()
+                if p.locator("text=Empresas").count():
+                    break
+                print(f"   SUNAT devolvió la página vacía «Bienvenidos a SUNAT» (intento {intento + 1} de 3)")
+                p.wait_for_timeout(5000)
+            else:
+                raise RuntimeError("SUNAT devolvió la página vacía «Bienvenidos a SUNAT» en los 3 intentos")
         except Exception as e:
             self.foto("error_login")
             if p.locator("#txtRuc:visible").count():
@@ -530,6 +553,8 @@ class Sunat:
                 raise RuntimeError(f"SUNAT no aceptó el inicio de sesión: {re.sub(chr(10), ' ', msg)}")
             raise PortalCaido(f"no cargó el inicio de sesión: {str(e).splitlines()[0]}")
         try:
+            self._carga_completa()     # si no, el clic en Empresas se pierde y se queda en Personas
+            p.locator("#nivel4_11_5_4_1_1").first.wait_for(state="attached", timeout=60000)
             p.click("text=Empresas")
             p.wait_for_timeout(1500)
             p.locator("span:visible, a:visible").filter(has_text="Comprobantes de pago").first.click()
