@@ -267,6 +267,9 @@ def guardar_presencia(items, mapa):
         d["disp"] |= bool(u)
         d["estados"].add(txt(it["estado"]).upper())
         d["listas"].add(it["tipo"])
+    # Los FIJOS no salen en la hoja pero el proveedor siempre los tiene: sin esto la cotización por mayor los daba por agotados
+    for sku, u in FIJOS.items():
+        pres.setdefault(sku, {"disp": u > 0, "estados": {"DISPONIBLE"}, "listas": {"fijo"}})
     with engine.begin() as conn:
         conn.execute(text("""CREATE TABLE IF NOT EXISTS proveedor_presencia (
             sku VARCHAR(50) PRIMARY KEY, disponible BOOLEAN, estados TEXT, listas TEXT, actualizado TIMESTAMP DEFAULT NOW())"""))
