@@ -8,10 +8,12 @@ Esta herramienta las lee de ahí, mide nitidez y exposición, deja una vista pre
 las registra por lente (SKU) y copia las aprobadas con su nombre ordenado a
 /volume1/Neko/Panel-Control/Probador virtual/<SKU>/SKU_AAAAMMDD_luz_encuadre_estado.jpg|.dng
 
-Protocolo (por lente y por luz):
-  • estado «carta»: foto de la carta de color con esa luz (encuadre «carta»)
+Protocolo (desde el 21-dic-2026: 36 fotos de la BASE una sola vez + 39 por lente):
+  • BASE (--sku BASE): por luz, carta de color + los 8 encuadres SIN lente. Sirve para todos los lentes
+  • cada lente (su SKU): por luz, carta de color + los 8 encuadres CON lente; más el lente solo
+  • estado «carta»: foto de la carta de color con esa luz (encuadre «carta»), en cada sesión
   • estado «solo» (una vez por lente, cualquier luz): el lente fuera del ojo, encuadres negro, blanco, contraluz
-  • pares «sin» / «con» (sin lente y con lente, sin mover nada) en los encuadres:
+  • encuadres «sin» (solo en BASE) / «con» (solo en lentes), siempre con la misma posición de cámara, luz y cara:
       ojo, ojos, cara, izq, der, arriba, abajo, selfie
 Luces: ventana, artificial, exterior, casero (aro = extra, no obligatoria)
 
@@ -19,7 +21,7 @@ Luces: ventana, artificial, exterior, casero (aro = extra, no obligatoria)
         fotos del celular en ese rango (por defecto: las que aún no están registradas, últimos 3 días):
         hora, DNG, ISO, velocidad, balance de blancos, nitidez, % quemado / negro y la VISTA PREVIA para Read
     ./fotos_cli.py recorte ARCHIVO X Y ANCHO      # recorte al 100 % (X, Y = centro en % de la foto; ANCHO en %)
-    ./fotos_cli.py registrar ARCHIVO --sku SKU --luz LUZ --encuadre ENC --estado sin|con|solo|carta
+    ./fotos_cli.py registrar ARCHIVO --sku SKU|BASE --luz LUZ --encuadre ENC --estado sin|con|solo|carta
                              --resultado ok|repetir [--obs "texto"]
         ok → se copia JPG + DNG al Synology con el nombre ordenado; repetir → queda anotada con el motivo
     ./fotos_cli.py descartar ARCHIVO... [--obs "texto"]   # pruebas o fotos que no son del protocolo
@@ -55,6 +57,7 @@ LUCES = ["ventana", "artificial", "exterior", "casero"]
 LUCES_EXTRA = ["aro"]
 ENCUADRES_PAR = ["ojo", "ojos", "cara", "izq", "der", "arriba", "abajo", "selfie"]
 ENCUADRES_SOLO = ["negro", "blanco", "contraluz"]
+BASE = "BASE"                          # «SKU» de las fotos sin lente, comunes a todos los lentes
 ESTADOS = ["sin", "con", "solo", "carta"]
 PATRON = re.compile(r"^(IMG|VID)_(\d{8})_(\d{6})(?:_\d+)?$")
 
@@ -286,10 +289,18 @@ def registrar(a):
     validos = {"carta": ["carta"], "solo": ENCUADRES_SOLO}.get(a.estado, ENCUADRES_PAR)
     if a.encuadre not in validos:
         raise SystemExit(f"con estado «{a.estado}» el encuadre debe ser uno de {validos}")
-    p = sku_valido(a.sku)
-    if not p:
-        raise SystemExit(f"SKU {a.sku} no existe. Búscalo con «sku TEXTO».")
-    sku = p.sku
+    es_base = a.sku.upper() == BASE
+    if a.estado == "sin" and not es_base:
+        raise SystemExit(f"Las fotos sin lente son comunes a todos los lentes: regístralas con --sku {BASE}.")
+    if es_base and a.estado not in ("sin", "carta"):
+        raise SystemExit(f"{BASE} es solo para fotos sin lente (estado sin) y su carta de color.")
+    if es_base:
+        sku, prod = BASE, "sin lente (base común)"
+    else:
+        p = sku_valido(a.sku)
+        if not p:
+            raise SystemExit(f"SKU {a.sku} no existe. Búscalo con «sku TEXTO».")
+        sku, prod = p.sku, p.prod.strip()
     base, f = ruta_de(a.archivo)
     final = None
     if a.resultado == "ok":
@@ -322,7 +333,7 @@ def registrar(a):
                   {"a": base, "c": f["carpeta"], "t": f["toma"], "d": bool(f["dng"]), "s": sku, "l": a.luz, "e": a.encuadre,
                    "es": a.estado, "r": a.resultado, "o": a.obs, "n": final})
     if final:
-        print(f"OK {base} → {sku}/{final}.jpg{' + .dng' if f['dng'] else ' (sin DNG)'} · {p.prod.strip()}")
+        print(f"OK {base} → {sku}/{final}.jpg{' + .dng' if f['dng'] else ' (sin DNG)'} · {prod}")
     else:
         print(f"Anotada para REPETIR: {base} · {sku} {a.luz} {a.encuadre} {a.estado}" + (f" · {a.obs}" if a.obs else ""))
 
@@ -355,27 +366,30 @@ def progreso(a):
         clave = (f.luz, f.encuadre, f.estado)
         if f.resultado == "ok" or clave not in d:
             d[clave] = f.resultado
-    total_req = len(LUCES) * (1 + 2 * len(ENCUADRES_PAR)) + len(ENCUADRES_SOLO)
-    for sku, d in por_sku.items():
+    total_base = len(LUCES) * (1 + len(ENCUADRES_PAR))
+    total_lente = total_base + len(ENCUADRES_SOLO)
+    if BASE not in por_sku and not a.sku:
+        print(f"\n■ {BASE} (sin lente): sin empezar, 0/{total_base}. Conviene hacerla antes que los lentes.")
+    for sku, d in sorted(por_sku.items(), key=lambda kv: kv[0] != BASE):
+        es_base = sku == BASE
+        estado = "sin" if es_base else "con"
         ok = {k for k, v in d.items() if v == "ok"}
-        hechos = sum(1 for (l, e, s) in ok if l in LUCES and s in ("sin", "con", "carta")) + len({e for (_, e, s) in ok if s == "solo"})
-        print(f"\n■ {sku}: {hechos}/{total_req} fotos del protocolo")
         solo = {e for (_, e, s) in ok if s == "solo"}
-        falta_solo = [e for e in ENCUADRES_SOLO if e not in solo]
-        print(f"  Lente solo: {'completo' if not falta_solo else 'falta ' + ', '.join(falta_solo)}")
+        hechos = sum(1 for (l, e, s) in ok if l in LUCES and s in (estado, "carta")) + len(solo)
+        print(f"\n■ {sku}{' (sin lente)' if es_base else ''}: {hechos}/{total_base if es_base else total_lente} fotos del protocolo")
+        if not es_base:
+            falta_solo = [e for e in ENCUADRES_SOLO if e not in solo]
+            print(f"  Lente solo: {'completo' if not falta_solo else 'falta ' + ', '.join(falta_solo)}")
         for luz in LUCES:
             de_luz = {(e, s) for (l, e, s) in ok if l == luz}
             if not de_luz and not a.sku:
                 print(f"  {luz}: sin empezar")
                 continue
             faltan = [] if ("carta", "carta") in de_luz else ["carta"]
-            pares_ok = [e for e in ENCUADRES_PAR if (e, "sin") in de_luz and (e, "con") in de_luz]
-            for e in ENCUADRES_PAR:
-                fs = [s for s in ("sin", "con") if (e, s) not in de_luz]
-                if fs:
-                    faltan.append(f"{e} ({'/'.join(fs)})")
+            faltan += [e for e in ENCUADRES_PAR if (e, estado) not in de_luz]
+            n = sum(1 for e in ENCUADRES_PAR if (e, estado) in de_luz)
             rep = sorted({f"{e} {s}" for (l, e, s), v in d.items() if l == luz and v == "repetir" and (e, s) not in de_luz})
-            print(f"  {luz}: {len(pares_ok)}/{len(ENCUADRES_PAR)} pares · "
+            print(f"  {luz}: {n}/{len(ENCUADRES_PAR)} encuadres · "
                   + ("completo" if not faltan else "falta " + ", ".join(faltan))
                   + (f" · por repetir: {', '.join(rep)}" if rep else ""))
         extra = sorted({f"{l} {e} {s}" for (l, e, s) in ok if l in LUCES_EXTRA})
