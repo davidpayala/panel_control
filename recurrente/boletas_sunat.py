@@ -125,7 +125,7 @@ def registrar(corrida, origen, id_venta, monto, estado, detalle="", boleta=None,
                 INSERT INTO sunat_boletas_log (corrida, origen, id_venta, monto, estado, boleta, documento, detalle)
                 VALUES (:c, :o, :v, :m, :e, :b, :d, :t)"""),
                 {"c": corrida, "o": origen, "v": id_venta, "m": monto, "e": estado, "b": boleta,
-                 "d": documento, "t": (detalle or "")[:1000]})
+                 "d": (documento or "")[:40] or None, "t": (detalle or "")[:1000]})
     except Exception as e:
         print(f"   ⚠️ no se pudo guardar en el log: {e}")
 
@@ -580,7 +580,10 @@ class Sunat:
 
     def _escribir(self, selector, valor):
         l = self.fr.locator(selector)
-        l.click()
+        try:
+            l.click(timeout=5000)
+        except Exception:
+            l.focus()                  # un globo de aviso de SUNAT tapa el campo: se entra sin el ratón
         l.fill("")
         l.type(str(valor), delay=25)
         l.press("Tab")
