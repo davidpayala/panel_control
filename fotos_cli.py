@@ -27,6 +27,11 @@ Luces: ventana, artificial, exterior, casero (aro = extra, no obligatoria)
     ./fotos_cli.py descartar ARCHIVO... [--obs "texto"]   # pruebas o fotos que no son del protocolo
     ./fotos_cli.py progreso [SKU]                 # qué falta por lente (sin SKU: resumen de todos)
     ./fotos_cli.py historial [--dias N]           # fotos registradas recientes
+    ./fotos_cli.py caja ARCHIVO --sku SKU --x X --y Y --zoom Z        # vista previa de la foto de caja, NO publica
+    ./fotos_cli.py subir-caja ARCHIVO --sku SKU --x X --y Y --zoom Z  # la publica en kmlentes.pe al FINAL de la galería
+        X, Y = centro del recorte cuadrado en % de la foto; ZOOM = ancho de la foto / ancho del recorte (1 = todo el
+        ancho); --titulo "texto" solo si el del catálogo no sirve
+    ./fotos_cli.py quitar-caja ARCHIVO            # saca de la galería una foto de caja subida desde aquí
     ./fotos_cli.py sku TEXTO                      # buscar el SKU de un lente por nombre, modelo o color
 """
 import argparse
@@ -73,6 +78,7 @@ def asegurar_tabla():
             nitidez NUMERIC, quemado NUMERIC, negro NUMERIC, brillo NUMERIC,
             sku TEXT, luz TEXT, encuadre TEXT, estado TEXT, resultado TEXT, observacion TEXT,
             nombre_final TEXT, creado TIMESTAMP DEFAULT NOW(), actualizado TIMESTAMP DEFAULT NOW())"""))
+        c.execute(text("ALTER TABLE fotos_lentes ADD COLUMN IF NOT EXISTS wp_media_id INTEGER"))
 
 
 # ==========================================
@@ -425,6 +431,91 @@ def sku(a):
     print("(Solo códigos SIN medida: son los que se usan para las fotos.)")
 
 
+# ==========================================
+# Fotos de caja → galería de kmlentes.pe (mismo formato que Catálogo → Editar)
+# ==========================================
+def preparar_caja(a):
+    """(sku base, base del archivo, jpg original, imagen KM, centro, título)"""
+    import imagenes_producto as ip
+    if not (0 <= a.x <= 100 and 0 <= a.y <= 100 and 1 <= a.zoom <= 4):
+        raise SystemExit("X e Y van de 0 a 100 (% de la foto) y ZOOM de 1 a 4.")
+    sku = ip.sku_base(a.sku).upper()
+    with engine.connect() as c:
+        p = c.execute(text("""SELECT p.modelo, p.nombre, p.diametro FROM variantes v JOIN productos p USING (id_producto)
+                              WHERE UPPER(v.sku) = :s OR UPPER(v.sku) ~ ('^' || :s || '-[0-9]{4}$') LIMIT 1"""), {"s": sku}).fetchone()
+    if not p:
+        raise SystemExit(f"SKU {a.sku} no existe. Búscalo con «sku TEXTO».")
+    base, f = ruta_de(a.archivo)
+    if not f["jpg"]:
+        raise SystemExit(f"{base} no tiene JPG en el Synology todavía.")
+    raw = bajar_jpg(f)
+    titulo = a.titulo or " ".join(f"{p.modelo or ''} {p.nombre or ''}".split())
+    centro = (a.x / 100, a.y / 100)
+    km, _ = ip.generar_km(ip.abrir_raw(raw), sku, titulo, p.diametro, centro=centro, zoom=a.zoom)
+    return sku, base, f, raw, km, centro, titulo
+
+
+def caja(a):
+    import imagenes_producto as ip
+    sku, base, _, _, km, _, titulo = preparar_caja(a)
+    prod, gal = ip.leer_galeria(sku)
+    os.makedirs(LOCAL, exist_ok=True)
+    ruta = os.path.join(LOCAL, f"caja_{sku}_{base}.jpg")
+    km.resize((1000, 1000)).save(ruta, quality=90)
+    print(f"Vista previa (NO publicada) de {sku} «{titulo}»: {ruta}")
+    if not prod:
+        print("OJO: este SKU todavía no existe en kmlentes.pe: no se puede subir.")
+    else:
+        print(f"En la web: {prod['name']} · {prod['status']} · {len(gal)} foto(s) → esta sería la foto {len(gal) + 1}"
+              + (" (y la PRINCIPAL, porque no tiene ninguna)" if not gal else " (al final)"))
+
+
+def subir_caja(a):
+    import imagenes_producto as ip
+    base = os.path.splitext(os.path.basename(a.archivo))[0]
+    with engine.connect() as c:
+        previa = c.execute(text("SELECT sku FROM fotos_lentes WHERE archivo = :a AND wp_media_id IS NOT NULL"), {"a": base}).scalar()
+    if previa:
+        raise SystemExit(f"{base} ya está subida a la web en {previa}. Para rehacerla: «quitar-caja {base}» y súbela de nuevo.")
+    sku, base, f, raw, km, centro, titulo = preparar_caja(a)
+    prod, gal = ip.leer_galeria(sku)
+    if not prod:
+        raise SystemExit(f"{sku} todavía no existe en kmlentes.pe: no se subió nada.")
+    antes = [g["id"] for g in gal]
+    nuevo, url, nas = ip.publicar_foto(prod, antes, len(antes), km, raw, ".jpg", centro=centro, zoom=a.zoom,
+                                       titulo=a.titulo)
+    ids = [i["id"] for i in nuevo["images"]]
+    if len(ids) != len(antes) + 1 or ids[:-1] != antes:
+        print(f"OJO: la galería no quedó como se esperaba (antes {antes}, ahora {ids}): avisa a David.")
+    with engine.begin() as c:
+        c.execute(text("""INSERT INTO fotos_lentes (archivo, carpeta, fecha_toma, tiene_dng, sku, resultado, observacion, wp_media_id)
+                          VALUES (:a, :c, :t, :d, :s, 'web', 'foto de caja', :m)
+                          ON CONFLICT (archivo) DO UPDATE SET sku = :s, resultado = 'web', observacion = 'foto de caja',
+                              wp_media_id = :m, actualizado = NOW()"""),
+                  {"a": base, "c": f["carpeta"], "t": f["toma"], "d": bool(f["dng"]), "s": sku, "m": ids[-1]})
+    print(f"SUBIDA: {sku} «{titulo}» es ahora la foto {len(ids)} de {len(ids)}"
+          + (" (principal: no tenía ninguna)" if not antes else " (al final)")
+          + f" · {nuevo['permalink']}" + ("" if nuevo["status"] == "publish" else f" · el producto está en «{nuevo['status']}», no visible"))
+    print(nas)
+
+
+def quitar_caja(a):
+    import imagenes_producto as ip
+    base = os.path.splitext(os.path.basename(a.archivo))[0]
+    with engine.connect() as c:
+        r = c.execute(text("SELECT sku, wp_media_id FROM fotos_lentes WHERE archivo = :a AND wp_media_id IS NOT NULL"), {"a": base}).fetchone()
+    if not r:
+        raise SystemExit(f"{base} no fue subida a la web desde aquí: solo se pueden quitar las que subió este grupo.")
+    prod, gal = ip.leer_galeria(r.sku)
+    ids = [g["id"] for g in gal]
+    if prod and r.wp_media_id in ids:
+        ip.guardar_orden(prod, [i for i in ids if i != r.wp_media_id])
+    with engine.begin() as c:
+        c.execute(text("UPDATE fotos_lentes SET wp_media_id = NULL, resultado = NULL, observacion = 'caja quitada de la web', "
+                       "actualizado = NOW() WHERE archivo = :a"), {"a": base})
+    print(f"Quitada de la galería de {r.sku}: {base} (el archivo sigue en la biblioteca de WordPress).")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Registro de fotos de lentes puestos (probador virtual)")
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -439,6 +530,11 @@ def main():
     p = sp.add_parser("progreso"); p.add_argument("sku", nargs="?"); p.set_defaults(fn=progreso)
     p = sp.add_parser("historial"); p.add_argument("--dias", type=int, default=7); p.set_defaults(fn=historial)
     p = sp.add_parser("sku"); p.add_argument("texto"); p.set_defaults(fn=sku)
+    for nombre, fn in (("caja", caja), ("subir-caja", subir_caja)):
+        p = sp.add_parser(nombre); p.add_argument("archivo"); p.add_argument("--sku", required=True)
+        p.add_argument("--x", type=float, default=50); p.add_argument("--y", type=float, default=50)
+        p.add_argument("--zoom", type=float, default=1); p.add_argument("--titulo"); p.set_defaults(fn=fn)
+    p = sp.add_parser("quitar-caja"); p.add_argument("archivo"); p.set_defaults(fn=quitar_caja)
     a = ap.parse_args()
     asegurar_tabla()
     a.fn(a)

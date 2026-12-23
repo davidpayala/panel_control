@@ -80,7 +80,19 @@ def guardar_orden(producto, ids, publicar=None):
         raise RuntimeError(f"La web respondió {r.status_code}: {r.text[:300]}")
     nuevo = r.json()
     _actualizar_panel(nuevo)
+    refrescar_pagina(nuevo)
     return nuevo
+
+
+def refrescar_pagina(producto):
+    """WooCommerce cambia las fotos sin avisar a LiteSpeed y la página pública sigue mostrando las viejas: se vuelve
+    a guardar el producto con su mismo estado (no cambia ningún dato) y LiteSpeed purga solo sus páginas.
+    Si falla no es grave: la caché vence sola."""
+    try:
+        r = _sesion_wp().post(f"{WP}/product/{producto['id']}", json={"status": producto["status"]}, timeout=60)
+        return r.ok
+    except (requests.RequestException, KeyError):
+        return False
 
 
 def _actualizar_panel(producto):

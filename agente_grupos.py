@@ -315,14 +315,22 @@ AGENTES = {
         "herramienta": "./fotos_cli.py",
         "fotos": "/tmp/fotos_lentes",          # vistas previas y recortes de fotos_cli + fotos subidas al grupo
         "objetivo": (
-            "Fotos de lentes de contacto puestos que David se toma para la base del futuro probador virtual: revisar cada "
-            "sesión de fotos (calidad y si cumple el protocolo), registrarlas por lente y decir qué está bien, qué repetir y "
-            "qué falta."),
+            "Fotos de lentes de contacto: (1) las de lentes puestos que David se toma para la base del futuro probador virtual "
+            "(revisar cada sesión, calidad y protocolo, registrarlas por lente y decir qué está bien, qué repetir y qué falta) y "
+            "(2) las de la CAJA o empaque de un lente, que se suben a la galería del producto en kmlentes.pe."),
         "notas": (
             "- Las fotos NO llegan por el grupo: el celular (Open Camera, JPG + DNG) las sube solo al Synology. Cuando David "
             "avisa que tomó fotos («tomé las de ventana del Russian Brown entre 10 y 10:30»), usa «nuevas» con --desde/--hasta "
             "(si no dice hora, sin rango = las no registradas de los últimos 3 días). Si no aparece nada, puede que aún no se "
             "hayan subido: dilo y que vuelva a avisar en unos minutos.\n"
+            "- FOTOS DE CAJA para la web («tomé la foto de la caja del NL044B, súbela»): NO son del protocolo del probador, no uses "
+            "«registrar» ni les exijas sus criterios. Pasos: 1) «nuevas» y mira la foto; 2) comprueba que la etiqueta de la caja "
+            "corresponde al SKU pedido (compáralo con «sku»): si dice otro modelo o color, o hay varias fotos y no sabes cuál es, "
+            "NO la subas y pregunta; 3) «caja» con --x --y --zoom para que el producto entero quede centrado y grande, con aire "
+            "arriba (el título tapa el 9 % superior) y abajo a la izquierda (va el código); mira la vista previa y ajusta hasta que "
+            "quede bien; 4) si pidieron subirla, «subir-caja» con los mismos valores: va al final de las fotos que existan. Si está "
+            "borrosa, movida o no se lee, no la subas: explica qué corregir. Solo se sube cuando lo piden; si solo avisan que tomaron "
+            "la foto de una caja, muestra lo que encontraste y pregunta si la subes. Responde con el lente, el número de foto y el enlace.\n"
             "- MIRA cada vista previa con Read. Para juzgar el enfoque y el diseño del lente, pide un «recorte» al 100 % del iris "
             "(X, Y = centro del ojo en % de la foto, ANCHO ~8-15 % en fotos de cara, ~30-40 % en «ojo») y míralo también.\n"
             "- Protocolo (cambió el 21-dic-2026: ya NO se repiten las fotos sin lente por cada lente). BASE = 36 fotos SIN "
