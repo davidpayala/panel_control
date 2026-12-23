@@ -9,6 +9,42 @@ import threading
 from utils import sync_woo_background
 import ubicaciones_marca as um
 import vencimientos as venc
+import pedido_proveedor
+
+def _motorizado_por_compra():
+    """Lo que se pagó a la moto por traer cada compra, aparte del costo de los productos."""
+    st.divider()
+    st.markdown("### 🛵 Motorizado por compra")
+    st.caption("Escribe lo que cobró la moto por traer cada compra (día + nota). No se suma al costo de los productos. "
+               "Se listan las compras desde el 23/12/2026: en las anteriores la moto ya va dentro del costo.")
+    filas = pedido_proveedor.compras_con_motorizado()
+    if not filas:
+        st.info("Aún no hay compras registradas.")
+        return
+    df = pd.DataFrame([dict(f) for f in filas])
+    for col in ("productos", "motorizado"):
+        df[col] = df[col].astype(float)
+    df["total"] = df["productos"] + df["motorizado"].fillna(0)
+    with st.form("form_motorizado"):
+        editado = st.data_editor(df, hide_index=True, use_container_width=True, key="editor_motorizado",
+                                 disabled=["fecha", "nota", "unidades", "productos", "total"],
+                                 column_config={
+                                     "fecha": st.column_config.DateColumn("Fecha", format="DD/MM/YYYY"),
+                                     "nota": "Nota", "unidades": "Unidades",
+                                     "productos": st.column_config.NumberColumn("Productos", format="S/ %.2f"),
+                                     "motorizado": st.column_config.NumberColumn("🛵 Motorizado", format="S/ %.2f", min_value=0.0, step=0.5),
+                                     "total": st.column_config.NumberColumn("Total", format="S/ %.2f")})
+        if st.form_submit_button("💾 Guardar motorizado"):
+            with engine.begin() as conn:
+                for i, fila in editado.iterrows():
+                    antes, ahora = df.loc[i, "motorizado"], fila["motorizado"]
+                    if (pd.isna(antes) and pd.isna(ahora)) or antes == ahora:
+                        continue
+                    pedido_proveedor.guardar_motorizado(conn, fila["fecha"], fila["nota"], None if pd.isna(ahora) else float(ahora))
+            st.success("✅ Motorizado guardado.")
+            time.sleep(1)
+            st.rerun()
+
 
 def render_compras():
     st.subheader("🚢 Gestión de Importaciones y Reposición")
@@ -253,14 +289,17 @@ def render_compras():
             
             if not res.empty:
                 curr_transito = int(res.iloc[0]['stock_transito'] or 0)
-                ultimo_costo = float(res.iloc[0]['costo_compra'] or 0.0)
+                # Con precio en la lista de Zigma se propone ese: el último costo puede traer la moto repartida (antes del 23/12)
+                costo_lista = pedido_proveedor.costo_sugerido(sku_pedido)
+                ultimo_costo = costo_lista if costo_lista is not None else float(res.iloc[0]['costo_compra'] or 0.0)
                 st.success(f"Producto encontrado. En camino actual: **{curr_transito}**")
                 
                 with st.form("form_pedido_compra"):
                     c_c1, c_c2 = st.columns(2)
                     cant_pedido = c_c1.number_input("Cantidad Comprada:", min_value=1, step=1)
                     # Autocompletado inteligente con el costo anterior
-                    costo_unitario_input = c_c2.number_input("Costo Unitario de Adquisición (S/):", min_value=0.0, step=0.10, value=ultimo_costo, format="%.2f")
+                    costo_unitario_input = c_c2.number_input("Costo Unitario de Adquisición (S/):", min_value=0.0, step=0.10, value=ultimo_costo, format="%.2f",
+                                                                  help="Sin la moto: esa va abajo, en «Motorizado por compra».")
                     
                     c_c3, c_c4 = st.columns(2)
                     nota_pedido = c_c3.text_input("Nota / ID Pedido:", help="Ej: Pedido #81234")
@@ -304,6 +343,8 @@ def render_compras():
                                 st.error(f"Error al registrar: {e}")
             else:
                 st.warning(f"⚠️ El SKU '{sku_pedido}' no existe.")
+        _motorizado_por_compra()
+
 # -------------------------------------------------------------------------
     # C) RECEPCIONAR MERCADERÍA
     # -------------------------------------------------------------------------

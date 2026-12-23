@@ -52,9 +52,10 @@ def asegurar_tablas():
                               "AND column_name = 'en_camino'")).scalar():
             c.execute(text("ALTER TABLE pedidos_proveedor ADD COLUMN IF NOT EXISTS en_camino TIMESTAMP, "
                            "ADD COLUMN IF NOT EXISTS nota_compra TEXT"))
-        if not c.execute(text("SELECT 1 FROM information_schema.columns WHERE table_name = 'pedidos_proveedor' "
-                              "AND column_name = 'motorizado'")).scalar():     # S/ por traerlo de Zigma a la tienda
-            c.execute(text("ALTER TABLE pedidos_proveedor ADD COLUMN IF NOT EXISTS motorizado NUMERIC"))
+        # motorizado de cada compra (día + nota), aparte del costo de los productos; sirve también para compras del panel
+        if not c.execute(text("SELECT to_regclass('compra_motorizado')")).scalar():
+            c.execute(text("""CREATE TABLE IF NOT EXISTS compra_motorizado (fecha DATE NOT NULL, nota TEXT NOT NULL,
+                              monto NUMERIC NOT NULL, actualizado TIMESTAMP DEFAULT NOW(), PRIMARY KEY (fecha, nota))"""))
         if not c.execute(text("SELECT to_regclass('precios_zigma')")).scalar():
             c.execute(text("CREATE TABLE IF NOT EXISTS precios_zigma (tipo TEXT PRIMARY KEY, costo NUMERIC NOT NULL, "
                            "actualizado TIMESTAMP DEFAULT NOW())"))
@@ -352,8 +353,7 @@ def registrar_en_camino(id_pedido=None):
     msg = f"🛵 *Compra en camino registrada:* {nota}\n\n" + "\n".join(lineas)
     if sin_costo:
         msg += "\n\n💲 *Sin costo de compra anotado* (dime cuánto costó cada uno):\n" + "\n".join(sin_costo)
-    if p["motorizado"] is None:
-        msg += "\n\n🛵 ¿Cuánto cobró el motorizado?"
+    msg += "\n\n🛵 ¿Cuánto cobró el motorizado?"
     return msg + f"\n\nCuando llegue, recíbelo en Compras → recepción, con la nota «{nota}»."
 
 
@@ -382,16 +382,53 @@ def anotar_costos(costos):
     return "\n\n".join([msg] + resumen)
 
 
+def guardar_motorizado(c, fecha, nota, monto):
+    """monto None = borrar lo anotado."""
+    p = {"f": fecha, "n": (nota or "").strip().lower(), "m": monto}
+    if monto is None:
+        c.execute(text("DELETE FROM compra_motorizado WHERE fecha = :f AND nota = :n"), p)
+    else:
+        c.execute(text("""INSERT INTO compra_motorizado (fecha, nota, monto) VALUES (:f, :n, :m)
+                          ON CONFLICT (fecha, nota) DO UPDATE SET monto = EXCLUDED.monto, actualizado = NOW()"""), p)
+
+
 def anotar_motorizado(monto, id_pedido=None):
     """Lo que cobró el motorizado por traer el pedido. Va aparte: no se suma al costo de cada producto."""
     asegurar_tablas()
     with engine.begin() as c:
-        i = c.execute(text("""UPDATE pedidos_proveedor SET motorizado = :m WHERE id = (SELECT id FROM pedidos_proveedor
-                              WHERE CAST(:i AS int) IS NULL OR id = :i ORDER BY id DESC LIMIT 1) RETURNING id"""),
-                      {"m": monto, "i": id_pedido}).scalar()
-        if not i:
+        p = c.execute(text("""SELECT id, nota_compra, date(en_camino) AS dia FROM pedidos_proveedor
+                              WHERE CAST(:i AS int) IS NULL OR id = :i ORDER BY id DESC LIMIT 1"""), {"i": id_pedido}).fetchone()
+        if not p:
             raise ValueError("No encuentro ese pedido a Zigma.")
-        return f"Motorizado anotado: S/{monto:.2f}\n\n" + resumen_costo(c, i)
+        if not p.dia:
+            raise ValueError(f"El pedido #{p.id} aún no está registrado en camino: primero «en-camino».")
+        guardar_motorizado(c, p.dia, p.nota_compra, monto)
+        return f"Motorizado anotado: S/{monto:.2f}\n\n" + resumen_costo(c, p.id)
+
+
+def compras_con_motorizado():
+    """Compras desde el 23-dic-2026 (antes la moto iba repartida en el costo del producto), agrupadas por día y nota."""
+    asegurar_tablas()
+    with engine.connect() as c:
+        return c.execute(text("""
+            SELECT date(m.fecha) AS fecha, MIN(TRIM(m.nota)) AS nota, SUM(m.cantidad) AS unidades,
+                   SUM(m.cantidad * COALESCE(m.costo_unitario, 0)) AS productos, MAX(cm.monto) AS motorizado
+            FROM movimientos m LEFT JOIN compra_motorizado cm
+                 ON cm.fecha = date(m.fecha) AND cm.nota = LOWER(TRIM(COALESCE(m.nota, '')))
+            WHERE m.tipo_movimiento = 'PEDIDO_IMPORT' AND m.fecha >= DATE '2026-12-23'
+            GROUP BY date(m.fecha), LOWER(TRIM(COALESCE(m.nota, ''))) ORDER BY 1 DESC, 2 LIMIT 60""")).mappings().fetchall()
+
+
+def costo_sugerido(sku):
+    """Precio de la lista de Zigma para el registro manual en Compras; None si no aplica (no lo trae Zigma o no está en la lista)."""
+    import cotizacion_cli
+    asegurar_tablas()
+    with engine.connect() as c:
+        v = cotizacion_cli.info_sku(c, sku)
+        if not v or (int(v["stock_externo"] or 0) <= 0 and tipo_precio(v) != "estuche-simple"):
+            return None
+        m = c.execute(text("SELECT costo FROM precios_zigma WHERE tipo = :t"), {"t": tipo_precio(v)}).scalar()
+        return float(m) if m is not None else None
 
 
 def resumen_costo(c, id_pedido):
@@ -400,6 +437,7 @@ def resumen_costo(c, id_pedido):
                               WHERE tipo_movimiento = 'PEDIDO_IMPORT' AND nota = :n"""), {"n": p["nota_compra"]}).fetchall()
     prod = sum(f.cantidad * f.costo for f in filas)
     falta = sum(1 for f in filas if not f.costo)
-    moto = p["motorizado"]
+    moto = c.execute(text("SELECT monto FROM compra_motorizado WHERE fecha = date(CAST(:f AS timestamp)) AND nota = LOWER(:n)"),
+                     {"f": p["en_camino"], "n": p["nota_compra"]}).scalar()
     return (f"💲 *Pedido a Zigma #{id_pedido}*: productos S/{prod:.2f}" + (f" (faltan {falta} costos)" if falta else "")
             + (f" + motorizado S/{moto:.2f} = *S/{prod + moto:.2f}*" if moto is not None else " · motorizado sin anotar"))
