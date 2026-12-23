@@ -16,8 +16,12 @@ recurrente/stock_proveedor.py (7:40); los movimientos de stock propio se hacen e
     ./inventario_cli.py enviar-zigma --autorizado "texto exacto del usuario"   # ENVÍA el pedido al grupo del proveedor
     ./inventario_cli.py en-camino [--pedido N]   # el motorizado ya va por el pedido enviado a Zigma: lo registra «En Camino» en Compras
     ./inventario_cli.py costo SKU=MONTO [SKU=MONTO…]  # costo unitario de compra (S/): pedido reciente y próximas compras
+    ./inventario_cli.py por-recibir [--pedido N]   # pedido a Zigma en camino: qué trae, costo y para qué venta es
+    ./inventario_cli.py recibir --autorizado "texto exacto" [--falto SKU=N …] [--pedido N]   # LLEGÓ: pasa a stock y separa lo vendido
+    ./inventario_cli.py ubicar SKU=ESTANTE[:CANT] […] [--vence SKU=MM/AAAA …] [--marca SKU=MARCA …]
+            # pone en su estante lo recibido que está sin ubicación (sin CANT = todo; dos estantes: SKU=01A:2 SKU=01B:1)
     ./inventario_cli.py precios-zigma [TIPO=MONTO…]  # lista de Zigma (lente-sin-medida, lente-con-medida, estuche-simple); con TIPO=MONTO la cambia
-    ./inventario_cli.py motorizado MONTO [--pedido N]  # lo que cobró el motorizado por traer el pedido de Zigma (S/)
+    ./inventario_cli.py motorizado MONTO [--pedido N]  # lo que cobra la moto por traer el pedido de Zigma (S/); si faltaba, lo registra «En Camino»
     ./inventario_cli.py vencimientos [--meses N]  # productos en estante que vencen en menos de N meses (por defecto 6)
 """
 import argparse
@@ -130,6 +134,45 @@ def en_camino(a):
         sys.exit(str(e))
 
 
+def por_recibir(a):
+    import pedido_proveedor
+    try:
+        print(pedido_proveedor.resumen_en_camino(a.pedido))
+    except ValueError as e:
+        sys.exit(str(e))
+
+
+def recibir(a):
+    import pedido_proveedor
+    try:
+        print(pedido_proveedor.recibir(dict(_items(a.falto)), a.pedido))
+    except ValueError as e:
+        sys.exit(str(e))
+
+
+def ubicar(a):
+    import pedido_proveedor
+
+    def pares(lista):
+        out = []
+        for it in lista:
+            sku, _, val = it.partition("=")
+            if not val.strip():
+                raise ValueError(f"«{it}» no vale: usa SKU=VALOR.")
+            out.append((sku.strip().upper(), val.strip()))
+        return out
+    try:
+        destinos = []
+        for sku, val in pares(a.destinos):
+            est, _, cant = val.partition(":")
+            if cant and (not cant.isdigit() or int(cant) < 1):
+                raise ValueError(f"Cantidad no válida en «{sku}={val}».")
+            destinos.append((sku, est, int(cant) if cant else None))
+        print(pedido_proveedor.ubicar(destinos, dict(pares(a.vence)), dict(pares(a.marca))))
+    except ValueError as e:
+        sys.exit(str(e))
+
+
 def precios_zigma(a):
     import pedido_proveedor
     try:
@@ -207,6 +250,11 @@ def main():
     p = sp.add_parser("enviar-zigma"); p.add_argument("--autorizado", required=True); p.set_defaults(f=enviar_zigma)
     p = sp.add_parser("en-camino"); p.add_argument("--pedido", type=int); p.set_defaults(f=en_camino)
     p = sp.add_parser("costo"); p.add_argument("items", nargs="+"); p.set_defaults(f=costo)
+    p = sp.add_parser("por-recibir"); p.add_argument("--pedido", type=int); p.set_defaults(f=por_recibir)
+    p = sp.add_parser("recibir"); p.add_argument("--autorizado", required=True); p.add_argument("--pedido", type=int)
+    p.add_argument("--falto", nargs="+", default=[]); p.set_defaults(f=recibir)
+    p = sp.add_parser("ubicar"); p.add_argument("destinos", nargs="+"); p.add_argument("--vence", nargs="+", default=[])
+    p.add_argument("--marca", nargs="+", default=[]); p.set_defaults(f=ubicar)
     p = sp.add_parser("precios-zigma"); p.add_argument("cambios", nargs="*"); p.set_defaults(f=precios_zigma)
     p = sp.add_parser("motorizado"); p.add_argument("monto", type=float); p.add_argument("--pedido", type=int)
     p.set_defaults(f=motorizado)

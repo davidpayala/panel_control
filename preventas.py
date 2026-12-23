@@ -457,20 +457,26 @@ def marcar_faltante(id_faltante, estado):
 def entregar_faltante(id_faltante):
     """Llegó del proveedor (la compra ya lo sumó al stock) y sale al cliente: se descuenta ahora."""
     with engine.begin() as c:
-        f = c.execute(text("""SELECT f.*, ve.id_cliente FROM preventa_faltantes f JOIN ventas ve USING (id_venta)
-                              WHERE f.id=:i FOR UPDATE OF f"""), {"i": int(id_faltante)}).mappings().fetchone()
-        if not f or f["estado"] in ("entregado", "cancelado"):
-            raise ValueError("Ese pendiente ya no está abierto.")
-        propio = c.execute(text("SELECT stock_interno FROM variantes WHERE sku=:s"), {"s": f["sku"]}).scalar() or 0
-        if propio < f["cantidad"]:
-            raise ValueError(f"En la tienda hay {propio} de {f['sku']} y se necesitan {f['cantidad']}: registra primero la "
-                             "recepción de la compra (Compras) para que entre al stock.")
-        partes = _descontar(c, f["sku"], int(f["cantidad"]), f"Venta #{f['id_venta']} (llegó del proveedor)", f["id_cliente"])
-        ubi = next((u for u, _, _ in partes if u), None)
-        c.execute(text("UPDATE DetalleVenta SET id_ubicacion = COALESCE(:u, id_ubicacion), descripcion = REPLACE(descripcion, "
-                       "' (por pedir al proveedor)', ' (llegó del proveedor)') WHERE id_detalle=:d"), {"u": ubi, "d": f["id_detalle"]})
-        c.execute(text("UPDATE preventa_faltantes SET estado='entregado', actualizado=NOW() WHERE id=:i"), {"i": int(id_faltante)})
+        f = entregar_faltante_en(c, id_faltante)
     _despues_de_venta(f["id_cliente"], [f["sku"]], True)
+
+
+def entregar_faltante_en(c, id_faltante):
+    """Lo mismo dentro de una transacción abierta (la usa la recepción de pedido_proveedor). Devuelve el faltante."""
+    f = c.execute(text("""SELECT f.*, ve.id_cliente FROM preventa_faltantes f JOIN ventas ve USING (id_venta)
+                          WHERE f.id=:i FOR UPDATE OF f"""), {"i": int(id_faltante)}).mappings().fetchone()
+    if not f or f["estado"] in ("entregado", "cancelado"):
+        raise ValueError("Ese pendiente ya no está abierto.")
+    propio = c.execute(text("SELECT stock_interno FROM variantes WHERE sku=:s"), {"s": f["sku"]}).scalar() or 0
+    if propio < f["cantidad"]:
+        raise ValueError(f"En la tienda hay {propio} de {f['sku']} y se necesitan {f['cantidad']}: registra primero la "
+                         "recepción de la compra (Compras) para que entre al stock.")
+    partes = _descontar(c, f["sku"], int(f["cantidad"]), f"Venta #{f['id_venta']} (llegó del proveedor)", f["id_cliente"])
+    ubi = next((u for u, _, _ in partes if u), None)
+    c.execute(text("UPDATE DetalleVenta SET id_ubicacion = COALESCE(:u, id_ubicacion), descripcion = REPLACE(descripcion, "
+                   "' (por pedir al proveedor)', ' (llegó del proveedor)') WHERE id_detalle=:d"), {"u": ubi, "d": f["id_detalle"]})
+    c.execute(text("UPDATE preventa_faltantes SET estado='entregado', actualizado=NOW() WHERE id=:i"), {"i": int(id_faltante)})
+    return f
 
 
 # ------------------------------------------------------------------ Yape → preventa

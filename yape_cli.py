@@ -174,7 +174,7 @@ def convertir_preventa(a):
     print(f"Preventa #{a.id_preventa} convertida en la venta {r['id_venta']} con el Yape #{a.id_yape}. "
           f"Saldo pendiente S/{r['pendiente']:.2f}.")
     if r["faltantes"]:
-        print(pv.texto_aviso_faltantes(r["faltantes"]) + "\n(avisado también en el grupo «Inventario»)")
+        print(pv.texto_aviso_faltantes(r["faltantes"]) + "\n(avisado también en el grupo «Inventario - Compras»)")
 
 
 def pedidos_web(a):

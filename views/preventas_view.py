@@ -85,7 +85,7 @@ def _tarjeta(p, archivada=False):
                 st.success(f"Venta #{r['id_venta']} registrada · saldo pendiente S/ {r['pendiente']:.2f}")
                 if r["faltantes"]:
                     st.warning(re.sub(r"\*(?=\S)([^*\n]+)\*", r"**\1**", preventas.texto_aviso_faltantes(r["faltantes"]))
-                               + "\n\nAvisado en el grupo «Inventario».")
+                               + "\n\nAvisado en el grupo «Inventario - Compras».")
                     time.sleep(4)
                 else:
                     time.sleep(1.5)
