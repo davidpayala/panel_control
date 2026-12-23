@@ -15,7 +15,7 @@ seguimiento_interes.py — Clientes en la etapa «Interesado en venta» sin conv
     'activo'               → se envía solo.
   Antes de enviar se comprueba que nadie haya escrito desde que se armó (si no, queda «obsoleto»).
   Al enviarse, el cliente pasa a la etapa «Sin empezar».
-- Mensajes propios: origen_bot 'SEGUIMIENTO', desde la misma línea (KM/LENTES) de la última conversación.
+- Mensajes propios: origen_bot 'SEGUIM', desde la misma línea (KM/LENTES) de la última conversación.
 
 Uso:
     python seguimiento_interes.py               # revisa y propone/envía (cron)
@@ -41,7 +41,7 @@ from sqlalchemy import text  # noqa: E402
 from database import engine  # noqa: E402
 
 CLAUDE = os.path.expanduser("~/.local/bin/claude")
-ORIGEN = "SEGUIMIENTO"
+ORIGEN = "SEGUIM"      # mensajes.origen_bot admite 10 caracteres
 HORAS = 48
 MAX_POR_CORRIDA = 15
 GRUPO_PEDIDOS = "120363434927950608@g.us"

@@ -391,6 +391,12 @@ def convertir(id_preventa, pagado, yape_id=None, por="panel", avisar=True, en_se
                                   VALUES (:p, :v, :d, :s, :desc, :c)"""),
                           {"p": id_preventa, "v": id_venta, "d": idd, "s": d["sku"], "desc": d["descripcion"], "c": d["falta"]})
                 faltantes.append({"sku": d["sku"], "descripcion": d["descripcion"], "cantidad": d["falta"], "proveedor": d["proveedor"]})
+        try:            # cliente a «Venta» y, a los 10 minutos, confirmar o pedir sus datos de envío (envio_datos.py)
+            import envio_datos
+            with c.begin_nested():
+                envio_datos.programar(c, id_venta, id_cliente)
+        except Exception as e:
+            print(f"[preventas] venta {id_venta}: no se programaron los datos de envío: {e}")
         c.execute(text("""UPDATE preventas SET estado='convertida', id_venta=:v, convertida_en=NOW(), convertida_por=:por, yape_id=:y
                           WHERE id_preventa=:i"""), {"v": id_venta, "por": por, "y": yape_id, "i": int(id_preventa)})
     _despues_de_venta(id_cliente, skus, en_segundo_plano)

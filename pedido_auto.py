@@ -312,10 +312,13 @@ def enviar_cliente(id_cliente, telefono, linea, texto, reply_to=None):
     if r.status_code not in (200, 201):
         print(f"[pedido] WAHA rechazó el mensaje ({r.status_code}): {r.text[:200]}")
         return False
-    with engine.begin() as c:
-        c.execute(text("""INSERT INTO mensajes (id_cliente, telefono, tipo, contenido, fecha, leido, session_name, origen_bot)
-                          VALUES (:i, :t, 'SALIENTE_BOT', :c, NOW(), TRUE, :s, :o)"""),
-                  {"i": id_cliente, "t": telefono, "c": texto, "s": linea, "o": ORIGEN})
+    try:            # ya se envió: si falla el historial no se informa como error (alguien lo reenviaría)
+        with engine.begin() as c:
+            c.execute(text("""INSERT INTO mensajes (id_cliente, telefono, tipo, contenido, fecha, leido, session_name, origen_bot)
+                              VALUES (:i, :t, 'SALIENTE_BOT', :c, NOW(), TRUE, :s, :o)"""),
+                      {"i": id_cliente, "t": telefono, "c": texto, "s": linea, "o": ORIGEN})
+    except Exception as e:
+        print(f"[pedido] mensaje enviado a {id_cliente}, pero no se guardó en el historial: {e}", file=sys.stderr)
     return True
 
 
@@ -516,8 +519,15 @@ def ejecutar(id_pedido, por="automático"):
             id_venta = r["id_venta"]
             res.append(f"🧾 Creé la *venta {id_venta}* (preventa #{idp} convertida con este Yape)."
                        + ("\n" + preventas.texto_aviso_faltantes(r["faltantes"]) if r["faltantes"] else ""))
-    enviado = enviar_cliente(p["id_cliente"], p["telefono"], p["linea"], p["mensaje"], plan.get("whatsapp_id"))
-    estado = plan.get("estado_siguiente") if enviado else "error_envio"
+    mensaje, siguiente = p["mensaje"], plan.get("estado_siguiente")
+    if siguiente in ("esperando_confirmacion", "esperando_datos"):
+        import envio_datos              # a los 10 min de la venta ya se le pudo escribir por la dirección: no se repite
+        with engine.begin() as c:
+            if envio_datos.ya_pedido(c, id_venta):
+                mensaje, siguiente = re.split(r"\n\n(?:📦 Lo enviaremos|📋 Para programar)", mensaje)[0], "listo"
+                res.append("ℹ️ La dirección ya se le había consultado aparte: no la repetí.")
+    enviado = enviar_cliente(p["id_cliente"], p["telefono"], p["linea"], mensaje, plan.get("whatsapp_id"))
+    estado = siguiente if enviado else "error_envio"
     if plan.get("dudas") and enviado:
         estado = "con_dudas"
     with engine.begin() as c:

@@ -130,6 +130,8 @@ AGENTES = {
             "«seguimiento-descartar N» (el #N está en el mensaje citado; si no cita y hay varios en «seguimientos», pregunta "
             "cuál). No confundas «Seguimiento #N» con «Pedido #N». Si pide cambiar el texto, no lo envíes: que le escriba "
             "desde el chat del panel y descártalo.\n"
+            "- Avisos «📍 Envío de la venta N» = 10 minutos después de convertirse una preventa en venta, el sistema le confirma o "
+            "le pide al cliente sus datos de envío y registra lo que responda. Son informativos: no hay nada que aprobar.\n"
             "- Los pedidos se registran solos cada 5 min; desde aquí no se crean, anulan ni editan ventas (eso en el panel).\n"
             "- «confirmar» solo si el usuario dice que el cliente confirmó (por llamada u otro medio); muestra los datos para "
             "el courier que devuelve.\n"
@@ -327,6 +329,23 @@ AGENTES = {
             "del lente según «progreso» (resumido) y qué conviene hacer en la próxima sesión.\n"
             "- Si suben una foto directo al grupo, mírala (la ruta aparece en la conversación) y comenta su calidad, pero no la "
             "registres: solo se registran las del Synology."),
+    },
+    "Alistar": {
+        "id": "120363430576154053@g.us",
+        "herramienta": "./alistar_cli.py",
+        "objetivo": (
+            "Alistar pedidos de KM Lentes: qué productos hay que sacar por cada venta, de qué ubicación, cuáles ya se "
+            "alistaron y cuáles esperan al proveedor."),
+        "notas": (
+            "- Las listas «📦 Alistar venta N» se publican solas; no las repitas salvo que las pidan.\n"
+            "- «654 alistado» / «listo el de María» → «alistado N». Si no dicen el número, sale del mensaje citado o de «cliente»; "
+            "si no cita y hay varias ventas pendientes («listo», «ya está»), pregunta cuál. Un «ok» o «gracias» no marca nada.\n"
+            "- «listo menos el Chagall» → «alistado N --menos SKU»; «ya saqué los del 09B» → «--solo» con los SKU de esa ubicación "
+            "(míralos con «venta»). Si un nombre calza con varios productos, pregunta.\n"
+            "- Lo que espera al proveedor no se puede marcar: cuando llegue, sale otra lista.\n"
+            "- Si dicen que un producto no está en su ubicación o falta, no lo marques; indica que el stock y las ubicaciones se "
+            "corrigen en el panel (desde aquí no se cambian).\n"
+            "- Al marcar, responde en una o dos líneas: qué venta quedó lista y qué le falta."),
     },
 }
 
