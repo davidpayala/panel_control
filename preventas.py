@@ -194,13 +194,31 @@ def plan_stock(c, id_preventa):
 
 
 def texto_aviso_faltantes(faltantes):
+    """Formato pedido por el usuario (23-dic): «* Xu Producto Compra», con el «Nombre Proveedor» de la pestaña Compras
+    o, si está vacío, «Producto - SKU». Lo que el proveedor ya no tiene va aparte. Cada SKU sale una vez, sumado."""
     if not faltantes:
         return ""
-    lineas = []
+    import cotizacion_cli
+    import pedido_proveedor
+    juntos = {}
     for f in faltantes:
-        prov = "el proveedor lo tiene" if _num(f.get("proveedor")) > 0 else "⚠️ el proveedor YA NO lo tiene"
-        lineas.append(f"• {f['cantidad']} × {f['sku']} {f['descripcion']} ({prov})")
-    return "🏭 *Hay que pedir al proveedor:*\n" + "\n".join(lineas)
+        a = juntos.setdefault(f["sku"], {**f, "cantidad": 0})
+        a["cantidad"] += int(f["cantidad"])
+    pedir, nadie = [], []
+    with engine.connect() as c:
+        for f in juntos.values():
+            v = cotizacion_cli.info_sku(c, f["sku"])
+            nombre = pedido_proveedor.nombre_linea(v) if v else f"{f['descripcion']} - {f['sku']}"
+            if _num(f.get("proveedor")) > 0:
+                pedir.append(f"* {f['cantidad']}u {nombre}")
+            else:
+                nadie.append(f"* *❌ {f['cantidad']}u {nombre}*")
+    bloques = []
+    if pedir:
+        bloques.append("🏭 *Pedir al proveedor:*\n" + "\n".join(pedir))
+    if nadie:
+        bloques.append("⚠️ *Falta, pero el proveedor YA NO lo tiene:*\n" + "\n".join(nadie))
+    return "\n\n".join(bloques)
 
 
 def destino_corto(d, tipo=None, texto=""):
@@ -390,10 +408,10 @@ def convertir(id_preventa, pagado, yape_id=None, por="panel", avisar=True, en_se
             cab = cabecera(c, id_preventa)
         res["cliente"] = cab["nombre_corto"].strip()
         try:
-            import grupos_wsp
-            grupos_wsp.enviar_a_grupo(GRUPO_INVENTARIO, f"🧾 Venta {id_venta} de {res['cliente']} (preventa #{id_preventa})\n"
-                                      + texto_aviso_faltantes(faltantes)
-                                      + "\nCuando llegue y salga al cliente, márcalo en Ventas → 📝 Preventas → «Llegó».")
+            import pedido_proveedor      # la lista completa por pedir, lista para confirmar con «conforme»
+            pedido_proveedor.avisar_venta(f"🧾 Venta {id_venta} de {res['cliente']} (preventa #{id_preventa}): falta pedir al "
+                                          "proveedor.\nCuando llegue y salga al cliente, márcalo en Ventas → 📝 Preventas → «Llegó».",
+                                          GRUPO_INVENTARIO)
         except Exception as e:
             print(f"[preventas] no se pudo avisar al grupo Inventario: {e}")
     return res

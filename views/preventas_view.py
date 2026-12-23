@@ -1,5 +1,6 @@
 """Ventas → 📝 Preventas: preventas abiertas (convertir / anular), lo que hay que pedir al proveedor y el historial."""
 import random
+import re
 import time
 
 import pandas as pd
@@ -83,7 +84,7 @@ def _tarjeta(p, archivada=False):
                 r = preventas.convertir(p["id_preventa"], pagado, por="panel")
                 st.success(f"Venta #{r['id_venta']} registrada · saldo pendiente S/ {r['pendiente']:.2f}")
                 if r["faltantes"]:
-                    st.warning(preventas.texto_aviso_faltantes(r["faltantes"]).replace("*", "**")
+                    st.warning(re.sub(r"\*(?=\S)([^*\n]+)\*", r"**\1**", preventas.texto_aviso_faltantes(r["faltantes"]))
                                + "\n\nAvisado en el grupo «Inventario».")
                     time.sleep(4)
                 else:

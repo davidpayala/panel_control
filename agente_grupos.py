@@ -140,11 +140,21 @@ AGENTES = {
         "herramienta": "./inventario_cli.py",
         "objetivo": (
             "Inventario de KM Lentes: stock propio, stock del proveedor (actualización diaria 7:40 desde su hoja), "
-            "modelos nuevos del proveedor sin código KM y fechas de vencimiento en los estantes."),
+            "modelos nuevos del proveedor sin código KM, el pedido de compra al proveedor (Zigma) y fechas de vencimiento en los estantes."),
         "notas": (
             "- «mapear» solo cuando el usuario diga a qué SKU corresponde un modelo nuevo del proveedor (o lo confirme si "
             "tú lo propones con «stock»/«mapeo»). Crear productos nuevos o mover stock propio se hace en el panel.\n"
-            "- Stock «proveedor» = lo que el proveedor tiene (10 = disponible); «propio» = lo que hay en la tienda."),
+            "- Stock «proveedor» = lo que el proveedor tiene (10 = disponible); «propio» = lo que hay en la tienda.\n"
+            "- PEDIDO AL PROVEEDOR (Zigma): lo vendido que falta pedir entra solo a la lista. Si preguntan qué hay que pedir → "
+            "«lista-zigma». Si piden sumar modelos → busca el SKU con «stock» y usa «agregar»; «que sean N» → «cantidad»; «saca X» → "
+            "«quitar». Sin cantidad = 1 unidad. Lentes sin medida salvo que digan una (SKU base o -0000). Si un nombre calza con "
+            "varios productos, pregunta cuál y no agregues ese todavía.\n"
+            "- Tras cada cambio responde con la lista que imprime el comando, TAL CUAL y completa (líneas «* Xu Producto Compra»): "
+            "es exactamente lo que recibirá el proveedor. Nunca armes esas líneas tú.\n"
+            "- «conforme» / «envíalo» / «mándalo» referido a la lista → «enviar-zigma» y confirma que se envió. Un «ok», «gracias» o "
+            "«genial» NO autoriza: pregunta. Si en el mismo mensaje piden un cambio y dicen conforme, haz el cambio, muestra la lista "
+            "y pide el conforme. Si el comando dice que la lista cambió, muéstrala con «lista-zigma» y no la envíes sin otro "
+            "conforme. Si dice que WhatsApp no confirmó, no reintentes: avísalo."),
     },
     "Revisión Yape": {
         "id": "120363433064282398@g.us",

@@ -9,6 +9,11 @@ recurrente/stock_proveedor.py (7:40); los movimientos de stock propio se hacen e
     ./inventario_cli.py proveedor              # última actualización del proveedor y modelos sin código KM
     ./inventario_cli.py mapeo TEXTO            # cómo se traduce un modelo del proveedor a SKU KM
     ./inventario_cli.py mapear TIPO "CLAVE" SKU   # asigna un modelo nuevo del proveedor a un SKU KM existente
+    ./inventario_cli.py lista-zigma            # pedido al proveedor tal como se enviará (lo vendido por pedir + lo agregado)
+    ./inventario_cli.py agregar SKU=CANT [SKU=CANT…] [--aunque-agotado]   # SUMA unidades al pedido y muestra cómo queda
+    ./inventario_cli.py cantidad SKU=N [SKU=N…]  # deja ese producto del pedido en N unidades en total
+    ./inventario_cli.py quitar SKU [SKU…]      # lo saca del pedido
+    ./inventario_cli.py enviar-zigma --autorizado "texto exacto del usuario"   # ENVÍA el pedido al grupo del proveedor
     ./inventario_cli.py vencimientos [--meses N]  # productos en estante que vencen en menos de N meses (por defecto 6)
 """
 import argparse
@@ -25,14 +30,14 @@ from database import engine
 
 
 def stock(a):
-    q = f"%{a.texto.strip()}%"
     with engine.connect() as c:
         filas = c.execute(text("""
             SELECT v.sku, COALESCE(p.marca, '') || ' ' || COALESCE(p.modelo, '') || ' ' || COALESCE(p.nombre, '') AS prod,
                    v.medida, v.stock_interno, v.stock_externo, v.stock_transito, v.precio, p.publicado
             FROM variantes v JOIN productos p USING (id_producto)
-            WHERE v.sku ILIKE :q OR p.nombre ILIKE :q OR p.modelo ILIKE :q OR p.color_principal ILIKE :q OR v.nombre_variante ILIKE :q
-            ORDER BY v.sku LIMIT 40"""), {"q": q}).fetchall()
+            WHERE CONCAT_WS(' ', v.sku, p.marca, p.modelo, p.nombre, p.color_principal, v.nombre_variante, p.nombre_proveedor)
+                  ILIKE ALL(:q)
+            ORDER BY v.sku LIMIT 40"""), {"q": [f"%{w}%" for w in a.texto.split()] or ["%"]}).fetchall()
     if not filas:
         print("Sin resultados.")
     for f in filas:
@@ -81,6 +86,38 @@ def mapear(a):
     print(f"«{a.clave}» ({a.tipo}) → {a.sku}. Su stock se toma en la próxima actualización del proveedor (7:40).")
 
 
+def _items(lista):
+    out = []
+    for it in lista:
+        sku, _, cant = it.partition("=")
+        if not cant.isdigit() or int(cant) < 1:
+            sys.exit(f"«{it}» no vale: usa SKU=CANTIDAD (ej. NL018C=2).")
+        out.append((sku.strip().upper(), int(cant)))
+    return out
+
+
+def lista_zigma(_a):
+    import pedido_proveedor
+    print(pedido_proveedor.mostrar())
+
+
+def _cambiar(items, modo, **kw):
+    import pedido_proveedor
+    try:
+        pedido_proveedor.cambiar(items, modo, **kw)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(pedido_proveedor.mostrar())
+
+
+def enviar_zigma(a):
+    import pedido_proveedor
+    try:
+        print(pedido_proveedor.enviar(a.autorizado))
+    except ValueError as e:
+        sys.exit(str(e))
+
+
 def vencimientos(a):
     limite = date.today() + timedelta(days=int(a.meses * 30.5))
     with engine.connect() as c:
@@ -106,6 +143,14 @@ def main():
     sp.add_parser("proveedor").set_defaults(f=proveedor)
     p = sp.add_parser("mapeo"); p.add_argument("texto"); p.set_defaults(f=mapeo)
     p = sp.add_parser("mapear"); p.add_argument("tipo"); p.add_argument("clave"); p.add_argument("sku"); p.set_defaults(f=mapear)
+    sp.add_parser("lista-zigma").set_defaults(f=lista_zigma)
+    p = sp.add_parser("agregar"); p.add_argument("items", nargs="+"); p.add_argument("--aunque-agotado", action="store_true")
+    p.set_defaults(f=lambda a: _cambiar(_items(a.items), "agregar", aunque_agotado=a.aunque_agotado))
+    p = sp.add_parser("cantidad"); p.add_argument("items", nargs="+")
+    p.set_defaults(f=lambda a: _cambiar(_items(a.items), "cantidad"))
+    p = sp.add_parser("quitar"); p.add_argument("skus", nargs="+")
+    p.set_defaults(f=lambda a: _cambiar([(x.strip().upper(), 0) for x in a.skus], "quitar"))
+    p = sp.add_parser("enviar-zigma"); p.add_argument("--autorizado", required=True); p.set_defaults(f=enviar_zigma)
     p = sp.add_parser("vencimientos"); p.add_argument("--meses", type=float, default=6); p.set_defaults(f=vencimientos)
     a = ap.parse_args()
     a.f(a)
