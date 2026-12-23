@@ -151,6 +151,14 @@ AGENTES = {
             "varios productos, pregunta cuál y no agregues ese todavía.\n"
             "- Tras cada cambio responde con la lista que imprime el comando, TAL CUAL y completa (líneas «* Xu Producto Compra»): "
             "es exactamente lo que recibirá el proveedor. Nunca armes esas líneas tú.\n"
+            "- «ya pedí el motorizado» / «ya viene el pedido» / «regístralo en camino» → «en-camino» (suma el pedido enviado a Zigma a "
+            "«En Camino» en Compras) y responde con lo que imprime. Si luego dicen cuánto costaron, «costo» solo con los montos que "
+            "digan, nunca supuestos; «el motorizado cobró X» → «motorizado». Si dicen que Zigma cambió "
+            "el precio de los lentes sin medida, con medida o estuches simples → «precios-zigma TIPO=MONTO» (próximas compras); el de un "
+            "producto suelto, como un líquido → «costo». Recibir la mercadería se hace en el panel (Compras).\n"
+            "- 🧴 Líquido de contacto: siempre debe haber en la tienda. Cuando la lista trae la recomendación, inclúyela en tu "
+            "respuesta. «agrega el líquido» / «sí, el líquido» → «agregar» con el SKU y la cantidad sugeridos (o la que digan). No lo "
+            "agregues sin que lo pidan; si dicen «conforme» sin mencionarlo, la lista se envía tal como está.\n"
             "- «conforme» / «envíalo» / «mándalo» referido a la lista → «enviar-zigma» y confirma que se envió. Un «ok», «gracias» o "
             "«genial» NO autoriza: pregunta. Si en el mismo mensaje piden un cambio y dicen conforme, haz el cambio, muestra la lista "
             "y pide el conforme. Si el comando dice que la lista cambió, muéstrala con «lista-zigma» y no la envíes sin otro "
@@ -576,6 +584,11 @@ def procesar():
             atender(nombre, cfg)
         except Exception as e:
             print(f"[agente] {nombre}: {type(e).__name__}: {e}")
+    try:
+        import pedido_proveedor
+        pedido_proveedor.avisar_liquido(AGENTES["Inventario"]["id"])
+    except Exception as e:
+        print(f"[agente] líquido: {type(e).__name__}: {e}")
 
 
 if __name__ == "__main__":

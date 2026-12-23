@@ -14,6 +14,10 @@ recurrente/stock_proveedor.py (7:40); los movimientos de stock propio se hacen e
     ./inventario_cli.py cantidad SKU=N [SKU=N…]  # deja ese producto del pedido en N unidades en total
     ./inventario_cli.py quitar SKU [SKU…]      # lo saca del pedido
     ./inventario_cli.py enviar-zigma --autorizado "texto exacto del usuario"   # ENVÍA el pedido al grupo del proveedor
+    ./inventario_cli.py en-camino [--pedido N]   # el motorizado ya va por el pedido enviado a Zigma: lo registra «En Camino» en Compras
+    ./inventario_cli.py costo SKU=MONTO [SKU=MONTO…]  # costo unitario de compra (S/): pedido reciente y próximas compras
+    ./inventario_cli.py precios-zigma [TIPO=MONTO…]  # lista de Zigma (lente-sin-medida, lente-con-medida, estuche-simple); con TIPO=MONTO la cambia
+    ./inventario_cli.py motorizado MONTO [--pedido N]  # lo que cobró el motorizado por traer el pedido de Zigma (S/)
     ./inventario_cli.py vencimientos [--meses N]  # productos en estante que vencen en menos de N meses (por defecto 6)
 """
 import argparse
@@ -118,6 +122,56 @@ def enviar_zigma(a):
         sys.exit(str(e))
 
 
+def en_camino(a):
+    import pedido_proveedor
+    try:
+        print(pedido_proveedor.registrar_en_camino(a.pedido))
+    except ValueError as e:
+        sys.exit(str(e))
+
+
+def precios_zigma(a):
+    import pedido_proveedor
+    try:
+        for it in a.cambios:
+            tipo, _, m = it.partition("=")
+            if not 0 < float(m or 0) < 10000:
+                raise ValueError(f"«{it}» no vale: usa TIPO=MONTO.")
+            pedido_proveedor.cambiar_precio(tipo.strip(), float(m))
+    except ValueError as e:
+        sys.exit(str(e))
+    for t, m in pedido_proveedor.lista_precios().items():
+        print(f"  {t}: S/{m:.2f}")
+
+
+def motorizado(a):
+    import pedido_proveedor
+    if not 0 <= a.monto < 1000:
+        sys.exit("Monto no válido.")
+    try:
+        print(pedido_proveedor.anotar_motorizado(a.monto, a.pedido))
+    except ValueError as e:
+        sys.exit(str(e))
+
+
+def costo(a):
+    import pedido_proveedor
+    pares = []
+    for it in a.items:
+        sku, _, m = it.partition("=")
+        try:
+            monto = float(m)
+        except ValueError:
+            monto = 0
+        if not 0 < monto < 10000:
+            sys.exit(f"«{it}» no vale: usa SKU=MONTO (ej. NL025A=20).")
+        pares.append((sku.strip().upper(), monto))
+    try:
+        print(pedido_proveedor.anotar_costos(pares))
+    except ValueError as e:
+        sys.exit(str(e))
+
+
 def vencimientos(a):
     limite = date.today() + timedelta(days=int(a.meses * 30.5))
     with engine.connect() as c:
@@ -151,6 +205,11 @@ def main():
     p = sp.add_parser("quitar"); p.add_argument("skus", nargs="+")
     p.set_defaults(f=lambda a: _cambiar([(x.strip().upper(), 0) for x in a.skus], "quitar"))
     p = sp.add_parser("enviar-zigma"); p.add_argument("--autorizado", required=True); p.set_defaults(f=enviar_zigma)
+    p = sp.add_parser("en-camino"); p.add_argument("--pedido", type=int); p.set_defaults(f=en_camino)
+    p = sp.add_parser("costo"); p.add_argument("items", nargs="+"); p.set_defaults(f=costo)
+    p = sp.add_parser("precios-zigma"); p.add_argument("cambios", nargs="*"); p.set_defaults(f=precios_zigma)
+    p = sp.add_parser("motorizado"); p.add_argument("monto", type=float); p.add_argument("--pedido", type=int)
+    p.set_defaults(f=motorizado)
     p = sp.add_parser("vencimientos"); p.add_argument("--meses", type=float, default=6); p.set_defaults(f=vencimientos)
     a = ap.parse_args()
     a.f(a)
