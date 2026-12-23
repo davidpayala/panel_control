@@ -20,6 +20,9 @@ recurrente/stock_proveedor.py (7:40); los movimientos de stock propio se hacen e
     ./inventario_cli.py recibir --autorizado "texto exacto" [--falto SKU=N …] [--pedido N]   # LLEGÓ: pasa a stock y separa lo vendido
     ./inventario_cli.py ubicar SKU=ESTANTE[:CANT] […] [--vence SKU=MM/AAAA …] [--marca SKU=MARCA …]
             # pone en su estante lo recibido que está sin ubicación (sin CANT = todo; dos estantes: SKU=01A:2 SKU=01B:1)
+    ./inventario_cli.py cuenta-zigma            # cuánto se le debe a Zigma y qué compras están sin pagar
+    ./inventario_cli.py pago-zigma MONTO [--operacion N] [--fecha AAAA-MM-DD]   # se le PAGÓ a Zigma: baja la deuda
+    ./inventario_cli.py cargo-zigma MONTO "QUÉ ES" [--fecha AAAA-MM-DD]   # deuda por algo que NO está en el inventario (negativo = a favor)
     ./inventario_cli.py precios-zigma [TIPO=MONTO…]  # lista de Zigma (lente-sin-medida, lente-con-medida, estuche-simple); con TIPO=MONTO la cambia
     ./inventario_cli.py motorizado MONTO [--pedido N]  # lo que cobra la moto por traer el pedido de Zigma (S/); si faltaba, lo registra «En Camino»
     ./inventario_cli.py vencimientos [--meses N]  # productos en estante que vencen en menos de N meses (por defecto 6)
@@ -173,6 +176,26 @@ def ubicar(a):
         sys.exit(str(e))
 
 
+def cuenta_zigma_(_a):
+    import cuenta_zigma
+    print(cuenta_zigma.resumen())
+
+
+def _asiento_zigma(a):
+    import cuenta_zigma
+    if os.environ.get("PEDIDO_PROVEEDOR_PRUEBA"):
+        sys.exit("(MODO PRUEBA) No se anotó nada.")
+    try:
+        f = date.fromisoformat(a.fecha) if a.fecha else None
+        if a.cmd == "pago-zigma":
+            print(cuenta_zigma.pagar(a.monto, f, a.operacion))
+        else:
+            cuenta_zigma.anotar("compra" if a.monto > 0 else "ajuste", a.monto, a.concepto, f)
+            print(f"Anotado: {a.concepto}\n\n" + cuenta_zigma.resumen())
+    except ValueError as e:
+        sys.exit(f"No se anotó: {e}")
+
+
 def precios_zigma(a):
     import pedido_proveedor
     try:
@@ -255,6 +278,11 @@ def main():
     p.add_argument("--falto", nargs="+", default=[]); p.set_defaults(f=recibir)
     p = sp.add_parser("ubicar"); p.add_argument("destinos", nargs="+"); p.add_argument("--vence", nargs="+", default=[])
     p.add_argument("--marca", nargs="+", default=[]); p.set_defaults(f=ubicar)
+    sp.add_parser("cuenta-zigma").set_defaults(f=cuenta_zigma_)
+    p = sp.add_parser("pago-zigma"); p.add_argument("monto", type=float); p.add_argument("--operacion"); p.add_argument("--fecha")
+    p.set_defaults(f=_asiento_zigma)
+    p = sp.add_parser("cargo-zigma"); p.add_argument("monto", type=float); p.add_argument("concepto"); p.add_argument("--fecha")
+    p.set_defaults(f=_asiento_zigma)
     p = sp.add_parser("precios-zigma"); p.add_argument("cambios", nargs="*"); p.set_defaults(f=precios_zigma)
     p = sp.add_parser("motorizado"); p.add_argument("monto", type=float); p.add_argument("--pedido", type=int)
     p.set_defaults(f=motorizado)

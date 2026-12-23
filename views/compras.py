@@ -15,7 +15,7 @@ def _motorizado_por_compra():
     """Lo que se pagó a la moto por traer cada compra, aparte del costo de los productos."""
     st.divider()
     st.markdown("### 🛵 Motorizado por compra")
-    st.caption("Escribe lo que cobró la moto por traer cada compra (día + nota). No se suma al costo de los productos. "
+    st.caption("Escribe lo que cobró la moto por traer cada compra (día + nota). No se suma al costo de los productos; entra como gasto aparte en 🧾 Facturas de compra. "
                "Se listan las compras desde el 23/12/2026: en las anteriores la moto ya va dentro del costo.")
     filas = pedido_proveedor.compras_con_motorizado()
     if not filas:
@@ -41,9 +41,53 @@ def _motorizado_por_compra():
                     if (pd.isna(antes) and pd.isna(ahora)) or antes == ahora:
                         continue
                     pedido_proveedor.guardar_motorizado(conn, fila["fecha"], fila["nota"], None if pd.isna(ahora) else float(ahora))
-            st.success("✅ Motorizado guardado.")
+            pedido_proveedor.actualizar_indice_compras()
+            st.success("✅ Motorizado guardado. También figura en 🧾 Facturas de compra.")
             time.sleep(1)
             st.rerun()
+
+
+def _cuenta_zigma():
+    """Lo que se le debe a Zigma: compras registradas − pagos."""
+    import cuenta_zigma as cz
+    st.divider()
+    st.markdown("### 📒 Cuenta con Zigma")
+    cz.asegurar_tablas()
+    with engine.connect() as conn:
+        e = cz.estado(conn)
+        pagos = pd.read_sql(text("SELECT fecha, monto, concepto, operacion FROM zigma_cuenta WHERE tipo = 'pago' "
+                                 "ORDER BY fecha DESC, id DESC LIMIT 30"), conn)
+    st.metric("Por pagar a Zigma", f"S/ {float(e['saldo']):,.2f}")
+    st.caption("Suma sola cada compra con nota «zigma» desde el 23/12/2026 (sin la moto) y resta los pagos.")
+    if e["sin_costo"]:
+        st.warning(f"Hay {e['sin_costo']} unidades sin costo anotado: el saldo real es mayor.")
+    c1, c2 = st.columns(2)
+    filas = [{"Fecha": d["fecha"], "Detalle": f"{n}u {nombre}", "Monto": float(m)} for d in e["pendientes"] for n, nombre, m in d["lineas"]]
+    formato = {"Fecha": st.column_config.DateColumn(format="DD/MM/YYYY"), "Monto": st.column_config.NumberColumn(format="S/ %.2f")}
+    c1.markdown("**Compras sin pagar**")
+    if filas:
+        c1.dataframe(pd.DataFrame(filas), hide_index=True, use_container_width=True, column_config=formato)
+        if e["a_cuenta"]:
+            c1.caption(f"Ya pagado a cuenta: S/ {float(e['a_cuenta']):,.2f}")
+    else:
+        c1.caption("Todo pagado ✅")
+    c2.markdown("**Pagos**")
+    pagos["monto"] = pagos["monto"].astype(float)
+    c2.dataframe(pagos.rename(columns={"fecha": "Fecha", "monto": "Monto", "concepto": "Concepto", "operacion": "Operación"}),
+                 hide_index=True, use_container_width=True, column_config=formato)
+    with st.expander("➕ Anotar un pago a Zigma"):
+        with st.form("form_pago_zigma", clear_on_submit=True):
+            a, b, d = st.columns(3)
+            fecha_pago = a.date_input("Fecha", date.today(), format="DD/MM/YYYY")
+            monto_pago = b.number_input("Monto (S/)", min_value=0.0, step=1.0, value=max(float(e["saldo"]), 0.0))
+            operacion = d.text_input("N° de operación")
+            if st.form_submit_button("💾 Anotar pago"):
+                try:
+                    st.success(cz.pagar(monto_pago, fecha_pago, operacion.strip() or None).replace("*", "**"))
+                    time.sleep(2)
+                    st.rerun()
+                except ValueError as err:
+                    st.error(f"No se anotó: {err}")
 
 
 def render_compras():
@@ -344,6 +388,7 @@ def render_compras():
             else:
                 st.warning(f"⚠️ El SKU '{sku_pedido}' no existe.")
         _motorizado_por_compra()
+        _cuenta_zigma()
 
 # -------------------------------------------------------------------------
     # C) RECEPCIONAR MERCADERÍA

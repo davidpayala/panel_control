@@ -17,6 +17,7 @@ PEDIDO_PROVEEDOR_PRUEBA=1 → usa un borrador aparte y simula el envío.
 import json
 import os
 import re
+import sys
 from datetime import datetime
 
 from sqlalchemy import text
@@ -589,13 +590,48 @@ def _actualizar_web(skus, clientes):
 
 
 def guardar_motorizado(c, fecha, nota, monto):
-    """monto None = borrar lo anotado."""
-    p = {"f": fecha, "n": (nota or "").strip().lower(), "m": monto}
+    """Motorizado de una compra (monto None = borrar). Queda también en Compras → Facturas de compra como un gasto más, sin
+    sustento, para que sume en el total del mes. Corregir el monto cambia la misma fila; borrarlo la deja «anulada».
+    Después de confirmar la transacción, llamar a actualizar_indice_compras()."""
+    nota = (nota or "").strip()
+    p = {"f": fecha, "n": nota.lower(), "m": monto}
+    ref = {"r": f"motorizado:{fecha:%Y-%m-%d}:{nota.lower()}"}
     if monto is None:
         c.execute(text("DELETE FROM compra_motorizado WHERE fecha = :f AND nota = :n"), p)
-    else:
-        c.execute(text("""INSERT INTO compra_motorizado (fecha, nota, monto) VALUES (:f, :n, :m)
-                          ON CONFLICT (fecha, nota) DO UPDATE SET monto = EXCLUDED.monto, actualizado = NOW()"""), p)
+        c.execute(text("UPDATE facturas_compra SET estado = 'anulada', motivo = 'se quitó el motorizado de esa compra' "
+                       "WHERE ref_externa = :r"), ref)
+        return
+    c.execute(text("""INSERT INTO compra_motorizado (fecha, nota, monto) VALUES (:f, :n, :m)
+                      ON CONFLICT (fecha, nota) DO UPDATE SET monto = EXCLUDED.monto, actualizado = NOW()"""), p)
+    # Tipo propio, no «Pago sin comprobante»: ese se empareja por monto con facturas cercanas y lo daría por duplicado
+    c.execute(text("""INSERT INTO facturas_compra (tipo, fecha_emision, razon_social, moneda, total, total_pen, descripcion, origen,
+                                                   origen_detalle, estado, motivo, sustento, ref_externa)
+                      VALUES ('Envío en moto', :f, 'Motorizado', 'PEN', :m, :m, :d, 'panel', 'motorizado de una compra',
+                              'registrada', 'es envío en moto, no factura ni boleta', FALSE, :r)
+                      ON CONFLICT (ref_externa) WHERE ref_externa IS NOT NULL DO UPDATE
+                      SET total = EXCLUDED.total, total_pen = EXCLUDED.total_pen, estado = 'registrada', motivo = EXCLUDED.motivo"""),
+              {**ref, "f": fecha, "m": monto, "d": f"Envío del proveedor a la tienda: {nota or 'compra sin nota'}"})
+
+
+def _saldo_zigma(c):
+    import cuenta_zigma
+    try:
+        with c.begin_nested():
+            return "\n" + cuenta_zigma.linea_saldo(c)
+    except Exception as e:
+        print(f"[pedido_proveedor] saldo Zigma: {e}", file=sys.stderr)
+        return ""
+
+
+def actualizar_indice_compras():
+    """Excel índice del Synology. Si falla, el gasto ya está guardado y el Excel se rehace con la próxima compra."""
+    try:
+        import contextlib
+        import facturas_compra
+        with contextlib.redirect_stdout(sys.stderr):      # que su mensaje técnico no llegue a la respuesta del grupo
+            facturas_compra.generar_indice()
+    except Exception as e:
+        print(f"⚠️ Guardado, pero no se pudo actualizar el Excel de compras: {e}", file=sys.stderr)
 
 
 def anotar_motorizado(monto, id_pedido=None):
@@ -616,7 +652,10 @@ def anotar_motorizado(monto, id_pedido=None):
         if not p:
             raise ValueError("No encuentro ese pedido a Zigma.")
         guardar_motorizado(c, p.dia, p.nota_compra, monto)
-        return previo + f"Motorizado anotado: S/{monto:.2f}\n\n" + resumen_costo(c, p.id)
+        msg = previo + f"Motorizado anotado: S/{monto:.2f} (también en tus compras del mes)\n\n" + resumen_costo(c, p.id)
+        msg += _saldo_zigma(c)
+    actualizar_indice_compras()
+    return msg
 
 
 def compras_con_motorizado():
