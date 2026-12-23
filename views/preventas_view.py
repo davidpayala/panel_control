@@ -32,6 +32,18 @@ def _cargar_para_editar(idp):
                                                     else "El cliente al conductor, al llegar")
 
 
+def _aviso_consultar(plan):
+    """Muchos pares del mismo lente que saldrían del proveedor: su hoja no dice cuántos tiene."""
+    import pedido_proveedor
+    cant = {}
+    for d in plan:
+        if d["falta"]:
+            cant[d["sku"]] = cant.get(d["sku"], 0) + int(d["falta"])
+    with engine.connect() as c:
+        txt = pedido_proveedor.texto_consultar(pedido_proveedor.por_consultar(c, cant))
+    return re.sub(r"\*(?=\S)([^*\n]+)\*", r"**\1**", txt)
+
+
 def _tarjeta(p, archivada=False):
     dias = (pd.Timestamp.now() - pd.Timestamp(p["creada"])).days
     titulo = (f"#{p['id_preventa']} · {p['nombre_corto'].strip()} · S/ {float(p['total']):.2f}"
@@ -57,6 +69,9 @@ def _tarjeta(p, archivada=False):
                           "Precio": float(d["precio_lista"]) if d.get("precio_lista") is not None else float(d["precio"]),
                           "Precio rebajado": float(d["precio"]), "Subtotal": float(d["subtotal"]), "Sale de": origen})
         st.dataframe(pd.DataFrame(filas), hide_index=True, use_container_width=True)
+        aviso = _aviso_consultar(plan)
+        if aviso:
+            st.warning(aviso)
         st.caption(f"Envío: {p['tipo_envio']} · {p['texto_direccion'] or ''}"
                    + (f" (dirección nueva: se guarda al convertir)" if p["direccion_nueva"] else "")
                    + (f" · costo envío S/ {float(p['costo_envio']):.2f}" if p["costo_envio"] else "")

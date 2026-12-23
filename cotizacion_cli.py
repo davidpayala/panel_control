@@ -686,6 +686,7 @@ def cmd_falta_pedir(a):
         for it in items:
             cant[it["sku"]] = cant.get(it["sku"], 0) + int(it["cantidad"])
         pedir, nadie, parcial, completos, total = [], [], [], 0, 0
+        del_prov = {}
         for sku, n in cant.items():
             v = info_sku(c, sku)
             if not v:
@@ -698,11 +699,16 @@ def cmd_falta_pedir(a):
             if v["prov_disponible"]:
                 pedir.append(f"* {falta}u {v['nombre_compra']}")
                 total += falta
+                del_prov[v["sku"]] = falta
             else:
                 nadie.append(f"* *❌ {falta}u {v['nombre_compra']}*")
             if propio:
                 parcial.append(f"• {v['sku']} {v['descripcion']}: pidió {n}, tenemos {propio} → falta {falta}")
+        import pedido_proveedor
+        consultar = pedido_proveedor.texto_consultar(pedido_proveedor.por_consultar(c, del_prov))
     msg = [f"*Cotización #{a.id} · {q.cliente}*", "", f"*Pedir al proveedor ({total} unidades):*"] + (pedir or ["ninguno"])
+    if consultar:
+        msg += ["", consultar]
     if parcial:
         msg += ["", "*Tenemos, pero no alcanza* (ya descontado arriba):"] + parcial
     if nadie:
@@ -828,6 +834,10 @@ def cmd_enviar_excel(a):
     print("\n".join(f"* {n}u {v['nombre_compra']}" for v, n in pedir) or "ninguno")
     print("NO LO TENEMOS NI EL PROVEEDOR (resaltar):")
     print("\n".join(f"* *❌ {n}u {v['nombre_compra']}*" for v, n in nadie) or "ninguno")
+    import pedido_proveedor
+    with engine.connect() as c:
+        consultar = pedido_proveedor.texto_consultar(pedido_proveedor.por_consultar(c, {v["sku"]: n for v, n in pedir}))
+    print("CONSULTAR CANTIDAD AL PROVEEDOR (copiar tal cual al mensaje):\n" + (consultar or "ninguno"))
     pdf = armar_pdf(a.cliente, a.telefono, a.destino, items, grupos, precios_mayor)
     nombre_pdf = nombre[:-5] + ".pdf"
     with open(os.path.join(CARPETA_FOTOS, nombre_pdf), "wb") as f:

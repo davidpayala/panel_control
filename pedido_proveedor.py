@@ -28,6 +28,7 @@ LINEA_ZIGMA = "default"                     # solo la línea LENTES está en ese
 LIQUIDOS = ["7751030000173", "7751030000494"]   # Solución Multimax 60ml y StarLens 120ml
 LIQUIDO_MINIMO = 2                          # unidades que se recomiendan como mínimo
 PREGUNTA_MOTO = "🛵 ¿Cuánto cobra el motorizado por traerlo? Cuando me digas el monto, registro la compra «En Camino»."
+PARES_CONSULTAR = 3     # desde cuántos pares del MISMO lente hay que preguntarle a Zigma si los tiene
 PEDIR_RECIBIDO = ("📦 Cuando llegue y lo revises, responde «recibido conforme» y completo el ingreso al stock. "
                   "Si falta algo, dime qué.")
 PRECIOS_INICIALES = {"lente-sin-medida": 17, "lente-con-medida": 27, "estuche-simple": 0.50}   # usuario, 23-dic-2026
@@ -175,6 +176,28 @@ def avisar_liquido(grupo_inventario):
     return False
 
 
+# ------------------------------------------------------------------ muchos pares del mismo lente: consultar antes
+def por_consultar(c, cantidades):
+    """La hoja de Zigma solo dice si TIENE el lente, no cuántos: el 10 de stock_externo es simbólico (usuario, 23-dic).
+    cantidades: {sku: unidades que saldrían del proveedor}. → [(info_sku, n)] que hay que consultar. Los líquidos no:
+    suele haber muchos."""
+    import cotizacion_cli
+    out = []
+    for sku, n in cantidades.items():
+        if sku and int(n or 0) >= PARES_CONSULTAR:
+            v = cotizacion_cli.info_sku(c, sku)
+            if v and (v["categoria"] or "").startswith("Estilo") and (v["prov_disponible"] or int(v["stock_externo"] or 0) > 0):
+                out.append((v, int(n)))
+    return out
+
+
+def texto_consultar(lista):
+    if not lista:
+        return ""
+    return ("📞 *Consultar a Zigma si tiene esta cantidad* (su hoja solo dice que lo tiene, no cuántos):\n"
+            + "\n".join(f"* {n}u {nombre_linea(v)}" for v, n in lista))
+
+
 def _marcar_mostrado(texto):
     with engine.begin() as c:
         c.execute(text("UPDATE pedido_proveedor_borrador SET mostrado = :t WHERE clave = :k"), {"t": texto, "k": _clave()})
@@ -197,7 +220,8 @@ def vista_previa():
         limpios = {s: n for s, n in limpios.items() if n}
         if limpios != ajustes:
             _guardar(c, limpios, forzados)
-        texto, _items, agotados = _armar(c, falt, limpios, forzados)
+        texto, items, agotados = _armar(c, falt, limpios, forzados)
+        consultar = texto_consultar(por_consultar(c, items))
         liquido = liquido_por_pedir(c, limpios)
     if texto:
         msg = ("📋 *Así se enviará a Zigma:*\n\n" + mensaje_zigma(texto)
@@ -206,6 +230,8 @@ def vista_previa():
         msg = "No hay nada para pedir a Zigma por ahora."
     if agotados:
         msg += "\n\n⚠️ *No va en el pedido (el proveedor ya no lo tiene):*\n" + "\n".join(agotados)
+    if consultar:
+        msg += "\n\n" + consultar
     if liquido:
         msg += "\n\n" + _texto_liquido(liquido)
     return msg, texto

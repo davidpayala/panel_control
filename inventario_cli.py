@@ -50,7 +50,7 @@ def stock(a):
         print("Sin resultados.")
     for f in filas:
         print(f"  {f.sku} · {f.prod.strip()}{' · medida ' + str(f.medida) if f.medida not in (None, '', 0) else ''} · propio {f.stock_interno or 0}"
-              f" · proveedor {f.stock_externo or 0} · en camino {f.stock_transito or 0} · S/{f.precio}"
+              f" · proveedor {'sí tiene (no dice cuántos)' if (f.stock_externo or 0) > 0 else 'no tiene'} · en camino {f.stock_transito or 0} · S/{f.precio}"
               + ("" if f.publicado in (None, True) else " · oculto en la web"))
 
 

@@ -352,6 +352,11 @@ def render_nueva_venta():
             import preventas
             idp = st.session_state['preventa_recien']
             st.success(f"📝 Preventa #{idp} guardada (no se tocó el stock). Está en la pestaña «📝 Preventas».")
+            from views.preventas_view import _aviso_consultar
+            with engine.connect() as conn:
+                aviso_consultar = _aviso_consultar(preventas.plan_stock(conn, idp))
+            if aviso_consultar:
+                st.warning(aviso_consultar)
             st.caption("Mensaje para el cliente (WhatsApp):")
             st.code(preventas.texto_cliente(idp), language=None)
             if st.button("Cerrar", key="cerrar_prev_recien"):

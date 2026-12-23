@@ -377,6 +377,15 @@ def procesar_pago(msg, y, ver=False):
     for it in ([] if venta else pre["items"]):        # con venta ya registrada el stock ya se descontó
         if it["stock_interno"] < it["cantidad"] and not it["proveedor"]:
             dudas.append(f"{it['sku']} {it['descripcion']}: sin stock en tienda ni en el proveedor")
+    if not venta:
+        import pedido_proveedor
+        total_sku = {}
+        for it in pre["items"]:
+            total_sku[it["sku"]] = total_sku.get(it["sku"], 0) + it["cantidad"]
+        propio = {it["sku"]: max(int(it["stock_interno"] or 0), 0) for it in pre["items"]}
+        with engine.connect() as c:
+            for v, n in pedido_proveedor.por_consultar(c, {s: n - propio[s] for s, n in total_sku.items()}):
+                dudas.append(f"{v['sku']} {v['descripcion']}: consultar a Zigma si tiene {n} pares (su hoja no dice cuántos)")
     if not pre["items"]:
         dudas.append("no encontré en el chat qué productos pidió")
     with engine.connect() as c:

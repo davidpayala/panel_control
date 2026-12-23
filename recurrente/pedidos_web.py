@@ -221,7 +221,7 @@ def descontar_stock(conn, sku, cantidad, id_pedido, idc, origen="Venta web", usa
     """
     v = conn.execute(text("""
         SELECT v.sku, COALESCE(v.stock_interno, 0) AS interno, COALESCE(v.stock_externo, 0) AS externo,
-               COALESCE(p.macro_categoria, 'Lentes') AS macro
+               COALESCE(p.macro_categoria, 'Lentes') AS macro, COALESCE(p.categoria, '') AS categoria
         FROM Variantes v LEFT JOIN Productos p ON p.id_producto = v.id_producto WHERE v.sku = :s"""), {"s": sku}).fetchone()
     if not v:
         return [(cantidad, False, "", None, "")], f"🔴 {sku}: no existe en el panel (revisa el SKU en la web)", "Otros"
@@ -267,9 +267,12 @@ def descontar_stock(conn, sku, cantidad, id_pedido, idc, origen="Venta web", usa
             conn.execute(text("UPDATE Variantes SET stock_externo = stock_externo - :c WHERE sku = :s"), {"c": del_prov, "s": sku})
         filas.append((falta, False, " (pedir al proveedor)", None, ""))
         if del_prov == falta:
-            alerta = (f"🟠 {sku}: pedir {falta} al proveedor (tu stock: {max(v.interno, 0)}, proveedor tenía: {v.externo})")
+            alerta = f"🟠 {sku}: pedir {falta} al proveedor (tu stock: {max(v.interno, 0)}; el proveedor lo tiene)"
+            from pedido_proveedor import PARES_CONSULTAR
+            if falta >= PARES_CONSULTAR and v.categoria.startswith("Estilo"):
+                alerta += f"\n📞 {sku}: consulta a Zigma si tiene {falta} pares antes de confirmarle al cliente (su hoja no dice cuántos)"
         else:
-            alerta = (f"🔴 {sku}: faltan {falta} y el proveedor solo tenía {max(v.externo, 0)} — avisa al cliente")
+            alerta = (f"🔴 {sku}: faltan {falta} y el proveedor {'no lo tiene' if v.externo <= 0 else 'quizá no tenga tantos: consúltale'} — avisa al cliente")
     return filas, alerta, v.macro
 
 
