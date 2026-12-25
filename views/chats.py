@@ -223,6 +223,17 @@ def _on_submit_chat(chat_actual, destino, sesion):
     if texto and texto.strip():
         _enviar_desde_chat(chat_actual, destino, sesion, texto)
 
+def icono_ack(estado):
+    """Check de WhatsApp de un mensaje nuestro según mensajes.estado_waha (lo actualiza el webhook con cada ack)."""
+    clase, icono, ayuda = {
+        'enviado': ('check-sent', '✓', 'Enviado'),
+        'recibido': ('check-sent', '✓✓', 'Entregado'),
+        'leido': ('check-read', '✓✓', 'Leído'),
+        'reproducido': ('check-read', '✓✓', 'Reproducido'),
+        'error': ('check-sent', '⚠️', 'WhatsApp no pudo enviarlo'),
+    }.get(estado, ('check-sent', '🕒', 'Sin confirmación de WhatsApp'))
+    return f"<span class='{clase}' title='{ayuda}'>{icono}</span>"
+
 def get_table_name(conn):
     try:
         conn.execute(text("SELECT 1 FROM clientes LIMIT 1"))
@@ -878,10 +889,7 @@ def render_chat():
                         icono_estado = ""
                         if es_mio:
                             estado = m.get('estado_waha', 'pendiente')
-                            if estado == 'leido': icono_estado = "<span class='check-read'>✓✓</span>"
-                            elif estado == 'recibido': icono_estado = "<span class='check-sent'>✓✓</span>"
-                            elif estado == 'enviado': icono_estado = "<span class='check-sent'>✓</span>"
-                            else: icono_estado = "🕒"
+                            icono_estado = icono_ack(estado)
 
                         etiqueta_sess = ""
                         if 'session_name' in m and pd.notna(m['session_name']):

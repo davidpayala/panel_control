@@ -370,8 +370,8 @@ def _render_conversacion(grupo_id, obtener_archivos_mensajes):
             check = ""
             if es_mio:
                 est = m['estado_waha']
-                check = ("<span style='color:#34B7F1;font-weight:bold;'>✓✓</span>" if est == 'leido'
-                         else "✓✓" if est == 'recibido' else "✓" if est == 'enviado' else "🕒")
+                check = ("<span style='color:#34B7F1;font-weight:bold;'>✓✓</span>" if est in ('leido', 'reproducido')
+                         else "✓✓" if est == 'recibido' else "✓" if est == 'enviado' else "⚠️" if est == 'error' else "🕒")
             hora = m['fecha'].strftime("%H:%M") if pd.notna(m['fecha']) else ""
             bloques.append(f"<div class='msg-row {'msg-mio' if es_mio else 'msg-otro'}'><div class='bubble {'b-mio' if es_mio else 'b-otro'}'>"
                            f"{autor}{reply}{media_html}{texto}<div class='meta'>{hora} {check}</div></div></div>")

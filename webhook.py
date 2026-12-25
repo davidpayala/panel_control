@@ -300,6 +300,59 @@ def recibir_alerta():
         log_error(f"🔥 Error procesando alerta: {e}")
         return jsonify({"status": "error"}), 500
 
+ESTADO_ACK = {-1: 'error', 1: 'enviado', 2: 'recibido', 3: 'leido', 4: 'reproducido'}
+ESPERAS_ACK = (5, 20, 60)  # segundos: el ack puede llegar antes de que el mensaje esté guardado
+
+def guardar_ack(session_name, whatsapp_id, estado):
+    """Guarda el estado de un mensaje NUESTRO. False si el mensaje todavía no está en la base.
+    Nunca retrocede (un ✓✓ que llega tarde no borra el azul). En grupos llega un ack por participante:
+    azul = lo leyó al menos una persona."""
+    partes = str(whatsapp_id).split('_')
+    uid = partes[2] if len(partes) > 2 else ''
+    p = {"w": whatsapp_id, "u": uid, "s": session_name, "e": estado}
+    with engine.begin() as conn:
+        if '@g.us' in str(whatsapp_id):
+            tabla = "mensajes_grupo"
+            ids = conn.execute(text("""SELECT id_mensaje FROM mensajes_grupo
+                                       WHERE grupo_id = :g AND msg_uid = :u AND tipo = 'SALIENTE'"""),
+                               {"g": partes[1], "u": uid}).scalars().all()
+        else:
+            tabla = "mensajes"
+            ids = conn.execute(text("SELECT id_mensaje FROM mensajes WHERE whatsapp_id = :w AND tipo <> 'ENTRANTE'"), p).scalars().all()
+            if not ids and uid:
+                # mismo mensaje con el chat escrito distinto (…@lid en uno, …@c.us en el otro)
+                ids = conn.execute(text("""SELECT id_mensaje FROM mensajes
+                                           WHERE split_part(whatsapp_id, '_', 3) = :u AND tipo <> 'ENTRANTE'
+                                             AND session_name = :s"""), p).scalars().all()
+        if not ids:
+            return False
+        orden = "CASE {} WHEN 'enviado' THEN 1 WHEN 'error' THEN 2 WHEN 'recibido' THEN 3 WHEN 'leido' THEN 4 WHEN 'reproducido' THEN 5 ELSE 0 END"
+        res = conn.execute(text(f"""UPDATE {tabla} SET estado_waha = :e
+                                    WHERE id_mensaje = ANY(:ids)
+                                      AND {orden.format("CAST(:e AS TEXT)")} > {orden.format("COALESCE(estado_waha, '')")}"""),
+                           {"e": estado, "ids": list(ids)})
+        if res.rowcount:
+            conn.execute(text("UPDATE sync_estado SET version = version + 1 WHERE id = 1"))
+    return True
+
+def procesar_ack(session_name, whatsapp_id, payload, intento=0):
+    estado = ESTADO_ACK.get(payload.get('ack'))
+    if not estado:
+        return
+    try:
+        if '@g.us' in str(whatsapp_id) and payload.get('participant'):
+            # nuestra otra línea (KM/LENTES) también está en el grupo: que ella lo lea no cuenta
+            jid = _sin_dispositivo(payload['participant'])
+            tel = jid.split('@')[0] if jid.endswith(('@c.us', '@s.whatsapp.net')) else None
+            if grupos_wsp.linea_de(tel, jid):
+                return
+        if not guardar_ack(session_name, whatsapp_id, estado) and intento < len(ESPERAS_ACK):
+            t = threading.Timer(ESPERAS_ACK[intento], procesar_ack, args=(session_name, whatsapp_id, payload, intento + 1))
+            t.daemon = True
+            t.start()
+    except Exception as e:
+        log_error(f"Error guardando ack de {whatsapp_id}: {e}")
+
 def procesar_evento(evento):
     """Procesa UN evento de WAHA. Si falla, solo se pierde este evento (no todo el lote)."""
     tipo_evento = evento.get('event')
@@ -327,6 +380,12 @@ def procesar_evento(evento):
         'status@broadcast' in str(whatsapp_id)
     )
 
+    # Los «ack» (✓ ✓✓ azul) llegan SIN texto: van antes del filtro de mensajes vacíos, que los descartaba.
+    if tipo_evento in ('message.ack', 'message.ack.group'):
+        if from_me and not is_broadcast:
+            procesar_ack(session_name, whatsapp_id, payload)
+        return
+
     tipo_msg_waha = payload.get('type') or _dic(payload.get('_data')).get('type', '')
     subtipo = payload.get('subtype') or _dic(payload.get('_data')).get('subtype', '')
 
@@ -338,28 +397,14 @@ def procesar_evento(evento):
     if is_broadcast or es_sistema or (not payload.get('body') and not payload.get('hasMedia') and tipo_evento != 'call.received'):
         return
 
-    if tipo_evento not in ['message.ack']:
-        try:
-            with engine.begin() as conn:
-                p_str = json.dumps(evento, ensure_ascii=False)[:5000]
-                conn.execute(text("INSERT INTO webhook_logs (session_name, event_type, payload) VALUES (:s, :e, :p)"), 
-                            {"s": session_name, "e": tipo_evento, "p": p_str})
-                conn.execute(text("DELETE FROM webhook_logs WHERE id NOT IN (SELECT id FROM webhook_logs ORDER BY id DESC LIMIT 150)"))
-        except Exception as e:
-            log_error(f"Error DB Log Raw: {e}")
-
-    if tipo_evento == 'message.ack':
-        ack_status = payload.get('ack') 
-        estado_map = {1: 'enviado', 2: 'recibido', 3: 'leido', 4: 'reproducido'}
-        nuevo_estado = estado_map.get(ack_status, 'pendiente')
-        try:
-            with engine.begin() as conn:
-                conn.execute(text("UPDATE mensajes SET estado_waha = :e WHERE whatsapp_id = :w"), {"e": nuevo_estado, "w": whatsapp_id})
-                if '@g.us' in str(whatsapp_id):
-                    conn.execute(text("UPDATE mensajes_grupo SET estado_waha = :e WHERE whatsapp_id = :w"), {"e": nuevo_estado, "w": whatsapp_id})
-                conn.execute(text("UPDATE sync_estado SET version = version + 1 WHERE id = 1"))
-        except: pass
-        return 
+    try:
+        with engine.begin() as conn:
+            p_str = json.dumps(evento, ensure_ascii=False)[:5000]
+            conn.execute(text("INSERT INTO webhook_logs (session_name, event_type, payload) VALUES (:s, :e, :p)"), 
+                        {"s": session_name, "e": tipo_evento, "p": p_str})
+            conn.execute(text("DELETE FROM webhook_logs WHERE id NOT IN (SELECT id FROM webhook_logs ORDER BY id DESC LIMIT 150)"))
+    except Exception as e:
+        log_error(f"Error DB Log Raw: {e}")
 
     if tipo_evento == 'message.edited':
         msg_id = payload.get('editedMessageId')
