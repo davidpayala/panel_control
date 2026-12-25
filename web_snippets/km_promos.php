@@ -102,7 +102,7 @@ if ( ! function_exists( 'km_promo_producto_aplica' ) ) {
 	}
 }
 
-// Calcula el descuento: arma packs con los pares más caros primero (lo más favorable para el cliente).
+// Calcula el descuento: elige la combinación de packs y pares sueltos que menos paga el cliente.
 if ( ! function_exists( 'km_promo_calculo' ) ) {
 	function km_promo_calculo( $cart ) {
 		$unidades = array();
@@ -114,18 +114,26 @@ if ( ! function_exists( 'km_promo_calculo' ) ) {
 			}
 		}
 		rsort( $unidades );
-		$desc   = 0;
-		$usados = array();
-		$resto  = $unidades;
-		foreach ( km_promo_packs() as $pk ) {
-			list( $n, $precio ) = $pk;
-			while ( count( $resto ) >= $n ) {
-				$grupo = array_splice( $resto, 0, $n );
-				$ahorro = array_sum( $grupo ) - $precio;
-				if ( $ahorro > 0 ) {
-					$desc += $ahorro;
-					$usados[] = $n;
+		// $mejor[i] = lo menos que se puede pagar por las unidades i en adelante (sueltas o en packs). Así 4 pares
+		// salen como 2+2 cuando eso es más barato que 3+1.
+		$total = count( $unidades );
+		$mejor = array_fill( 0, $total + 1, 0.0 );
+		$toma  = array_fill( 0, $total + 1, 1 );
+		$packs = km_promo_packs();
+		for ( $i = $total - 1; $i >= 0; $i-- ) {
+			$mejor[ $i ] = $unidades[ $i ] + $mejor[ $i + 1 ];
+			foreach ( $packs as $pk ) {
+				if ( $i + $pk[0] <= $total && $pk[1] + $mejor[ $i + $pk[0] ] < $mejor[ $i ] - 0.001 ) {
+					$mejor[ $i ] = $pk[1] + $mejor[ $i + $pk[0] ];
+					$toma[ $i ]  = $pk[0];
 				}
+			}
+		}
+		$desc   = array_sum( $unidades ) - $mejor[0];
+		$usados = array();
+		for ( $i = 0; $i < $total; $i += $toma[ $i ] ) {
+			if ( $toma[ $i ] > 1 ) {
+				$usados[] = $toma[ $i ];
 			}
 		}
 		return array( 'pares' => count( $unidades ), 'descuento' => round( $desc, 2 ), 'packs' => $usados );
