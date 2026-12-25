@@ -56,7 +56,8 @@ SEMILLA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "datos", "map
 # "Freshlady" en la lista Meetone = el proveedor sugiere un similar de la otra marca → para nosotros es agotado
 ESTADOS = {"DISPONIBLE": 10, "AGOTADO": 0, "DISCONTINUADO": 0, "VER EN MEETONE": 0, "FRESHLADY": 0}
 MAX_STOCK = 10
-FIJOS = {"7751030000173": 10, "7751030000494": 10}  # solución de líquido
+FIJOS = {"7751030000173": 10, "7751030000494": 10,   # soluciones Multimax 60ml y StarLens 120ml
+         "EL065-A": 10, "EL065-B": 10, "EL065-C": 10}   # Líquido para Lentes FreshLady 60, 100 y 360ml (23-dic)
 MINIMO_SKUS = 200  # con menos que esto la hoja vino rota: no se toca nada
 CAIDA_MAXIMA = 0.30          # si salen 30 % menos SKUs que en la última corrida buena, algo cambió en la hoja
 MAX_ESTADOS_RAROS = 15       # muchos estados que no se entienden = columnas movidas

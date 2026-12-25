@@ -13,7 +13,8 @@ add_action( 'wp_head', function () {
 			. $g . ' .flex-control-thumbs li img{aspect-ratio:1/1;width:100%;height:auto;object-fit:cover}'
 			// Al arrancar, el carrusel apila las fotos un instante (la galería mide ~2000 px y todo salta).
 			// La caja del carrusel nace cuadrada; cuando el carrusel fija su altura, manda la suya.
-			. $g . ' .flex-viewport{aspect-ratio:1/1;overflow:hidden}';
+			// El ancho va fijo: si abre con una variante ya elegida, la altura inicial agrandaba el ancho y tapaba el texto.
+			. $g . ' .flex-viewport{aspect-ratio:1/1;overflow:hidden;width:100%!important}';
 		echo '<style id="km-galeria">' . $css . '</style>' . "\n";
 	}
 }, 5 );

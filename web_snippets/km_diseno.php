@@ -272,7 +272,13 @@ add_filter( 'render_block_woocommerce/add-to-cart-form', function ( $html ) {
 				$detalle[] = ( count( $numeros ) > 1 || $marca !== $m ? $m . ': ' : '' ) . $txt;
 			}
 		}
-		$out .= '<div class="km-rs"><strong>Con Registro Sanitario</strong>Los lentes ' . esc_html( $marca ) . ' cuentan con registro sanitario en el Perú.'
+		// Producto con su propio número (p. ej. el líquido FreshLady): meta km_rs_numero, en vez del número de los lentes.
+		$propio = trim( (string) get_post_meta( $pid, 'km_rs_numero', true ) );
+		if ( '' !== $propio ) {
+			$detalle = array( 'R.S. ' . $propio );
+		}
+		$frase = $es_lente ? 'Los lentes ' . $marca . ' cuentan con registro sanitario en el Perú.' : 'Este producto cuenta con registro sanitario en el Perú.';
+		$out .= '<div class="km-rs"><strong>Con Registro Sanitario</strong>' . esc_html( $frase )
 			. ( $detalle ? '<br><small>' . esc_html( implode( ' | ', $detalle ) ) . '</small>' : '' ) . '</div>';
 	}
 	$out .= '<ul>';

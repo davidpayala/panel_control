@@ -26,7 +26,8 @@ from database import engine
 
 GRUPO_ZIGMA = "120363317612792728@g.us"     # «Pedidos KMLentes - Zigma Lentes»
 LINEA_ZIGMA = "default"                     # solo la línea LENTES está en ese grupo
-LIQUIDOS = ["7751030000173", "7751030000494"]   # Solución Multimax 60ml y StarLens 120ml
+LIQUIDOS = ["7751030000173", "7751030000494",   # Solución Multimax 60ml y StarLens 120ml
+            "EL065-A", "EL065-B", "EL065-C"]    # Líquido para Lentes FreshLady 60, 100 y 360ml
 LIQUIDO_MINIMO = 2                          # unidades que se recomiendan como mínimo
 PREGUNTA_MOTO = "🛵 ¿Cuánto cobra el motorizado por traerlo? Cuando me digas el monto, registro la compra «En Camino»."
 PARES_CONSULTAR = 3     # desde cuántos pares del MISMO lente hay que preguntarle a Zigma si los tiene
