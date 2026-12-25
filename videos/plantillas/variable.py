@@ -76,7 +76,7 @@ def elegir_variante(rnd, usos=None, hoy=None, promo=None):
     v = {}
     for dim, valores in DIMENSIONES.items():
         ops = list(valores)
-        if dim == 'fondo' and not ((11, 15) <= (hoy.month, hoy.day) <= (12, 26)):
+        if dim == 'fondo' and not ((11, 15) <= (hoy.month, hoy.day) <= (12, 25)):
             ops.remove('navidad')
         if dim == 'cierre' and not promo_vigente(promo, hoy):
             ops.remove('packs')
@@ -529,7 +529,7 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
         return actual
 
     audio = ruta_audio or salida.rsplit('.', 1)[0] + '.wav'
-    musica = musica or musica_mod.aleatoria(rnd)
+    musica = musica or musica_mod.aleatoria(rnd, estilo="estandar")
     musica_mod.sintetizar(musica, duracion, audio)
     try:
         renderizar(cuadro, duracion, W, H, salida, audio=audio, capturas=capturas)

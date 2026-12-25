@@ -23,28 +23,28 @@ CAMPOS_WEB = ("activo", "nombre", "desde", "hasta", "precio_base", "packs", "reg
               "tema", "tema_nieve", "tema_imagenes", "banner", "banner_alt", "banner_enlace", "banner_w", "banner_h")
 
 DEFECTO = {
-    "activo": True,
-    "nombre": "Promo Navidad",
-    "desde": "2026-11-26",
-    "hasta": "2026-12-25",
+    "activo": False,
+    "nombre": "Promo",
+    "desde": "",
+    "hasta": "",
     "precio_base": 55,
     "packs": [{"n": 2, "precio": 99}, {"n": 3, "precio": 139}],
     "regalo": "Estuche de regalo con cada par",
     "envio": "Envío gratis a todo el Perú y en Lima pagas al recibir (contraentrega)",
-    "barra": "Navidad: 2 pares S/99 · 3 pares S/139 · envío gratis",
+    "barra": "",
     "usar_mensajes": True,
     "usar_estados": True,
     "usar_facebook": True,
     "frase_ia": "",
     # Estilo de la web mientras la promo está vigente (snippet 'KM: temas de temporada'). "" = estilo normal.
-    "tema": "navidad",
+    "tema": "",
     "tema_nieve": True,
     "tema_imagenes": True,
-    "banner": "https://kmlentes.pe/wp-content/uploads/2026/11/banner-navidad-2026-promo-lentes.webp",
-    "banner_alt": "¡Feliz Navidad! Lentes de contacto naturales y de fantasía: 2 pares a S/99 y 3 pares a S/139",
+    "banner": "",
+    "banner_alt": "",
     "banner_enlace": "/promociones/",
-    "banner_w": 1640,
-    "banner_h": 624,
+    "banner_w": 0,
+    "banner_h": 0,
     # Registro sanitario: solo marcas con número confirmado (foto del empaque).
     "registro_sanitario": {"FreshLady": "R.S. DM23897E (importado por Droguería Zigma S.A.C.)",
                            "Meetone": "registro sanitario"},
@@ -165,6 +165,10 @@ def packs_ordenados(d):
                    if int(p.get("n", 0)) >= 2 and float(p.get("precio", 0)) > 0), key=lambda p: p["n"])
 
 
+def emoji(d):
+    return "🎄" if d.get("tema") == "navidad" else "🎁"
+
+
 def frase_sugerida(d):
     """Texto base de la promo (lo que la IA debe decir, sin inventar otros precios)."""
     partes = [f"1 par {soles(d['precio_base'])}"] + [f"{p['n']} pares {soles(p['precio'])}" for p in packs_ordenados(d)]
@@ -175,7 +179,7 @@ def frase_sugerida(d):
         f = datetime.strptime(d["hasta"], "%Y-%m-%d")
         fin = f" Válido hasta el {f.day} de {meses[f.month - 1]}."
     extras = ". ".join(x for x in (d.get("regalo", ""), d.get("envio", "")) if x)
-    return (f"🎄 {d.get('nombre', 'Promo')}: {' · '.join(partes)} (puedes combinar modelos y colores). "
+    return (f"{emoji(d)} {d.get('nombre', 'Promo')}: {' · '.join(partes)} (puedes combinar modelos y colores). "
             f"{extras}.{fin}").replace("..", ".")
 
 
@@ -245,7 +249,7 @@ def frase_corta(d=None):
     """Versión corta para estados (máx. ~12 palabras)."""
     d = d or leer_promo()
     packs = " · ".join(f"{p['n']} pares {soles(p['precio'])}" for p in packs_ordenados(d))
-    return f"🎄 {d.get('nombre', 'Promo')}: {packs} · envío gratis"
+    return f"{emoji(d)} {d.get('nombre', 'Promo')}: {packs} · envío gratis"
 
 
 def asegurar_en_texto(texto, producto, canal, corta=False):

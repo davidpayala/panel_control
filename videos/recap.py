@@ -146,7 +146,7 @@ def generar(productos, salida, nombre='', anio=2026, revendedor=False, musica=No
         return cierre(t)
 
     audio = salida.rsplit('.', 1)[0] + '.wav'
-    musica = musica or musica_mod.aleatoria()
+    musica = musica or musica_mod.aleatoria(estilo="navidad")
     musica_mod.sintetizar(musica, duracion, audio)
     try:
         renderizar(cuadro, duracion, W, H, salida, audio=audio, capturas=capturas)

@@ -1,0 +1,53 @@
+{
+  "nombre": "🎄 Navidad",
+  "promo": {
+    "activo": true,
+    "nombre": "Promo Navidad",
+    "desde": "2026-11-26",
+    "hasta": "2026-12-25",
+    "precio_base": 55.0,
+    "packs": [
+      {
+        "n": 2,
+        "precio": 99.0
+      },
+      {
+        "n": 3,
+        "precio": 139.0
+      }
+    ],
+    "regalo": "Estuche de regalo con cada par",
+    "envio": "Envío gratis a todo el Perú y en Lima pagas al recibir (contraentrega)",
+    "barra": "Navidad: 2 pares S/99 · 3 pares S/139 · envío gratis",
+    "usar_mensajes": true,
+    "usar_estados": true,
+    "usar_facebook": true,
+    "frase_ia": "",
+    "tema": "navidad",
+    "tema_nieve": true,
+    "tema_imagenes": true,
+    "banner": "https://kmlentes.pe/wp-content/uploads/2026/11/banner-navidad-2026-promo-lentes.webp",
+    "banner_alt": "¡Feliz Navidad! Lentes de contacto naturales y de fantasía: 2 pares a S/99 y 3 pares a S/139",
+    "banner_enlace": "/promociones/",
+    "banner_w": 1640,
+    "banner_h": 624,
+    "registro_sanitario": {
+      "FreshLady": "R.S. DM23897E",
+      "Meetone": "R.S. DM24247E",
+      "Princess Lenses": "R.S. DM27278E"
+    }
+  },
+  "videos": {
+    "plantillas": [
+      "navidad"
+    ],
+    "texto_estado": "🎄✨ Esta Navidad dale brillo a tu mirada. Escríbenos y elige tus lentes 👀💫",
+    "musica_estilo": "navidad"
+  },
+  "pagina": {
+    "titulo": "Promo Navidad: lentes de contacto {packs}",
+    "extracto": "Promo Navidad en lentes de contacto de color: {packs}, con envío gratis a todo el Perú. Válido hasta el {hasta}.",
+    "contenido": "<!-- wp:group {\"className\":\"km-hero\",\"layout\":{\"type\":\"constrained\"}} -->\n<div class=\"wp-block-group km-hero\"><!-- wp:paragraph {\"className\":\"km-eyebrow-oscuro\",\"align\":\"center\"} -->\n<p class=\"has-text-align-center km-eyebrow-oscuro\">Promo Navidad</p>\n<!-- /wp:paragraph -->\n<!-- wp:heading {\"textAlign\":\"center\",\"level\":1} -->\n<h1 class=\"wp-block-heading has-text-align-center\">Regala (o regálate) una mirada nueva esta Navidad</h1>\n<!-- /wp:heading -->\n<!-- wp:paragraph {\"align\":\"center\"} -->\n<p class=\"has-text-align-center\">Lentes de contacto de color naturales y de fantasía. Combina modelos y colores como quieras: el descuento se aplica solo en el carrito.</p>\n<!-- /wp:paragraph -->\n<!-- wp:shortcode -->\n[km_promo]\n<!-- /wp:shortcode --></div>\n<!-- /wp:group -->\n\n<!-- wp:heading {\"textAlign\":\"center\"} -->\n<h2 class=\"wp-block-heading has-text-align-center\">Todo incluido</h2>\n<!-- /wp:heading -->\n<!-- wp:list {\"className\":\"km-promo-beneficios\"} -->\n<ul class=\"km-promo-beneficios\"><li><strong>Envío gratis a todo el Perú</strong> en lentes de contacto, desde 1 par.</li><li><strong>Estuche de regalo</strong> con cada par.</li><li><strong>En Lima pagas al recibir</strong> (contraentrega sin adelanto, dentro de nuestra <a href=\"/envios/\">cobertura</a>). También Yape, Plin, tarjeta o Mercado Pago.</li><li><strong>Registro sanitario:</strong> los lentes FreshLady (R.S. DM23897E) y Meetone cuentan con registro sanitario en el Perú.</li><li><strong>Asesoría por WhatsApp</strong> para elegir tu tono: <a href=\"https://wa.me/51936041531?text=Hola%2C%20quiero%20la%20Promo%20Navidad\" target=\"_blank\" rel=\"noopener\">escríbenos</a>.</li></ul>\n<!-- /wp:list -->\n\n<!-- wp:heading {\"textAlign\":\"center\"} -->\n<h2 class=\"wp-block-heading has-text-align-center\">¿Cómo funciona?</h2>\n<!-- /wp:heading -->\n<!-- wp:list {\"ordered\":true} -->\n<ol><li>Elige 2 o 3 pares de lentes de {base} (pueden ser modelos y colores distintos).</li><li>Agrégalos al carrito: el precio del pack se aplica automáticamente.</li><li>Elige tu envío y paga como prefieras.</li></ol>\n<!-- /wp:list -->\n<!-- wp:paragraph {\"fontSize\":\"small\"} -->\n<p class=\"has-small-font-size\">Aplica a lentes de color de {base} (sin medida). No incluye lentes con medida ni accesorios. Válido hasta el {hasta} o hasta agotar stock. No acumulable con otros descuentos.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:heading {\"textAlign\":\"center\"} -->\n<h2 class=\"wp-block-heading has-text-align-center\">Lentes naturales más pedidos</h2>\n<!-- /wp:heading -->\n<!-- wp:shortcode -->\n[products category=\"lentes-de-contacto-naturales\" limit=\"12\" columns=\"4\" orderby=\"popularity\" visibility=\"visible\"]\n<!-- /wp:shortcode -->\n<!-- wp:buttons {\"layout\":{\"type\":\"flex\",\"justifyContent\":\"center\"}} -->\n<div class=\"wp-block-buttons\"><!-- wp:button -->\n<div class=\"wp-block-button\"><a class=\"wp-block-button__link wp-element-button\" href=\"/lentes-naturales/\">Ver todos los lentes naturales</a></div>\n<!-- /wp:button --></div>\n<!-- /wp:buttons -->\n\n<!-- wp:heading {\"textAlign\":\"center\"} -->\n<h2 class=\"wp-block-heading has-text-align-center\">Lentes de fantasía</h2>\n<!-- /wp:heading -->\n<!-- wp:shortcode -->\n[products category=\"lentes-de-contacto-fantasia\" limit=\"8\" columns=\"4\" orderby=\"popularity\" visibility=\"visible\"]\n<!-- /wp:shortcode -->\n"
+  },
+  "notas": "Antes de usarla: (1) si cambian los precios, hay que rehacer el banner de la portada, porque los lleva escritos en la imagen (también revisa la barra superior y el texto alternativo). (2) La imagen que sale al compartir la web, las fichas navideñas, la nieve y los colores ya están guardados en la web. (3) El video recap para clientes es aparte: se genera de nuevo con las compras de ese año."
+}

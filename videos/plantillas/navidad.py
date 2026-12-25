@@ -28,6 +28,14 @@ MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto
 
 T_INTRO, T_PACKS, T_CIERRE = 3.0, 4.0, 3.0
 
+# Lo que cambia entre temporadas; videos/plantillas/estandar.py usa el mismo carrusel con otro estilo.
+ESTILO = {
+    'fondo1': ROJO1, 'fondo2': ROJO2, 'brillo': (210, 40, 60), 'acento': ORO, 'suave': ROSA, 'nota': (255, 215, 215),
+    'precio_pack': (180, 20, 40), 'particulas': Nieve,
+    'saludo': '¡Feliz Navidad!', 'titulo_packs': 'Promo Navidad', 'sub_packs': '¡Combínalos y arma tu pack navideño!',
+    'musica': 'navidad',
+}
+
 
 def soles(x):
     x = float(x)
@@ -35,9 +43,9 @@ def soles(x):
 
 
 def vigente(hoy=None):
-    """La plantilla dice «¡Feliz Navidad!»: se usa del 1-nov al 26-dic."""
+    """La plantilla dice «¡Feliz Navidad!»: se usa del 1-nov al 25-dic."""
     hoy = hoy or datetime.date.today()
-    return (11, 1) <= (hoy.month, hoy.day) <= (12, 26)
+    return (11, 1) <= (hoy.month, hoy.day) <= (12, 25)
 
 
 def promo_vigente(promo, hoy=None):
@@ -48,10 +56,12 @@ def promo_vigente(promo, hoy=None):
 
 
 def generar(productos, salida, formato='vertical', segundos_foto=2.0, texto_modelos='Tenemos cientos de modelos naturales',
-            promo=None, capturas=None, ruta_audio=None, musica=None):
+            promo=None, capturas=None, ruta_audio=None, musica=None, estilo=None):
     """productos: lista de dicts {imagen: PIL.Image, nombre, color, precio, encabezado}.
     musica: clave de videos.musica.CANCIONES (None = aleatoria).
     Devuelve {'duracion': s, 'musica': clave}."""
+    E = {**ESTILO, **(estilo or {})}
+    ROJO1, ROJO2, ORO, ROSA = E['fondo1'], E['fondo2'], E['acento'], E['suave']
     W, H = FORMATOS[formato]
     S = W / 1080
     V = formato == 'vertical'
@@ -61,8 +71,8 @@ def generar(productos, salida, formato='vertical', segundos_foto=2.0, texto_mode
     t_cierre = t_prod_fin + (T_PACKS if hay_packs else 0)
     duracion = t_cierre + T_CIERRE
 
-    fondo = fondo_degradado(W, H, ROJO1, ROJO2, marco=ORO).convert('RGBA')
-    nieve = Nieve(W, H)
+    fondo = fondo_degradado(W, H, ROJO1, ROJO2, brillo=E['brillo'], marco=ORO).convert('RGBA')
+    nieve = E['particulas'](W, H)
 
     LADO = int(820 * S) if V else int(640 * S)
     fotos = [p['imagen'].resize((int(LADO * 1.08),) * 2, Image.LANCZOS) for p in productos]
@@ -79,13 +89,13 @@ def generar(productos, salida, formato='vertical', segundos_foto=2.0, texto_mode
 
     def nota(dd):
         texto_c(dd, W, H - (70 if V else 50) * S, '*Consulta condiciones y cobertura', mont(26 * S, 'Medium'),
-                fill=(255, 215, 215), sombra=False)
+                fill=E['nota'], sombra=False)
 
     def intro(t):
         img, dd = lienzo(t)
         a = ease(t / .8)
         cy = H * .40 if V else H * .38
-        texto_c(dd, W, cy - 40 * (1 - a), '¡Feliz Navidad!', script(124 * S), fill=ORO)
+        texto_c(dd, W, cy - 40 * (1 - a), E['saludo'], ajustar_fuente(dd, E['saludo'], script, int(124 * S), W * .88), fill=ORO)
         if t > .6:
             b = ease((t - .6) / .7)
             texto_c(dd, W, cy + 170 * S + 30 * (1 - b), 'Dale brillo a tu mirada', mont(56 * S))
@@ -136,17 +146,20 @@ def generar(productos, salida, formato='vertical', segundos_foto=2.0, texto_mode
         filas = [('1 par', soles(promo.get('precio_base', 55)))]
         for pk in promo.get('packs', []):
             filas.append((f"{pk['n']} pares", soles(pk['precio'])))
-        hasta = datetime.date.fromisoformat(promo['hasta'])
-        texto_hasta = f'Válido hasta el {hasta.day} de {MESES[hasta.month - 1]}'
+        texto_hasta = ''
+        if promo.get('hasta'):
+            hasta = datetime.date.fromisoformat(promo['hasta'])
+            texto_hasta = f'Válido hasta el {hasta.day} de {MESES[hasta.month - 1]}'
 
     def packs(t):
         img, dd = lienzo(t + 30)
         lt = t - t_prod_fin
         top = H * .16 if V else H * .15
-        texto_c(dd, W, top, 'Promo Navidad', script(120 * S), fill=ORO)
+        tit = E['titulo_packs'] or promo.get('nombre') or 'Arma tu pack'
+        texto_c(dd, W, top, tit, ajustar_fuente(dd, tit, script, int(120 * S), W * .86), fill=ORO)
         texto_c(dd, W, top + 120 * S, texto_modelos,
                 ajustar_fuente(dd, texto_modelos, lambda s: mont(s, 'ExtraBold'), int(44 * S if V else 38 * S), W * .86))
-        texto_c(dd, W, top + (185 if V else 170) * S, '¡Combínalos y arma tu pack navideño!', mont(40 * S if V else 34 * S, 'Medium'), fill=ROSA)
+        texto_c(dd, W, top + (185 if V else 170) * S, E['sub_packs'], mont(40 * S if V else 34 * S, 'Medium'), fill=ROSA)
         alto = 230 * S if V else 118 * S
         y = H * .36 if V else H * .345
         for k, (a, pr) in enumerate(filas):
@@ -159,7 +172,7 @@ def generar(productos, salida, formato='vertical', segundos_foto=2.0, texto_mode
             dd.rounded_rectangle([cx - cw / 2, yy, cx + cw / 2, yy + alto], radius=int(34 * S),
                                  fill=ORO if destacado else BLANCO, outline=ORO, width=5)
             dd.text((cx - cw / 2 + 60 * S, yy + alto / 2), a, font=mont(64 * S if V else 54 * S, 'ExtraBold'), fill=ROJO2, anchor='lm')
-            dd.text((cx + cw / 2 - 60 * S, yy + alto / 2), pr, font=mont(96 * S if V else 76 * S, 'Black'), fill=(180, 20, 40), anchor='rm')
+            dd.text((cx + cw / 2 - 60 * S, yy + alto / 2), pr, font=mont(96 * S if V else 76 * S, 'Black'), fill=E['precio_pack'], anchor='rm')
             if destacado:
                 pastilla(dd, cx + cw / 2 - 90 * S, yy - 6 * S, 'MEJOR PRECIO', mont(26 * S, 'ExtraBold'), VERDE, BLANCO, 20, 10, S)
         pastilla(dd, W / 2, H - (330 if V else 175) * S, 'Envío gratis*  ·  Contraentrega*', mont(40 * S if V else 34 * S, 'ExtraBold'), BLANCO, ROJO2, S=S)
@@ -197,7 +210,7 @@ def generar(productos, salida, formato='vertical', segundos_foto=2.0, texto_mode
         return cierre(t)
 
     audio = ruta_audio or salida.rsplit('.', 1)[0] + '.wav'
-    musica = musica or musica_mod.aleatoria()
+    musica = musica or musica_mod.aleatoria(estilo=E['musica'])
     musica_mod.sintetizar(musica, duracion, audio)
     try:
         renderizar(cuadro, duracion, W, H, salida, audio=audio, capturas=capturas)

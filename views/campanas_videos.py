@@ -113,7 +113,7 @@ def render_tab_videos():
     st.subheader("🎬 Videos automáticos para estados")
     st.caption("Cada día a las 5:35 am se generan 3 videos verticales (naturales, mismo modelo y mixto). "
                "Se publican al azar: 1 en la mañana y 2 en la tarde, en las cuentas elegidas. "
-               "La música se elige al azar entre 10 villancicos de dominio público, sin repetir en el día.")
+               "La música se elige al azar entre melodías de dominio público, sin repetir en el día.")
 
     # ---------- videos de hoy
     with st.container(border=True):
@@ -186,6 +186,11 @@ def render_tab_videos():
         for k, m in PLANTILLAS.items():
             st.caption(f"• **{etiquetas[k]}** — {getattr(m, 'DESCRIPCION', '')}")
 
+        estilos = {'estandar': '🎼 Clásicos (todo el año)', 'navidad': '🎄 Villancicos'}
+        musica_estilo = st.selectbox("🎵 Música", list(estilos), format_func=estilos.get,
+                                     index=list(estilos).index(cfg.get('musica_estilo')) if cfg.get('musica_estilo') in estilos else 0,
+                                     help="También la cambian las plantillas de temporada (Campañas → Promociones).")
+
         st.markdown("**📱 Cuentas y horarios**")
         sesiones = st.multiselect("Cuentas donde se publican", list(SESIONES_VIS), default=cfg.get('estados_sesiones', []),
                                   format_func=lambda s: SESIONES_VIS[s])
@@ -222,6 +227,7 @@ def render_tab_videos():
             else:
                 cfg.update({
                     'activo': activo_gen, 'estados_activo': activo_est, 'plantillas': plantillas,
+                    'musica_estilo': musica_estilo,
                     'estados_sesiones': sesiones, 'fotos_lentes': fotos_lentes, 'fotos_lentes_principal': fotos_lentes_pri,
                     'manana': [m_ini.strftime('%H:%M'), m_fin.strftime('%H:%M')],
                     'tarde': [t_ini.strftime('%H:%M'), t_fin.strftime('%H:%M')],

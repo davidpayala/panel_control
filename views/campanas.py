@@ -513,8 +513,95 @@ def render_tab_estados(config):
 # ==============================================================================
 # 🎁 PESTAÑA 6: PROMOCIONES (packs de lentes, p. ej. Navidad)
 # ==============================================================================
+def render_plantillas_temporada():
+    """Plantillas completas (promo + estilo web + página /promociones/ + videos y música) para cada temporada."""
+    import promos
+    import temporadas as tp
+    st.subheader("🗂️ Plantillas de temporada")
+    st.caption("Cada plantilla guarda junto todo lo que cambia en un evento: precios y textos de la promo, estilo y banner de la web, "
+               "página /promociones/, y videos, música y texto de los estados. Al terminar el evento se vuelve solo a la Estándar.")
+    lista = tp.listar()
+    e = tp.estado()
+    nombres = {p["clave"]: p["nombre"] for p in lista}
+    if not lista:
+        st.info("Todavía no hay plantillas.")
+        return
+    st.markdown(f"Activa ahora: **{nombres.get(e['activa'], e['activa'])}**")
+    if e["pagina_pendiente"]:
+        st.warning("La web no respondió bien en el último cambio. Se reintenta solo a las 5:35 am.")
+    prog = e["programada"]
+    if prog:
+        c1, c2 = st.columns([3, 1])
+        c1.info(f"📅 Programada: **{nombres.get(prog['clave'], prog['clave'])}** del {prog['desde']} al {prog['hasta']} (empieza a las 5:35 am).")
+        if c2.button("Cancelar programación"):
+            tp.cancelar_programada()
+            st.rerun()
+
+    def tras_cambio(res, msg):
+        ok, det = res
+        st.session_state.pop("promo_borrador", None)
+        st.session_state["promo_ver"] = st.session_state.get("promo_ver", 0) + 1
+        st.session_state["tp_aviso"] = (ok, msg if ok else f"Guardado en el panel, pero la web no respondió bien: {det}")
+        st.rerun()
+
+    aviso = st.session_state.pop("tp_aviso", None)
+    if aviso:
+        (st.success if aviso[0] else st.warning)(aviso[1])
+
+    for p in lista:
+        clave, pr, vid = p["clave"], p["datos"]["promo"], p["datos"]["videos"]
+        with st.expander(("🟢 " if clave == e["activa"] else "") + p["nombre"]):
+            packs = " · ".join(f"{x['n']} pares {promos.soles(x['precio'])}" for x in promos.packs_ordenados(pr)) if pr.get("activo") else ""
+            st.markdown(f"- **Precios:** 1 par {promos.soles(pr['precio_base'])}" + (f" · {packs}" if packs else " (sin descuento)")
+                        + f"\n- **Estilo de la web:** {promos.TEMAS.get(pr.get('tema', ''), pr.get('tema'))}"
+                        + f"\n- **Videos:** {', '.join(vid.get('plantillas', []))} · **Estados:** {vid.get('texto_estado', '')}"
+                        + f"\n- **Página /promociones/:** {tp._rellenar((p['datos'].get('pagina') or {}).get('titulo', '—'), pr)}")
+            if p["datos"].get("notas"):
+                st.info(p["datos"]["notas"])
+            if clave == tp.ESTANDAR:
+                if clave != e["activa"] and st.button("↩️ Volver a la Estándar ahora", key="tp_std"):
+                    tras_cambio(tp.aplicar(clave), "✅ Plantilla Estándar puesta en el panel y en la web.")
+            else:
+                d0, h0 = tp.fechas_sugeridas(p)
+                c1, c2, c3 = st.columns([1, 1, 1.4], vertical_alignment="bottom")
+                d1 = c1.date_input("Desde", d0, key=f"tp_d_{clave}")
+                h1 = c2.date_input("Hasta (inclusive)", h0, key=f"tp_h_{clave}")
+                if c3.button("🚀 Usar o programar", key=f"tp_usar_{clave}", type="primary", disabled=clave == e["activa"],
+                             help="Si la fecha de inicio ya llegó se aplica al momento; si no, queda programada."):
+                    try:
+                        res = tp.programar(clave, d1, h1)
+                    except ValueError as err:
+                        st.error(str(err))
+                    else:
+                        tras_cambio(res, f"✅ {p['nombre']}: del {d1:%d/%m/%Y} al {h1:%d/%m/%Y}.")
+            c1, c2, c3 = st.columns(3)
+            if clave == e["activa"] and c1.button("💾 Guardar en ella lo que hay ahora", key=f"tp_act_{clave}",
+                                                  help="Copia a la plantilla la promo y los videos configurados en este momento."):
+                tp.actualizar_desde_vivo(clave)
+                st.toast("✅ Plantilla actualizada")
+                st.rerun()
+            c2.download_button("⬇️ Descargar (JSON)", json.dumps(p["datos"], ensure_ascii=False, indent=2), key=f"tp_dl_{clave}",
+                               file_name=f"plantilla_{clave}.json", mime="application/json")
+            if clave not in (tp.ESTANDAR, e["activa"], (prog or {}).get("clave")) and c3.button("🗑️ Borrar plantilla", key=f"tp_del_{clave}"):
+                tp.borrar(clave)
+                st.rerun()
+
+    with st.form("form_tp_nueva", clear_on_submit=True):
+        c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+        nuevo = c1.text_input("Guardar lo que hay ahora como plantilla nueva", placeholder="Ej.: San Valentín")
+        if c2.form_submit_button("➕ Crear"):
+            try:
+                tp.crear_desde_vivo(nuevo)
+            except ValueError as err:
+                st.error(str(err))
+            else:
+                st.rerun()
+
+
 def render_tab_promociones():
     import promos
+    render_plantillas_temporada()
+    st.divider()
     st.subheader("🎁 Promoción de packs de lentes")
     borrador = st.session_state.get("promo_borrador")
     d = dict(promos.DEFECTO, **borrador) if borrador else promos.leer_promo()

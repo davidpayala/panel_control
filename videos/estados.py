@@ -27,7 +27,7 @@ DEFECTO_ESTADOS = {
     'manana': ['09:30', '12:30'],
     'tarde': ['14:30', '20:00'],
     'separacion_min': 90,
-    'texto_estado': '🎄✨ Esta Navidad dale brillo a tu mirada. Escríbenos y elige tus lentes 👀💫',
+    'texto_estado': '✨ Dale brillo a tu mirada. Escríbenos y elige tus lentes 👀💫',
 }
 NOMBRE_SESION = {'default': 'Lentes', 'principal': 'Principal'}
 

@@ -1,0 +1,52 @@
+{
+  "nombre": "✨ Estándar",
+  "promo": {
+    "activo": false,
+    "nombre": "Promo",
+    "desde": "",
+    "hasta": "",
+    "precio_base": 55.0,
+    "packs": [
+      {
+        "n": 2,
+        "precio": 99.0
+      },
+      {
+        "n": 3,
+        "precio": 139.0
+      }
+    ],
+    "regalo": "Estuche de regalo con cada par",
+    "envio": "Envío gratis a todo el Perú y en Lima pagas al recibir (contraentrega)",
+    "barra": "",
+    "usar_mensajes": true,
+    "usar_estados": true,
+    "usar_facebook": true,
+    "frase_ia": "",
+    "tema": "",
+    "tema_nieve": true,
+    "tema_imagenes": true,
+    "banner": "",
+    "banner_alt": "",
+    "banner_enlace": "/promociones/",
+    "banner_w": 0,
+    "banner_h": 0,
+    "registro_sanitario": {
+      "FreshLady": "R.S. DM23897E (importado por Droguería Zigma S.A.C.)",
+      "Meetone": "registro sanitario"
+    }
+  },
+  "videos": {
+    "plantillas": [
+      "estandar"
+    ],
+    "musica_estilo": "estandar",
+    "texto_estado": "✨ Dale brillo a tu mirada. Escríbenos y elige tus lentes 👀💫"
+  },
+  "pagina": {
+    "titulo": "Promociones en lentes de contacto de color",
+    "extracto": "Lentes de contacto de color naturales y de fantasía desde {base}, con envío gratis a todo el Perú y contraentrega en Lima. Mira las promociones vigentes.",
+    "contenido": "<!-- wp:group {\"className\":\"km-hero\",\"layout\":{\"type\":\"constrained\"}} -->\n<div class=\"wp-block-group km-hero\"><!-- wp:paragraph {\"className\":\"km-eyebrow-oscuro\",\"align\":\"center\"} -->\n<p class=\"has-text-align-center km-eyebrow-oscuro\">Lentes de contacto de color</p>\n<!-- /wp:paragraph -->\n<!-- wp:heading {\"textAlign\":\"center\",\"level\":1} -->\n<h1 class=\"wp-block-heading has-text-align-center\">Promociones y precios de lentes de contacto</h1>\n<!-- /wp:heading -->\n<!-- wp:paragraph {\"align\":\"center\"} -->\n<p class=\"has-text-align-center\">Lentes de contacto de color naturales y de fantasía. Envío gratis a todo el Perú y, en Lima, pagas al recibir.</p>\n<!-- /wp:paragraph -->\n<!-- wp:shortcode -->\n[km_promo]\n<!-- /wp:shortcode --></div>\n<!-- /wp:group -->\n\n<!-- wp:heading {\"textAlign\":\"center\"} -->\n<h2 class=\"wp-block-heading has-text-align-center\">Todo incluido</h2>\n<!-- /wp:heading -->\n<!-- wp:list {\"className\":\"km-promo-beneficios\"} -->\n<ul class=\"km-promo-beneficios\"><li><strong>Envío gratis a todo el Perú</strong> en lentes de contacto, desde 1 par.</li><li><strong>Estuche de regalo</strong> con cada par.</li><li><strong>En Lima pagas al recibir</strong> (contraentrega sin adelanto, dentro de nuestra <a href=\"/envios/\">cobertura</a>). También Yape, Plin, tarjeta o Mercado Pago.</li><li><strong>Registro sanitario:</strong> los lentes FreshLady (R.S. DM23897E) y Meetone cuentan con registro sanitario en el Perú.</li><li><strong>Asesoría por WhatsApp</strong> para elegir tu tono: <a href=\"https://wa.me/51936041531?text=Hola%2C%20quiero%20asesor%C3%ADa%20para%20elegir%20mis%20lentes\" target=\"_blank\" rel=\"noopener\">escríbenos</a>.</li></ul>\n<!-- /wp:list -->\n\n<!-- wp:heading {\"textAlign\":\"center\"} -->\n<h2 class=\"wp-block-heading has-text-align-center\">¿Cómo comprar?</h2>\n<!-- /wp:heading -->\n<!-- wp:list {\"ordered\":true} -->\n<ol><li>Elige tus lentes, naturales o de fantasía.</li><li>Agrégalos al carrito. Si hay una promoción vigente, el descuento se aplica solo.</li><li>Elige tu envío y paga como prefieras.</li></ol>\n<!-- /wp:list -->\n\n<!-- wp:heading {\"textAlign\":\"center\"} -->\n<h2 class=\"wp-block-heading has-text-align-center\">Lentes naturales más pedidos</h2>\n<!-- /wp:heading -->\n<!-- wp:shortcode -->\n[products category=\"lentes-de-contacto-naturales\" limit=\"12\" columns=\"4\" orderby=\"popularity\" visibility=\"visible\"]\n<!-- /wp:shortcode -->\n<!-- wp:buttons {\"layout\":{\"type\":\"flex\",\"justifyContent\":\"center\"}} -->\n<div class=\"wp-block-buttons\"><!-- wp:button -->\n<div class=\"wp-block-button\"><a class=\"wp-block-button__link wp-element-button\" href=\"/lentes-naturales/\">Ver todos los lentes naturales</a></div>\n<!-- /wp:button --></div>\n<!-- /wp:buttons -->\n\n<!-- wp:heading {\"textAlign\":\"center\"} -->\n<h2 class=\"wp-block-heading has-text-align-center\">Lentes de fantasía</h2>\n<!-- /wp:heading -->\n<!-- wp:shortcode -->\n[products category=\"lentes-de-contacto-fantasia\" limit=\"8\" columns=\"4\" orderby=\"popularity\" visibility=\"visible\"]\n<!-- /wp:shortcode -->\n"
+  },
+  "notas": ""
+}

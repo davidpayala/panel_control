@@ -1,4 +1,6 @@
-"""🎵 Música navideña sintetizada en el servidor (villancicos de dominio público, siglos XVI–XIX).
+"""🎵 Música sintetizada en el servidor (dominio público): villancicos y clásicos para el resto del año.
+
+El estilo («navidad» o «estandar») lo decide la plantilla de temporada activa (temporadas.py → videos_auto.musica_estilo).
 
 Cada canción = melodía + arreglo (instrumento, tempo, percusión, colchón). El bajo y los acordes se
 calculan solos a partir de la melodía (armonización I-IV-V-vi-ii por compás), así que agregar un
@@ -90,6 +92,58 @@ CANCIONES = {
                    C5:2 D5:.5 C5:.5 Bb4:.5 A4:.5 | Bb4:2 C5:.5 Bb4:.5 A4:.5 G4:.5 | A4:2 Bb4:.5 A4:.5 G4:.5 F4:.5 | G4:1.5 C4:.5 C4:2 |
                    F4:1 G4:1 A4:1 Bb4:1 | A4:2 G4:2 | F4:4"""),
 }
+
+for _c in CANCIONES.values():
+    _c['estilo'] = 'navidad'
+
+# Clásicos sin temporada (compositores muertos hace más de 120 años).
+CANCIONES.update({
+    'oda_alegria': dict(
+        estilo='estandar', titulo='Himno a la Alegría (Beethoven, 1824)', tonica='C', modo='mayor', compas=4, bpm=126,
+        instrumento='piano', percusion='bombo_suave', colchon=True, octava=1,
+        melodia="""E4:1 E4:1 F4:1 G4:1 | G4:1 F4:1 E4:1 D4:1 | C4:1 C4:1 D4:1 E4:1 | E4:1.5 D4:.5 D4:2 |
+                   E4:1 E4:1 F4:1 G4:1 | G4:1 F4:1 E4:1 D4:1 | C4:1 C4:1 D4:1 E4:1 | D4:1.5 C4:.5 C4:2 |
+                   D4:1 D4:1 E4:1 C4:1 | D4:1 E4:.5 F4:.5 E4:1 C4:1 | D4:1 E4:.5 F4:.5 E4:1 D4:1 | C4:1 D4:1 G3:2 |
+                   E4:1 E4:1 F4:1 G4:1 | G4:1 F4:1 E4:1 D4:1 | C4:1 C4:1 D4:1 E4:1 | D4:1.5 C4:.5 C4:2"""),
+    'minueto_sol': dict(
+        estilo='estandar', titulo='Minueto en sol (Petzold, 1725)', tonica='G', modo='mayor', compas=3, bpm=138,
+        instrumento='pluck', percusion=None, colchon=True, octava=0,
+        melodia="""D5:1 G4:.5 A4:.5 B4:.5 C5:.5 | D5:1 G4:1 G4:1 | E5:1 C5:.5 D5:.5 E5:.5 F#5:.5 | G5:1 G4:1 G4:1 |
+                   C5:1 D5:.5 C5:.5 B4:.5 A4:.5 | B4:1 C5:.5 B4:.5 A4:.5 G4:.5 | F#4:1 G4:.5 A4:.5 B4:.5 G4:.5 | A4:3 |
+                   D5:1 G4:.5 A4:.5 B4:.5 C5:.5 | D5:1 G4:1 G4:1 | E5:1 C5:.5 D5:.5 E5:.5 F#5:.5 | G5:1 G4:1 G4:1 |
+                   C5:1 D5:.5 C5:.5 B4:.5 A4:.5 | B4:1 C5:.5 B4:.5 A4:.5 G4:.5 | A4:1 B4:.5 A4:.5 G4:.5 F#4:.5 | G4:3"""),
+    'canon_pachelbel': dict(
+        estilo='estandar', titulo='Canon en re (Pachelbel, s. XVII)', tonica='D', modo='mayor', compas=4, bpm=112,
+        instrumento='celesta', percusion='bombo_suave', colchon=True, octava=0,
+        melodia="""F#5:2 E5:2 | D5:2 C#5:2 | B4:2 A4:2 | B4:2 C#5:2 |
+                   D5:1 C#5:1 D5:1 D4:1 | C#4:1 A4:1 E4:1 F#4:1 | D4:1 D5:1 C#5:1 B4:1 | C#5:1 F#5:1 A5:1 B5:1 |
+                   G5:1 F#5:1 E5:1 G5:1 | F#5:1 E5:1 D5:1 C#5:1 | B4:1 A4:1 G4:1 F#4:1 | E4:1 G4:1 F#4:1 E4:1"""),
+    'can_can': dict(
+        estilo='estandar', titulo='Can-can (Offenbach, 1858)', tonica='C', modo='mayor', compas=4, bpm=138,
+        instrumento='marimba', percusion='bombo_suave', colchon=False, octava=1,
+        melodia="""C4:2 D4:.5 F4:.5 E4:.5 D4:.5 | G4:1 G4:1 G4:.5 A4:.5 E4:.5 F4:.5 | D4:1 D4:1 D4:.5 F4:.5 E4:.5 D4:.5 |
+                   C4:.5 C5:.5 B4:.5 A4:.5 G4:.5 F4:.5 E4:.5 D4:.5 |
+                   C4:2 D4:.5 F4:.5 E4:.5 D4:.5 | G4:1 G4:1 G4:.5 A4:.5 E4:.5 F4:.5 | D4:1 D4:1 D4:.5 F4:.5 E4:.5 D4:.5 |
+                   C4:.5 G4:.5 D4:.5 E4:.5 C4:2"""),
+    'primavera': dict(
+        estilo='estandar', titulo='La Primavera (Vivaldi, 1725)', tonica='C', modo='mayor', compas=4, bpm=120,
+        instrumento='pluck', percusion='bombo_suave', colchon=True, octava=1,
+        melodia="""R:3 C4:1 | E4:1 E4:1 E4:1 D4:.5 C4:.5 | G4:3 G4:.5 F4:.5 | E4:1 E4:1 E4:1 D4:.5 C4:.5 | G4:3 G4:.5 F4:.5 |
+                   E4:1 F4:.5 G4:.5 F4:1 E4:1 | D4:3 C4:1 | E4:1 E4:1 E4:1 D4:.5 C4:.5 | G4:3 G4:.5 F4:.5 |
+                   E4:1 E4:1 E4:1 D4:.5 C4:.5 | G4:3 G4:.5 F4:.5 | E4:1 F4:.5 G4:.5 F4:1 E4:1 | D4:2 C4:2"""),
+    'danubio_azul': dict(
+        estilo='estandar', titulo='El Danubio azul (Strauss II, 1866)', tonica='C', modo='mayor', compas=3, bpm=176,
+        instrumento='caja_musica', percusion=None, colchon=True, octava=0,
+        melodia="""R:2 C4:1 | C4:1 E4:1 G4:1 | G4:2 G5:1 | G5:1 R:1 E5:1 | E5:1 R:1 C4:1 |
+                   C4:1 E4:1 G4:1 | G4:2 G5:1 | G5:1 R:1 F5:1 | F5:1 R:1 B3:1 |
+                   B3:1 D4:1 A4:1 | A4:2 A5:1 | A5:1 R:1 F5:1 | F5:1 R:1 B3:1 |
+                   B3:1 D4:1 A4:1 | A4:2 A5:1 | A5:1 R:1 E5:1 | E5:1 R:2"""),
+    'pequena_serenata': dict(
+        estilo='estandar', titulo='Pequeña serenata nocturna (Mozart, 1787)', tonica='G', modo='mayor', compas=4, bpm=132,
+        instrumento='piano', percusion='bombo_suave', colchon=False, octava=0,
+        melodia="""G4:1 R:.5 D4:.5 G4:1 R:.5 D4:.5 | G4:.5 D4:.5 G4:.5 B4:.5 D5:2 |
+                   C5:1 R:.5 A4:.5 C5:1 R:.5 A4:.5 | C5:.5 A4:.5 F#4:.5 A4:.5 D4:2"""),
+})
 
 _PC = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 
@@ -287,6 +341,8 @@ def sintetizar(clave, duracion, ruta):
     return clave
 
 
-def aleatoria(rnd=None, evitar=()):
-    claves = [k for k in CANCIONES if k not in evitar] or list(CANCIONES)
+def aleatoria(rnd=None, evitar=(), estilo='navidad'):
+    """Una canción al azar del estilo pedido, sin las de `evitar` mientras quede alguna."""
+    del_estilo = [k for k, c in CANCIONES.items() if c['estilo'] == estilo] or list(CANCIONES)
+    claves = [k for k in del_estilo if k not in evitar] or del_estilo
     return (rnd or random).choice(claves)

@@ -48,7 +48,7 @@ from videos import reels as reels_mod  # noqa: E402
 CLAVE = 'videos_auto'
 DEFECTO = {
     'activo': True,
-    'plantillas': ['navidad'],        # activas; cada video usa una al azar entre las vigentes
+    'plantillas': ['estandar'],       # activas; cada video usa una al azar entre las vigentes
     'formato': 'vertical',
     'segundos_foto': 2.0,
     'fotos_naturales': 10,
@@ -58,6 +58,7 @@ DEFECTO = {
     'dias_sin_repetir': 7,
     'conservar_dias': 14,
     'precio_max_sin_promo': 60,
+    'musica_estilo': 'estandar',      # 'navidad' = villancicos (lo cambia la plantilla de temporada)
     'plantilla_tiktok': 'variable',   # TikTok/Reels: combina formatos al azar para medir cuál rinde más
 }
 SALIDA = os.path.expanduser('~/videos_auto')
@@ -259,6 +260,16 @@ def main():
     capturas = '--capturas' in args
     rehacer = '--rehacer' in args
 
+    # 🗂️ Plantillas de temporada: si el evento terminó se vuelve a la Estándar (o empieza el programado)
+    if '--sin-estados' not in args:
+        try:
+            import temporadas
+            for linea in temporadas.revisar():
+                log('🗂️', linea)
+        except Exception as e:
+            log('❌ plantillas de temporada:', e)
+            alertar_panel(f'plantillas de temporada: {e}')
+
     with engine.begin() as conn:
         asegurar_tablas(conn)
         cfg = leer_json(conn, CLAVE, DEFECTO)
@@ -318,7 +329,7 @@ def main():
             if extra.get('variante'):
                 log(f'caso {caso}: variante elegida', json.dumps(extra['variante'], ensure_ascii=False))
             t0 = time.time()
-            cancion = musica_mod.aleatoria(rnd, evitar=musicas_recientes)
+            cancion = musica_mod.aleatoria(rnd, evitar=musicas_recientes, estilo=cfg.get('musica_estilo', 'estandar'))
             musicas_recientes.add(cancion)
             kw = dict(formato=cfg['formato'], segundos_foto=float(cfg['segundos_foto']), texto_modelos=texto_modelos,
                       promo=promo, musica=cancion, capturas=[1, 4, int(dur_est(prods, cfg, promo_ok)) - 2] if capturas else None)

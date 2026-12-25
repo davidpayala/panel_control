@@ -218,7 +218,7 @@ add_filter( 'render_block_core/paragraph', function ( $html, $block ) {
 add_shortcode( 'km_promo', function () {
 	$c = km_promo_cfg();
 	if ( ! km_promo_vigente() ) {
-		return '<div class="km-promo"><p>La promoción terminó. Mira nuestros <a href="/lentes-naturales/">lentes naturales</a> desde '
+		return '<div class="km-promo"><p>Ahora no hay una promoción especial. Mira nuestros <a href="/lentes-naturales/">lentes naturales</a> desde '
 			. esc_html( km_promo_s( $c['precio_base'] ) ) . ' con envío gratis a todo el Perú.</p></div>';
 	}
 	$base  = (float) $c['precio_base'];
@@ -235,6 +235,21 @@ add_shortcode( 'km_promo', function () {
 		$hasta = '<p class="km-promo__hasta">Válido hasta el ' . (int) gmdate( 'j', $ts ) . ' de ' . $meses[ (int) gmdate( 'n', $ts ) ] . ' o hasta agotar stock.</p>';
 	}
 	return '<div class="km-promo"><div class="km-promo__cards">' . $cards . '</div>' . $hasta . '</div>';
+} );
+
+// [km_promo_linea]: viñeta con la promo para artículos del blog (va dentro de una lista). Sin promo vigente no muestra nada.
+add_shortcode( 'km_promo_linea', function () {
+	if ( ! km_promo_vigente() ) {
+		return '';
+	}
+	$c     = km_promo_cfg();
+	$packs = array();
+	foreach ( array_reverse( km_promo_packs() ) as $pk ) {
+		$packs[] = (int) $pk[0] . ' pares por ' . km_promo_s( $pk[1] );
+	}
+	$hasta = $c['hasta'] ? ' (hasta el ' . wp_date( 'j \d\e F \d\e Y', strtotime( $c['hasta'] . ' 12:00:00' ) ) . ')' : '';
+	return '<li><strong>' . esc_html( $c['nombre'] . $hasta ) . ':</strong> ' . esc_html( implode( ' o ', $packs ) )
+		. ' en lentes naturales y de fantasía (no incluye los lentes con medida). El descuento se aplica solo en el carrito. Más detalles en <a href="/promociones/">promociones</a>.</li>';
 } );
 
 add_action( 'wp_head', function () {
