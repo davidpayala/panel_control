@@ -33,7 +33,7 @@ if tp.ESTANDAR not in existentes:
     tp.guardar(tp.ESTANDAR, "✨ Estándar", {
         "promo": {**promos.DEFECTO, "precio_base": vivo["promo"]["precio_base"], "packs": vivo["promo"]["packs"],
                   "regalo": vivo["promo"]["regalo"], "envio": vivo["promo"]["envio"]},
-        "videos": {"plantillas": ["estandar"], "musica_estilo": "estandar",
+        "videos": {"plantillas": ["variable"], "musica_estilo": "estandar",
                    "texto_estado": "✨ Dale brillo a tu mirada. Escríbenos y elige tus lentes 👀💫"},
         "pagina": {"titulo": "Promociones en lentes de contacto de color",
                    "extracto": "Lentes de contacto de color naturales y de fantasía desde {base}, con envío gratis a todo el Perú y "

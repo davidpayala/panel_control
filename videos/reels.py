@@ -20,8 +20,19 @@ DEFECTO_REELS = {
     'reels_hora_naturales': '11:00',
     'reels_hora_fantasia': '19:00',
     'reels_destinos': ['facebook:lentes', 'instagram:lentes'],
-    # El texto sale de tiktok_texto_naturales / tiktok_texto_fantasia (los mismos del panel de TikTok).
+    # El texto sale de tiktok_texto_naturales / tiktok_texto_fantasia (los mismos del panel de TikTok) + CONTACTO.
 }
+
+
+# El video y el texto de TikTok ya no llevan WhatsApp ni la web; en Facebook/Instagram sí se puede poner, y va en el texto.
+CONTACTO = '🛒 Encuéntralos por su número en kmlentes.pe/videos\n📲 Pídelos por WhatsApp: 936 041 531'
+
+
+def texto_reel(cfg, caso):
+    from videos.tiktok import texto_sugerido
+    lineas = texto_sugerido(cfg, caso).split('\n')
+    i = next((k for k, l in enumerate(lineas) if l.lstrip().startswith('#')), len(lineas))   # antes de los hashtags
+    return '\n'.join(lineas[:i] + [CONTACTO] + lineas[i:])
 
 
 def config(conn):
@@ -93,7 +104,7 @@ def publicar_pendientes(engine, log=print, avisar=None, max_intentos=3):
     hechos = 0
     for f in filas:
         red, cuenta = f.destino.split(':', 1)
-        texto = cfg.get('tiktok_texto_naturales' if f.caso == 'tiktok_naturales' else 'tiktok_texto_fantasia', '')
+        texto = texto_reel(cfg, f.caso)
         try:
             c = mp._cuenta(cuenta)
             pid = (mp.publicar_reel_facebook(c, f.archivo, texto) if red == 'facebook'

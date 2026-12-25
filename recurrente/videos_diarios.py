@@ -7,6 +7,7 @@ Casos:
   3. mixto      — 50 % naturales y 50 % fantasía aleatorios con stock en tienda, intercalados.
   4. tiktok_naturales — 10 naturales con stock en tienda y/o proveedor (borrador TikTok de la mañana).
   5. tiktok_fantasia  — 10 de fantasía con stock en tienda y/o proveedor (borrador TikTok de la tarde).
+  Los estados (1-3) también usan la plantilla «Variable» (diseños distintos cada día) fuera de los eventos.
   Los casos 4 y 5 también salen como Reels de Facebook/Instagram (videos/reels.py).
 
 Solo variantes sin medida (la foto es la misma) y con precio ≤ precio base de la promo, para que el
@@ -48,7 +49,7 @@ from videos import reels as reels_mod  # noqa: E402
 CLAVE = 'videos_auto'
 DEFECTO = {
     'activo': True,
-    'plantillas': ['estandar'],       # activas; cada video usa una al azar entre las vigentes
+    'plantillas': ['variable'],       # activas; cada video usa una al azar entre las vigentes
     'formato': 'vertical',
     'segundos_foto': 2.0,
     'fotos_naturales': 10,
@@ -59,6 +60,8 @@ DEFECTO = {
     'conservar_dias': 14,
     'precio_max_sin_promo': 60,
     'musica_estilo': 'estandar',      # 'navidad' = villancicos (lo cambia la plantilla de temporada)
+    # Su foto trae el logo de WhatsApp: no van a TikTok (lo penaliza). Quitar de la lista si se cambia la foto.
+    'tiktok_excluir_skus': ['FL209', 'FL212', 'FL029A'],
     'plantilla_tiktok': 'variable',   # TikTok/Reels: combina formatos al azar para medir cuál rinde más
 }
 SALIDA = os.path.expanduser('~/videos_auto')
@@ -193,7 +196,8 @@ def elegir(caso, cands, cfg, rnd, usados, grupos_usados):
             'Tenemos cientos de modelos naturales'
     if caso in ('4', '5'):  # TikTok: 10 naturales o 10 de fantasía, con stock en tienda y/o proveedor
         nat_tt = caso == '4'
-        lista = [c for c in (nat if nat_tt else fan) if c['st_int'] > 0 or c['st_ext'] > 0]
+        fuera = set(cfg.get('tiktok_excluir_skus') or [])
+        lista = [c for c in (nat if nat_tt else fan) if (c['st_int'] > 0 or c['st_ext'] > 0) and c['sku'] not in fuera]
         el = con_imagen(lista, int(cfg.get('fotos_tiktok', 10)), rnd, usados)
         enc = 'Lentes naturales' if nat_tt else 'Lentes de fantasía'
         return [dict(a_producto(c, enc), imagen=c['imagen']) for c in el], None, \
@@ -231,12 +235,17 @@ def elegir(caso, cands, cfg, rnd, usados, grupos_usados):
     return [], None, ''
 
 
-def usos_variantes(conn, dias=30):
-    """{dimension: {valor: veces}} de las variantes generadas en los últimos días (para repartir parejo)."""
+def usos_variantes(conn, caso, dias=30):
+    """{dimension: {valor: veces}} de las variantes de los últimos días (para repartir parejo).
+    Estados y TikTok se cuentan por separado."""
+    es_estado = caso in CASOS_ESTADOS
     usos = defaultdict(lambda: defaultdict(int))
-    for (v,) in conn.execute(text("SELECT variante FROM videos_generados WHERE variante IS NOT NULL AND fecha >= CURRENT_DATE - :d"),
-                             {'d': dias}):
+    for (v,) in conn.execute(text("""SELECT variante FROM videos_generados WHERE variante IS NOT NULL
+            AND fecha >= CURRENT_DATE - :d AND (caso = ANY(:cs)) = :e"""),
+                             {'d': dias, 'cs': list(CASOS_ESTADOS), 'e': es_estado}):
         for dim, val in (v or {}).items():
+            if dim == 'cierre' and val == 'whatsapp' and not es_estado:
+                val = 'escribenos'          # así se llamaba el cierre de TikTok hasta el 25-dic-2026
             usos[dim][val] += 1
     return usos
 
@@ -317,12 +326,11 @@ def main():
             extra = {}
             if caso in ('4', '5') and cfg.get('plantilla_tiktok') in PLANTILLAS:
                 clave_pl = cfg['plantilla_tiktok']
-                pl = PLANTILLAS[clave_pl]
-                if hasattr(pl, 'elegir_variante'):
-                    with engine.connect() as conn:
-                        extra = {'variante': pl.elegir_variante(rnd, usos_variantes(conn), hoy, promo),
-                                 'caso': nombre, 'rnd': rnd}
             plantilla = PLANTILLAS[clave_pl]
+            if hasattr(plantilla, 'elegir_variante'):
+                with engine.connect() as conn:
+                    extra = {'variante': plantilla.elegir_variante(rnd, usos_variantes(conn, nombre), hoy, promo, nombre),
+                             'caso': nombre, 'rnd': rnd}
             prods, grupo, texto_modelos = elegir(caso, cands, cfg, rnd, usados, grupos_usados)
             if len(prods) < 2:
                 raise RuntimeError('no hay suficientes lentes con stock y foto')
@@ -342,7 +350,7 @@ def main():
                 log(f'⚠️ caso {caso}: falló la variante ({e}); se reintenta con otra')
                 alertar_panel(f'caso {caso}: falló la variante {json.dumps(extra["variante"], ensure_ascii=False)}: {e}')
                 with engine.connect() as conn:
-                    extra['variante'] = plantilla.elegir_variante(rnd, usos_variantes(conn), hoy, promo)
+                    extra['variante'] = plantilla.elegir_variante(rnd, usos_variantes(conn, nombre), hoy, promo, nombre)
                 res = plantilla.generar(prods, salida, **kw, **extra)
             dur = res['duracion']
             skus = [p['sku'] for p in prods]

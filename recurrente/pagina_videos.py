@@ -1,7 +1,7 @@
 """🎬 Página kmlentes.pe/videos: los lentes de los videos de TikTok (y Reels) con su número.
 
 Cada video automático de TikTok muestra un número (#1…#10) en cada lente (videos/plantillas/variable.py) y
-en el cierre «kmlentes.pe/videos». Esta página lista los videos de los últimos DIAS días, del más nuevo al
+el texto de los Reels de FB/IG enlaza aquí (en TikTok no, desde el 25-dic-2026). Esta página lista los videos de los últimos DIAS días, del más nuevo al
 más viejo, con cada lente numerado igual que en el video: foto, nombre, precio y botón a su ficha en la web
 (o a WhatsApp si el lente no está publicado). Si el video ya está en TikTok, enlaza al video.
 

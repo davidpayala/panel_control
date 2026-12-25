@@ -1,5 +1,10 @@
 """🎲 Plantilla «Variable» — cada video combina un valor de cada dimensión (para medir qué funciona en TikTok).
 
+La usan TikTok/Reels y, desde el 26-dic-2026, también los estados de WhatsApp (CASOS_ESTADO), con diferencias:
+  - TikTok: NUNCA WhatsApp, teléfono ni página web en el video (TikTok penaliza mandar a otra plataforma); solo «Escríbenos».
+  - Estados: siempre nombre y precio de cada lente, packs si hay promo, y cierre con el WhatsApp. Sin «comenta»
+    (en un estado se responde). «Top N» permitido por el usuario desde el 25-dic-2026.
+
 Dimensiones (DIMENSIONES): gancho de apertura, transición, fondo, precio, estilo de foto, texto,
 ritmo y cierre. La combinación elegida se guarda en videos_generados.variante y el análisis de
 TikTok (recurrente/tiktok_metricas.py) promedia las vistas por cada valor.
@@ -18,8 +23,8 @@ from videos import musica as musica_mod
 from videos.motor import FORMATOS, Nieve, ajustar_fuente, ease, mont, pastilla, renderizar, script, texto_c
 
 NOMBRE = 'Variable'
-DESCRIPCION = ('Combina al azar gancho, transición, fondo, precio, estilo de foto, texto, ritmo y cierre; '
-               'guarda la combinación para medir qué rinde más en TikTok.')
+DESCRIPCION = ('Diseños variados: cada video combina otro gancho, transición, fondo, precio, estilo de foto, texto, ritmo y '
+               'cierre, sin repetir hasta usar todos. En TikTok además sirve para medir qué rinde más.')
 
 DIMENSIONES = {
     'gancho': ['ninguno', 'cual_te_quedas', 'pov', 'elige', 'top', 'cuenta_regresiva', 'pregunta'],
@@ -29,7 +34,15 @@ DIMENSIONES = {
     'foto': ['cuadrada', 'circulo', 'completa', 'polaroid', 'dupla'],
     'texto': ['nombre_color', 'solo_color', 'numerado', 'sin_texto'],
     'ritmo': ['rapido', 'medio', 'lento'],
-    'cierre': ['whatsapp', 'comenta', 'packs'],
+    'cierre': ['escribenos', 'comenta', 'packs'],
+}
+CASOS_ESTADO = ('naturales', 'grupo', 'mixto')
+# Valores permitidos en los estados de WhatsApp (las dimensiones que no están aquí usan todos los de DIMENSIONES)
+DIMENSIONES_ESTADO = {
+    'precio': ['cada_foto', 'etiqueta'],
+    'texto': ['nombre_color', 'numerado'],
+    'ritmo': ['medio', 'lento'],
+    'cierre': ['whatsapp', 'responde'],
 }
 ETIQUETAS = {
     'gancho': {'ninguno': 'sin gancho', 'cual_te_quedas': '¿Cuál te quedas?', 'pov': 'POV', 'elige': 'Elige tu favorito',
@@ -56,6 +69,12 @@ def vigente(hoy=None):
     return True
 
 
+def es_navidad(hoy=None):
+    """Fondo rojo y nieve solo del 15-nov al 25-dic."""
+    hoy = hoy or datetime.date.today()
+    return (11, 15) <= (hoy.month, hoy.day) <= (12, 25)
+
+
 def promo_vigente(promo, hoy=None):
     if not promo or not promo.get('activo'):
         return False
@@ -69,16 +88,17 @@ def soles(x):
 
 
 # ---------------------------------------------------------------- elección de la combinación
-def elegir_variante(rnd, usos=None, hoy=None, promo=None):
+def elegir_variante(rnd, usos=None, hoy=None, promo=None, caso=None):
     """usos: {dimension: {valor: veces}} de los últimos días. Elige entre los menos usados."""
+    estado = caso in CASOS_ESTADO
     hoy = hoy or datetime.date.today()
     usos = usos or {}
     v = {}
     for dim, valores in DIMENSIONES.items():
-        ops = list(valores)
-        if dim == 'fondo' and not ((11, 15) <= (hoy.month, hoy.day) <= (12, 25)):
+        ops = list(DIMENSIONES_ESTADO.get(dim, valores) if estado else valores)
+        if dim == 'fondo' and not es_navidad(hoy):
             ops.remove('navidad')
-        if dim == 'cierre' and not promo_vigente(promo, hoy):
+        if dim == 'cierre' and 'packs' in ops and not promo_vigente(promo, hoy):
             ops.remove('packs')
         m = min(usos.get(dim, {}).get(o, 0) for o in ops)
         v[dim] = rnd.choice([o for o in ops if usos.get(dim, {}).get(o, 0) == m])
@@ -91,6 +111,8 @@ def elegir_variante(rnd, usos=None, hoy=None, promo=None):
         v['ritmo'] = 'lento'                  # pedido del usuario (3-dic-2026)
     if v['foto'] == 'completa' and v['fondo'] == 'foto_desenfocada':
         v['fondo'] = rnd.choice(['negro', 'neon', 'bokeh'])
+    if estado and v['foto'] == 'completa' and v['texto'] == 'numerado':
+        v['precio'] = 'etiqueta'              # número, nombre y precio no entran juntos en la banda de abajo
     return v
 
 
@@ -149,11 +171,14 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
     """productos: [{imagen, nombre, color, precio, encabezado}]. variante: dict de DIMENSIONES (None = al azar).
     Devuelve {'duracion', 'musica', 'variante'}."""
     rnd = rnd or random.Random()
-    v = dict(variante or elegir_variante(rnd, promo=promo))
+    v = dict(variante or elegir_variante(rnd, promo=promo, caso=caso))
+    estado = caso in CASOS_ESTADO
     W, H = FORMATOS[formato]
     S = W / 1080
-    fantasia = (caso or '').endswith('fantasia') or any('fantas' in (p.get('encabezado') or '').lower() for p in productos)
-    linea = 'de fantasía' if fantasia else 'naturales'
+    con_fantasia = [('fantas' in (p.get('encabezado') or '').lower()) for p in productos]
+    mixto = any(con_fantasia) and not all(con_fantasia)
+    fantasia = not mixto and ((caso or '').endswith('fantasia') or any(con_fantasia))
+    linea = 'ideales' if mixto else ('de fantasía' if fantasia else 'naturales')
     c1, c2, ACC, TXT, TXT2, claro = PALETAS[v['fondo']]
     sombra_txt = not claro
     seg = SEG_FOTO[v['ritmo']]           # el ritmo es parte de lo que se mide (se ignora segundos_foto)
@@ -166,9 +191,7 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
 
     # escenas de producto: una por foto, o de a dos en 'dupla'
     grupos = [productos[i:i + 2] for i in range(0, len(productos), 2)] if v['foto'] == 'dupla' else [[p] for p in productos]
-    if v['foto'] == 'dupla' and len(grupos[-1]) == 1 and len(grupos) > 1:
-        grupos[-2].append(grupos[-1].pop())
-        grupos.pop()
+    # con cantidad impar, el último va solo en su escena
     n_esc = len(grupos)
     n_total = len(productos)
 
@@ -179,7 +202,7 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
         escenas.append(('precio', T_PRECIO, None))
     for k, g in enumerate(grupos):
         escenas.append(('producto', seg * (1.5 if len(g) == 2 else 1), k))
-    if v['cierre'] == 'packs' and promo_vigente(promo):
+    if (v['cierre'] == 'packs' or estado) and promo_vigente(promo):
         escenas.append(('packs', T_PACKS, None))
     escenas.append(('cierre', T_CIERRE, None))
     inicios, t = [], 0.0
@@ -190,10 +213,10 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
 
     # ---------- fondo base y partículas
     base_fondo = None if v['fondo'] == 'foto_desenfocada' else _degradado(W, H, c1, c2).convert('RGBA')
-    if v['fondo'] in ('navidad', 'hielo'):
+    if v['fondo'] in ('navidad', 'hielo') and es_navidad():
         part = Nieve(W, H, n=70)
-    elif v['fondo'] in ('rosa', 'negro', 'neon'):
-        part = Particulas(W, H, 'brillos', ACC if v['fondo'] != 'rosa' else (255, 255, 255))
+    elif v['fondo'] in ('rosa', 'negro', 'neon', 'hielo', 'navidad'):
+        part = Particulas(W, H, 'brillos', ACC if v['fondo'] not in ('rosa', 'hielo') else (255, 255, 255))
     elif v['fondo'] == 'bokeh':
         part = Particulas(W, H, 'bokeh', ACC)
     else:
@@ -265,21 +288,25 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
         """Número del lente (#n) en la esquina de la foto: el mismo que muestra la página kmlentes.pe/videos."""
         pastilla(dd, cx, cy, f'#{numero(i)}', mont(54 * S, 'Black'), ACC, (255, 255, 255) if sum(ACC) < 500 else (20, 20, 20), 30, 8, S)
 
+    def nombre_y_color(p):
+        return ' · '.join(x for x in (p.get('nombre'), p.get('color')) if x)
+
     def textos_producto(dd, p, i, y):
         """Textos bajo la foto según la dimensión 'texto' y 'precio'."""
         if v['texto'] == 'numerado':
             pastilla(dd, W / 2, y, f'#{numero(i)}', mont(70 * S, 'Black'), ACC, (255, 255, 255) if sum(ACC) < 500 else (20, 20, 20), 50, 10, S)
             y += 120 * S
-            if p.get('color'):
-                texto_c(dd, W, y, p['color'], ajustar_fuente(dd, p['color'], lambda s: mont(s, 'Bold'), int(52 * S), W * .86),
+            detalle = nombre_y_color(p) if estado else p.get('color')
+            if detalle:
+                texto_c(dd, W, y, detalle, ajustar_fuente(dd, detalle, lambda s: mont(s, 'Bold'), int(52 * S), W * .86),
                         fill=TXT, sombra=sombra_txt)
                 y += 90 * S
-        elif v['texto'] == 'nombre_color' and v['foto'] != 'polaroid':
+        elif v['texto'] == 'nombre_color' and (v['foto'] != 'polaroid' or estado):
             nombre = p.get('nombre') or ''
             texto_c(dd, W, y, nombre, ajustar_fuente(dd, nombre, lambda s: mont(s, 'ExtraBold'), int(56 * S), W * .86),
                     fill=TXT, sombra=sombra_txt)
             y += 74 * S
-            if p.get('color'):
+            if p.get('color') and v['foto'] != 'polaroid':     # la polaroid ya lleva el color escrito
                 texto_c(dd, W, y, p['color'], ajustar_fuente(dd, p['color'], lambda s: mont(s, 'Medium'), int(46 * S), W * .86),
                         fill=TXT2, sombra=sombra_txt)
                 y += 90 * S
@@ -314,9 +341,10 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
                 i = productos.index(p)
                 lab = f'#{numero(i)}'          # siempre el número: con él se busca el lente en kmlentes.pe/videos
                 pastilla(dd, x + 80 * S, y + capa.height - 70 * S, lab, mont(54 * S, 'Black'), ACC, (255, 255, 255) if sum(ACC) < 500 else (20, 20, 20), 30, 8, S)
-                if v['texto'] in ('nombre_color', 'solo_color') and p.get('color') and v['foto'] != 'polaroid':
-                    texto_c(dd, W, y + capa.height + 46 * S, p['color'],
-                            ajustar_fuente(dd, p['color'], lambda s: mont(s, 'Bold'), int(44 * S), W * .8), fill=TXT, sombra=sombra_txt)
+                detalle = nombre_y_color(p) if estado else p.get('color')
+                if (estado or v['texto'] in ('nombre_color', 'solo_color')) and detalle and v['foto'] != 'polaroid':
+                    texto_c(dd, W, y + capa.height + 46 * S, detalle,
+                            ajustar_fuente(dd, detalle, lambda s: mont(s, 'Bold'), int(44 * S), W * .8), fill=TXT, sombra=sombra_txt)
                 if v['precio'] in ('cada_foto', 'etiqueta'):
                     etiqueta(img, x + capa.width - 60 * S, y + 60 * S, soles(p['precio']))
             dd = ImageDraw.Draw(img)
@@ -370,6 +398,8 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
             l1, l2 = f'Top {n_total}', f'lentes {linea}'
         elif g == 'cuenta_regresiva':
             l1, l2 = f'Del {n_total} al 1', '¿cuál gana?'
+        elif mixto:
+            l1, l2 = '¿Naturales', 'o de fantasía?'
         else:
             l1, l2 = ('¿Te atreves', 'a usarlos?') if fantasia else ('¿Lentes que sí', 'parecen naturales?')
         f1 = ajustar_fuente(dd, l1, lambda s: mont(s, 'Black'), int(150 * S), W * .86)
@@ -406,13 +436,16 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
         fondo, img = fondo_de(productos[:1]), lienzo()
         dd = ImageDraw.Draw(img)
         texto_c(dd, W, H * .18, 'Arma tu pack', script(120 * S), fill=ACC, sombra=sombra_txt)
+        if estado and texto_modelos:
+            texto_c(dd, W, H * .18 + 120 * S, texto_modelos,
+                    ajustar_fuente(dd, texto_modelos, lambda s: mont(s, 'ExtraBold'), int(44 * S), W * .86), fill=TXT, sombra=sombra_txt)
         filas = [('1 par', soles(promo.get('precio_base', 55)))] + [(f"{pk['n']} pares", soles(pk['precio'])) for pk in promo.get('packs', [])]
         alto, y = 210 * S, H * .30
         for k, (a, pr) in enumerate(filas):
             yy = y + k * (alto + 36 * S)
             dd.rounded_rectangle([W * .12, yy, W * .88, yy + alto], radius=int(34 * S), fill=(255, 255, 255), outline=ACC, width=5)
             dd.text((W * .12 + 56 * S, yy + alto / 2), a, font=mont(62 * S, 'ExtraBold'), fill=(40, 30, 30), anchor='lm')
-            dd.text((W * .88 - 56 * S, yy + alto / 2), pr, font=mont(92 * S, 'Black'), fill=ACC if sum(ACC) < 600 else (180, 20, 40), anchor='rm')
+            dd.text((W * .88 - 56 * S, yy + alto / 2), pr, font=mont(92 * S, 'Black'), fill=ACC if sum(ACC) < 480 else (40, 30, 30), anchor='rm')
         nota(dd)
         return fondo, img
 
@@ -426,6 +459,11 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
             texto_c(dd, W, y + 300 * S, f'#1 al #{n_total}' if v['texto'] == 'numerado' else 'y te lo enviamos',
                     mont(54 * S, 'Bold'), fill=TXT2, sombra=sombra_txt)
             y += 470 * S
+        elif v['cierre'] == 'responde':
+            texto_c(dd, W, y, 'Responde con', mont(100 * S, 'Black'), fill=TXT, sombra=sombra_txt)
+            texto_c(dd, W, y + 130 * S, 'tu favorito', script(140 * S), fill=ACC, sombra=sombra_txt)
+            texto_c(dd, W, y + 270 * S, 'y te lo enviamos', mont(54 * S, 'Bold'), fill=TXT2, sombra=sombra_txt)
+            y += 420 * S
         else:
             texto_c(dd, W, y, 'KM Lentes', script(140 * S), fill=ACC, sombra=sombra_txt)
             y += 200 * S
@@ -434,12 +472,18 @@ def generar(productos, salida, formato='vertical', segundos_foto=None, texto_mod
             texto_c(dd, W, y, texto_precio, f, fill=TXT, sombra=sombra_txt)
             y += 150 * S
         texto_c(dd, W, y, 'Envío gratis a todo el Perú*', mont(48 * S, 'Bold'), fill=TXT, sombra=sombra_txt)
-        y += 150 * S
-        pastilla(dd, W / 2, y, 'Pide por WhatsApp', mont(50 * S, 'ExtraBold'), (37, 211, 102), (255, 255, 255), S=S)
-        texto_c(dd, W, y + 120 * S, '936 041 531', mont(78 * S, 'Black'), fill=TXT, sombra=sombra_txt)
-        texto_c(dd, W, y + 205 * S, 'kmlentes.pe/videos', mont(46 * S, 'SemiBold'), fill=ACC, sombra=sombra_txt)
-        texto_c(dd, W, y + 265 * S, 'Busca el número de tu lente · link en el perfil', mont(32 * S, 'Medium'), fill=TXT2,
-                sombra=sombra_txt)
+        if estado:
+            texto_c(dd, W, y + 80 * S, 'Contraentrega: pagas al recibir*', mont(48 * S, 'Bold'), fill=TXT, sombra=sombra_txt)
+            y += 230 * S
+            pastilla(dd, W / 2, y, 'Pide por WhatsApp', mont(50 * S, 'ExtraBold'), (37, 211, 102), (255, 255, 255), S=S)
+            texto_c(dd, W, y + 120 * S, '936 041 531', mont(78 * S, 'Black'), fill=TXT, sombra=sombra_txt)
+            texto_c(dd, W, y + 205 * S, 'kmlentes.pe', mont(46 * S, 'SemiBold'), fill=ACC, sombra=sombra_txt)
+        else:
+            # TikTok/Reels: sin WhatsApp, teléfono ni web (pedido del usuario, 25-dic-2026: TikTok lo penaliza)
+            y += 170 * S
+            pastilla(dd, W / 2, y, 'Escríbenos y pide el tuyo', mont(54 * S, 'ExtraBold'), ACC,
+                     (255, 255, 255) if sum(ACC) < 500 else (20, 20, 20), S=S)
+            texto_c(dd, W, y + 130 * S, 'Dinos el número de tu lente', mont(42 * S, 'Medium'), fill=TXT2, sombra=sombra_txt)
         nota(dd)
         return fondo, img
 

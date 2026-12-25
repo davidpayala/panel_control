@@ -152,7 +152,11 @@ def render_tab_tiktok():
         tel = c3.text_input("WhatsApp que recibe el aviso", cfg.get('tiktok_aviso_tel', ''))
         txt_nat = st.text_area("Texto sugerido — naturales", cfg['tiktok_texto_naturales'], height=110)
         txt_fan = st.text_area("Texto sugerido — fantasía", cfg['tiktok_texto_fantasia'], height=110)
-        if st.form_submit_button("💾 Guardar TikTok", type="primary"):
+        st.caption("Sin WhatsApp, teléfonos ni enlaces (TikTok lo penaliza): usa «escríbenos». En Facebook/Instagram se agregan solos la web y el WhatsApp.")
+        guardar = st.form_submit_button("💾 Guardar TikTok", type="primary")
+        if guardar and (tk.pide_otra_plataforma(txt_nat) or tk.pide_otra_plataforma(txt_fan)):
+            st.error(tk.AVISO_PROHIBIDO)
+        elif guardar:
             _guardar({'tiktok_activo': activo, 'tiktok_hora_naturales': h_nat.strftime('%H:%M'),
                       'tiktok_hora_fantasia': h_fan.strftime('%H:%M'), 'tiktok_aviso_tel': tel.strip(),
                       'tiktok_texto_naturales': txt_nat.strip(), 'tiktok_texto_fantasia': txt_fan.strip()})

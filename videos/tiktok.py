@@ -13,6 +13,7 @@ Tokens: ~/tiktok/tokens.json (access 24 h, se renueva solo con el refresh de 365
 import datetime
 import json
 import os
+import re
 import secrets
 import time
 import urllib.parse
@@ -35,16 +36,16 @@ DEFECTO_TIKTOK = {
     'tiktok_hora_naturales': '09:00',
     'tiktok_hora_fantasia': '16:00',
     'tiktok_aviso_tel': '',           # se configura en el panel (no va en el código)
-    # Palabras que la gente busca dentro de TikTok (pupilentes, lentes de contacto de color, Lima/Perú) y la página
-    # kmlentes.pe/videos, donde cada lente aparece con el mismo número (#n) que lleva en el video (21-dic-2026).
+    # Palabras que la gente busca dentro de TikTok (pupilentes, lentes de contacto de color, Lima/Perú). Sin
+    # WhatsApp, teléfono ni enlaces a la web (25-dic-2026); el cliente pide por el número (#n) que lleva cada lente.
     'tiktok_texto_naturales': ('✨ Lentes de contacto de color naturales (pupilentes) que sí parecen tus ojos 👀 '
                                '¿Cuál te queda mejor? Comenta su número 👇\n'
-                               '🛒 Encuéntralos por su número en kmlentes.pe/videos (link en el perfil) o pídelos por WhatsApp 📲 '
+                               '💬 Escríbenos y pide el tuyo por su número. '
                                'Envío gratis* a todo el Perú 🇵🇪 (*según cobertura)\n'
                                '#lentesdecontacto #pupilentes #lentesdecolor #lentesnaturales #kmlentes #lima #peru #maquillaje #ojos'),
-    'tiktok_texto_fantasia': ('🔥 Lentes de contacto de fantasía (pupilentes) para cosplay, fiestas de fin de año y looks únicos 😈 '
+    'tiktok_texto_fantasia': ('🔥 Lentes de contacto de fantasía (pupilentes) para cosplay, fiestas y looks únicos 😈 '
                               '¿Cuál te atreves a usar? Comenta su número 👇\n'
-                              '🛒 Encuéntralos por su número en kmlentes.pe/videos (link en el perfil) o pídelos por WhatsApp 📲 '
+                              '💬 Escríbenos y pide el tuyo por su número. '
                               'Envío gratis* a todo el Perú 🇵🇪 (*según cobertura)\n'
                               '#lentesdecontacto #pupilentes #lentesdefantasia #cosplay #anime #kmlentes #lima #peru #makeup'),
 }
@@ -247,8 +248,21 @@ def planificar(conn, fecha, videos, cfg=None):
     return plan
 
 
+# TikTok penaliza pedir que la gente se vaya a otra plataforma: nada de WhatsApp, teléfonos ni la web (25-dic-2026).
+_PROHIBIDO = re.compile(r'kmlentes\.pe|https?://|link en (?:el|mi|nuestro) perfil|whats?\s*app|wh?ats+ap+|\bw(?:sp|pp|asap|sap)\b|wa\.me|(?<!\d)9\d{2}[\s.-]?\d{3}[\s.-]?\d{3}(?!\d)', re.I)
+AVISO_PROHIBIDO = ('El texto de TikTok no puede mencionar WhatsApp ni llevar un teléfono o la página web (TikTok lo penaliza). '
+                   'Usa «escríbenos» o similar.')
+
+
+def pide_otra_plataforma(texto_post):
+    """True si el texto menciona WhatsApp o lleva un celular o un enlace."""
+    return bool(_PROHIBIDO.search(texto_post or ''))
+
+
 def texto_sugerido(cfg, caso):
-    return cfg.get('tiktok_texto_naturales' if caso == 'tiktok_naturales' else 'tiktok_texto_fantasia', '')
+    clave = 'tiktok_texto_naturales' if caso == 'tiktok_naturales' else 'tiktok_texto_fantasia'
+    t = cfg.get(clave, '')
+    return DEFECTO_TIKTOK[clave] if pide_otra_plataforma(t) else t
 
 
 GRUPO_AVISOS = '120363432968698149@g.us'   # grupo WhatsApp «Redes sociales» (TikTok + FB/IG, 17-dic-2026); el teléfono del panel queda de respaldo

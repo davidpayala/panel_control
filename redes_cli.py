@@ -83,6 +83,8 @@ def texto(a):
 
 
 def cambiar_texto(a):
+    if tk.pide_otra_plataforma(a.texto):
+        sys.exit(tk.AVISO_PROHIBIDO)
     clave = "tiktok_texto_naturales" if CASO[a.tipo] == "tiktok_naturales" else "tiktok_texto_fantasia"
     antes = _guardar({clave: a.texto})
     print(f"Texto de {a.tipo} cambiado.\nANTES:\n{antes[clave]}\nAHORA:\n{a.texto}")
