@@ -95,11 +95,15 @@ def render_nueva_venta():
     # ⚙️ CONFIGURACIÓN DE BOTONES DE ACCESO RÁPIDO
     # Agrega, edita o elimina los diccionarios de esta lista para crear botones.
     # - Si tiene stock real en DB: Pon el "sku" exacto (ej. "ACC-SOL-01").
+    #   "precio": None = el precio de venta del catálogo; un número = precio fijo (0.0 sale gratis).
     # - Si es un ítem manual libre: Pon "sku": None y llena "desc_manual".
     # =========================================================================
     ACCESOS_RAPIDOS = [
-        {"label": "🎁 Promo Multimax 60ml", "sku": "7751030000173", "precio": 0.0, "desc_manual": "", "macro": "Lentes"},
-        {"label": "🎁 Promo Multimax 120ml", "sku": "7751030000494", "precio": 0.0, "desc_manual": "", "macro": "Lentes"},
+        {"label": "🧴 FreshLady 60ml", "sku": "EL065-A", "precio": None, "desc_manual": "", "macro": "Lentes"},
+        {"label": "🧴 FreshLady 100ml", "sku": "EL065-B", "precio": None, "desc_manual": "", "macro": "Lentes"},
+        {"label": "🧴 FreshLady 360ml", "sku": "EL065-C", "precio": None, "desc_manual": "", "macro": "Lentes"},
+        {"label": "🧴 Multimax 60ml", "sku": "7751030000173", "precio": None, "desc_manual": "", "macro": "Lentes"},
+        {"label": "🧴 StarLens 120ml", "sku": "7751030000494", "precio": None, "desc_manual": "", "macro": "Lentes"},
         {"label": "Pinza y Aplicador", "sku": None, "precio": 2.0, "desc_manual": "Pinza y aplicador", "macro": "Lentes"},
         # Puedes seguir añadiendo más aquí... {"label": "Botón Nuevo", ...}
     ]
@@ -140,8 +144,10 @@ def render_nueva_venta():
             # Ítem con inventario (busca su info para descontar)
             with engine.connect() as conn:
                 res = pd.read_sql(text("""
-                    SELECT v.sku, p.modelo, p.nombre as color, v.medida, v.stock_interno, v.precio, COALESCE(p.macro_categoria, 'Lentes') as macro_categoria
+                    SELECT v.sku, p.modelo, p.nombre as color, v.medida, v.stock_interno, COALESCE(pv.precio_promo, v.precio) AS precio,
+                           COALESCE(p.macro_categoria, 'Lentes') as macro_categoria
                     FROM Variantes v JOIN Productos p ON v.id_producto = p.id_producto
+                    LEFT JOIN Promo_Vencimiento pv ON pv.sku = v.sku
                     WHERE v.sku = :sku
                 """), conn, params={"sku": btn_conf['sku']})
                 
@@ -170,7 +176,8 @@ def render_nueva_venta():
                         id_ubi = int(df_ubis.iloc[0]['id_ubicacion'])
                         nombre_ubi = df_ubis.iloc[0]['nombre']
                         
-                    agregar_al_carrito(prod['sku'], nombre_full, 1, btn_conf['precio'], True, 999 if es_preventa else prod['stock_interno'], prod['macro_categoria'], None if es_preventa else id_ubi, "" if es_preventa else nombre_ubi)
+                    precio = 0.0 if es_salida else float(prod['precio'] or 0) if btn_conf['precio'] is None else btn_conf['precio']
+                    agregar_al_carrito(prod['sku'], nombre_full, 1, precio, True, 999 if es_preventa else prod['stock_interno'], prod['macro_categoria'], None if es_preventa else id_ubi, "" if es_preventa else nombre_ubi)
                 else:
                     st.error(f"❌ El SKU '{btn_conf['sku']}' configurado en el botón no existe en la base de datos.")
         else:
