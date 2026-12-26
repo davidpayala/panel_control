@@ -73,3 +73,12 @@ add_action( 'rest_api_init', function () {
 		},
 	) );
 } );
+
+// 26-dic-2026: «Acceder con Google» (Site Kit, 105 KB de accounts.google.com + aviso One Tap) solo en Mi cuenta,
+// Finalizar compra y la tienda (/shop/), a pedido del usuario. En wp-login.php sigue igual.
+add_filter( 'googlesitekit_sign-in-with-google_tag_blocked', function ( $bloqueado ) {
+	if ( is_admin() || ! did_action( 'template_redirect' ) || ! function_exists( 'is_account_page' ) ) {
+		return $bloqueado;
+	}
+	return ( is_account_page() || is_checkout() || ( is_shop() && ! is_search() ) ) ? $bloqueado : true;
+} );
