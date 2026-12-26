@@ -69,8 +69,38 @@ class Revisar(Exception):
 # ==========================================
 # Base de datos
 # ==========================================
+_tablas_listas = False
+_COLUMNAS_NECESARIAS = {("direcciones", "shalom_destino"), ("direcciones", "shalom_destino_auto"),
+                        ("shalom_registros", "monto_envio"), ("shalom_registros", "aereo"), ("shalom_registros", "origen"),
+                        ("shalom_agencias", "ter_id")}
+
+
+def _faltan_columnas(conn):
+    hay = conn.execute(text("""
+        SELECT table_name, column_name FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name IN ('direcciones', 'shalom_registros', 'shalom_agencias')
+    """)).fetchall()
+    return _COLUMNAS_NECESARIAS - {tuple(f) for f in hay}
+
+
 def asegurar_tablas():
+    """Crea tablas y columnas solo si faltan. ALTER TABLE bloquea la tabla entera aunque la columna ya exista: repetirlo
+    en cada recarga del panel producía «deadlock detected» cuando dos procesos coincidían.
+    Al agregar una columna nueva abajo, ponerla también en _COLUMNAS_NECESARIAS."""
+    global _tablas_listas
+    if _tablas_listas:
+        return
+    with engine.connect() as conn:
+        faltan = _faltan_columnas(conn)
+    if faltan:
+        _crear_tablas()
+    _tablas_listas = True
+
+
+def _crear_tablas():
     with engine.begin() as conn:
+        # Un solo proceso a la vez; se libera al terminar la transacción
+        conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('shalom_registro.asegurar_tablas'))"))
         conn.execute(text("""
             CREATE TABLE IF NOT EXISTS shalom_registros (
                 id SERIAL PRIMARY KEY,
