@@ -150,6 +150,10 @@ if ( ! function_exists( 'km_tema_estilos' ) ) {
 					'km-cat-accesorios' => '2026/11/km-cat-accesorios-navidad2',
 					'km-cat-fantasia' => '2026/11/km-cat-fantasia-navidad2',
 					'km-cat-naturales' => '2026/11/km-cat-naturales-navidad2',
+					// Tarjetas de la portada desde el 26-dic-2026 (solo foto).
+					'km-tarjeta-naturales' => '2026/11/km-cat-naturales-navidad2',
+					'km-tarjeta-fantasia' => '2026/11/km-cat-fantasia-navidad2',
+					'km-tarjeta-accesorios' => '2026/11/km-cat-accesorios-navidad2',
 					'km-col-azul' => '2026/11/km-col-azul-navidad',
 					'km-col-gris' => '2026/11/km-col-gris-navidad',
 					'km-col-marron' => '2026/11/km-col-marron-navidad',
@@ -228,7 +232,9 @@ add_filter( 'render_block', function ( $html, $block ) {
 	}
 	$mapa = $e[ $t ]['imagenes'];
 	return preg_replace_callback( '#/uploads/\d{4}/\d\d/(km-[a-z0-9-]+?)(-\d+x\d+)?\.webp#', function ( $m ) use ( $mapa ) {
-		return isset( $mapa[ $m[1] ] ) ? '/uploads/' . $mapa[ $m[1] ] . ( $m[2] ?? '' ) . '.webp' : $m[0];
+		// Las km-tarjeta-* tienen otra proporción: sus tamaños (-300x261…) no existen en la versión de temporada.
+		$tam = 0 === strpos( $m[1], 'km-tarjeta-' ) ? '' : ( $m[2] ?? '' );
+		return isset( $mapa[ $m[1] ] ) ? '/uploads/' . $mapa[ $m[1] ] . $tam . '.webp' : $m[0];
 	}, $html );
 }, 10, 2 );
 
