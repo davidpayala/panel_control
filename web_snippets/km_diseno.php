@@ -245,7 +245,15 @@ img[src*="/km-cat-"],img[src*="/km-col-"],img[src*="/km-sub-"],img[src*="/km-mar
 .km-of-faq h2{margin-bottom:16px!important}.km-of-acc .wp-block-button__link{font-size:16px!important}
 .km-of-faq{margin-bottom:64px!important}.km-of-faq details{border:1px solid #e1e8ed;border-radius:10px;padding:14px 18px;margin:0 0 10px!important}.km-of-faq summary{font-weight:600;cursor:pointer}.km-of-faq details p{margin:12px 0 0}
 @media(max-width:781px){.km-of-sec{margin-top:36px!important}.km-of-cols{gap:20px!important}}
-body.page-id-2561 main{margin-top:0!important}
+body:is(.page-id-2561,.page-id-15,.page-id-16) main{margin-top:0!important}
+.km-tarjetas{gap:28px!important}.km-tarjetas--5{gap:20px!important}
+.km-tarjetas .km-sec-img{margin:0}.km-tarjetas .km-sec-img img{border-radius:14px;aspect-ratio:4/3;object-fit:cover}
+.km-tarjetas--5 .km-sec-img img{aspect-ratio:8/7}.km-tarjetas--2 .km-sec-img img{aspect-ratio:16/9}
+.km-tarjetas h3{margin:14px 0 6px!important;font-size:1.15rem!important}.km-tarjetas h3 a{color:inherit;text-decoration:none}.km-tarjetas h3 a:hover{text-decoration:underline}
+.km-tarjetas p{margin:0!important;font-size:15px;line-height:1.5}
+.km-chips .wp-block-buttons{gap:10px!important}.km-of-color{margin-top:40px!important}.km-of-color h3{scroll-margin-top:120px}
+@media(max-width:781px){.km-tarjetas{display:grid!important;grid-template-columns:1fr 1fr;gap:22px 14px!important}.km-tarjetas--2,.km-tarjetas--3{grid-template-columns:1fr}.km-tarjetas--5>:last-child{grid-column:1/-1}.km-tarjetas--5>:last-child .km-sec-img img{aspect-ratio:16/9}.km-tarjetas h3{font-size:1.05rem!important}.km-tarjetas--3 .km-sec-img img{aspect-ratio:16/9}}
+.km-chips .wp-block-button__link{background:#fff!important;color:#0d2b45!important;border:1.5px solid #bfd0da!important;font-size:14px!important;padding:8px 16px!important}.km-chips .wp-block-button__link:hover{background:#e6f4f8!important;border-color:#096385!important}
 .km-sec-img img{width:100%;height:auto;border-radius:18px;display:block}
 .km-sec-ventajas{padding:36px 32px!important;border-radius:18px;background:#f3f7f9!important;margin-top:32px!important}
 .km-sec-ventajas .nfd-p-card-square{background:transparent!important}
@@ -369,15 +377,21 @@ add_filter( 'render_block_core/post-terms', function ( $html, $block ) {
 	return $html;
 }, 10, 2 );
 
-// Página de ofertas (2561): el H1 va en el encabezado azul; se quita el título de la plantilla y su grupo vacío.
+// Ofertas (2561), Naturales (15) y Fantasía (16): el H1 va en el encabezado azul; se quita el título de la plantilla y su grupo vacío.
 add_filter( 'render_block_core/post-title', function ( $html ) {
-	return ( is_page( 2561 ) && false !== strpos( $html, 'hostinger-ai-page-title' ) ) ? '' : $html;
+	return ( is_page( array( 2561, 15, 16 ) ) && false !== strpos( $html, 'hostinger-ai-page-title' ) ) ? '' : $html;
 } );
 add_filter( 'render_block_core/group', function ( $html ) {
-	return ( is_page( 2561 ) && '' === trim( strip_tags( $html, '<img>' ) ) ) ? '' : $html;
+	return ( is_page( array( 2561, 15, 16 ) ) && '' === trim( strip_tags( $html, '<img>' ) ) ) ? '' : $html;
 } );
 add_filter( 'rank_math/frontend/description', function ( $desc ) {
 	return is_page( 2561 )
 		? 'Lentes de contacto en oferta desde S/45: naturales y de fantasía rebajados, y lentes esclerales a mitad de precio. Envío gratis a todo el Perú.'
+		: $desc;
+}, 30 );
+// Tienda (/shop/): la descripción automática era «Productos Archive - KM Lentes».
+add_filter( 'rank_math/frontend/description', function ( $desc ) {
+	return ( function_exists( 'is_shop' ) && is_shop() && ! is_search() )
+		? 'Catálogo de lentes de contacto naturales y de fantasía, y accesorios. Más de 250 modelos con envío gratis de tus lentes a todo el Perú.'
 		: $desc;
 }, 30 );

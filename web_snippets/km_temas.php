@@ -208,6 +208,13 @@ if ( ! function_exists( 'km_tema_estilos' ) ) {
 					. '.wp-block-post-content .wp-block-cover:after{content:"";position:absolute;inset:0;pointer-events:none;z-index:1;background:radial-gradient(circle at 15% 25%,rgba(255,255,255,.45) 0 1.5px,transparent 2.5px) 0 0/140px 140px,repeating-linear-gradient(-45deg,var(--kmn-rojo) 0 10px,#fff 10px 16px,var(--kmn-verde) 16px 26px,#fff 26px 32px) bottom/100% 6px no-repeat}'
 					// Fichas de la portada (esferas): se muestran completas, con su proporción reservada (sin saltos).
 					. '.wp-block-uagb-image img[src*="-navidad2"]{width:100%!important;height:auto!important;aspect-ratio:736/900!important;object-fit:cover!important;object-position:50% 50%!important}'
+					// Fotos de las secciones y tarjetas nuevas (26-dic-2026): nieve abajo, acebo en la esquina y borde dorado, solo CSS.
+					. '.km-sec-img{position:relative;overflow:hidden;border-radius:16px}'
+					. '.km-sec-img:after{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;box-shadow:inset 0 0 0 3px var(--kmn-oro);background:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 200 24%27 preserveAspectRatio=%27none%27%3E%3Cpath fill=%27%23fff%27 d=%27M0 24V13Q14 2 30 10T62 9T96 12T130 7T164 12T200 8V24Z%27/%3E%3C/svg%3E") bottom/100% 24px no-repeat}'
+					. '.km-sec-img:before{content:"";position:absolute;top:8px;right:8px;width:46px;height:34px;z-index:1;pointer-events:none;background:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 46 34%27%3E%3Cg fill=%27%2317603f%27 stroke=%27%23fff%27 stroke-width=%271%27%3E%3Cpath d=%27M23 20Q19 14 14 15Q13 9 8 9Q6 4 1 3Q2 9 5 11Q4 16 9 17Q11 22 16 20Q19 23 23 20Z%27/%3E%3Cpath d=%27M23 20Q27 14 32 15Q33 9 38 9Q40 4 45 3Q44 9 41 11Q42 16 37 17Q35 22 30 20Q27 23 23 20Z%27/%3E%3C/g%3E%3Cg fill=%27%23c8202c%27 stroke=%27%23fff%27%3E%3Ccircle cx=%2719%27 cy=%2723%27 r=%274.5%27/%3E%3Ccircle cx=%2727%27 cy=%2723%27 r=%274.5%27/%3E%3Ccircle cx=%2723%27 cy=%2717%27 r=%274.5%27/%3E%3C/g%3E%3C/svg%3E") center/contain no-repeat}'
+					. '.km-of-sec>h2.wp-block-heading:after{content:"";display:block;width:56px;height:3px;margin-top:10px;border-radius:3px;background:linear-gradient(90deg,var(--kmn-rojo),var(--kmn-oro),var(--kmn-verde))}'
+					. '.km-sec-ventajas{background:var(--km-soft)!important}'
+					. '.km-chips .wp-block-button__link{background:#fff!important;color:#8a141d!important;border-color:var(--kmn-oro)!important}'
 					// Fichas de categoría (core/image y uagb/image): borde dorado suave al pasar el mouse.
 					. '.wp-block-image a img[src*="-navidad"],.wp-block-uagb-image a img[src*="-navidad"]{transition:box-shadow .25s,transform .25s}.wp-block-image a:hover img[src*="-navidad"],.wp-block-uagb-image a:hover img[src*="-navidad"]{box-shadow:0 0 0 3px var(--kmn-oro),0 10px 24px rgba(138,20,29,.18);transform:translateY(-2px)}',
 			),
@@ -231,6 +238,11 @@ add_filter( 'render_block', function ( $html, $block ) {
 		return $html; // desactivado en el panel: fichas normales aunque el tema esté puesto
 	}
 	$mapa = $e[ $t ]['imagenes'];
+	if ( 'uagb/image' !== $tipo ) {
+		// Las km-tarjeta-* solo se cambian en las fichas de la portada (uagb/image); en otras páginas la foto es horizontal
+		// y se adorna con CSS (.km-sec-img).
+		unset( $mapa['km-tarjeta-naturales'], $mapa['km-tarjeta-fantasia'], $mapa['km-tarjeta-accesorios'] );
+	}
 	return preg_replace_callback( '#/uploads/\d{4}/\d\d/(km-[a-z0-9-]+?)(-\d+x\d+)?\.webp#', function ( $m ) use ( $mapa ) {
 		// Las km-tarjeta-* tienen otra proporción: sus tamaños (-300x261…) no existen en la versión de temporada.
 		$tam = 0 === strpos( $m[1], 'km-tarjeta-' ) ? '' : ( $m[2] ?? '' );
