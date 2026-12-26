@@ -22,7 +22,7 @@ TIMEOUT = 60
 
 
 class MetaError(Exception):
-    pass
+    subcodigo = None
 
 
 def configurado():
@@ -46,7 +46,9 @@ def _resp(r):
         raise MetaError(f'HTTP {r.status_code}: {r.text[:200]}')
     if 'error' in d:
         e = d['error']
-        raise MetaError(f"{e.get('message')} (código {e.get('code')}/{e.get('error_subcode', '-')})")
+        err = MetaError(f"{e.get('message')} (código {e.get('code')}/{e.get('error_subcode', '-')})")
+        err.subcodigo = e.get('error_subcode')
+        raise err
     return d
 
 
@@ -62,6 +64,24 @@ def publicar_foto_facebook(cuenta, jpg_bytes, mensaje):
                               timeout=TIMEOUT))
     imagenes = sorted(info.get('images', []), key=lambda i: i.get('width', 0), reverse=True)
     return post_id, (imagenes[0]['source'] if imagenes else None)
+
+
+IG_NO_LISTO = 2207027  # «Media ID is not available»: Instagram aún no tiene lista la imagen o el video
+
+
+def _publicar_contenedor_instagram(cuenta, cid, esperas=(10, 20, 30, 60)):
+    """Publica un contenedor ya procesado. A veces Instagram dice FINISHED y aun así responde 2207027
+    (26-dic-2026, FL090): no se publicó nada, así que se espera y se reintenta. Otros errores no se
+    reintentan, para no arriesgar un post duplicado."""
+    for espera in (*esperas, None):
+        try:
+            return _resp(requests.post(f"{GRAPH}/{cuenta['ig_id']}/media_publish",
+                                       data={'creation_id': cid, 'access_token': cuenta['token']},
+                                       timeout=TIMEOUT))['id']
+        except MetaError as e:
+            if e.subcodigo != IG_NO_LISTO or espera is None:
+                raise
+            time.sleep(espera)
 
 
 def publicar_foto_instagram(cuenta, url_jpg, caption):
@@ -80,9 +100,7 @@ def publicar_foto_instagram(cuenta, url_jpg, caption):
         time.sleep(5)
     else:
         raise MetaError('Instagram tardó demasiado en procesar la imagen')
-    p = _resp(requests.post(f"{GRAPH}/{cuenta['ig_id']}/media_publish",
-                            data={'creation_id': cid, 'access_token': tok}, timeout=TIMEOUT))
-    return p['id']
+    return _publicar_contenedor_instagram(cuenta, cid)
 
 
 def _esperar_video_facebook(cuenta, video_id, max_seg=300):
@@ -143,8 +161,7 @@ def publicar_reel_instagram(cuenta, ruta, caption, max_seg=600):
         if time.time() > fin:
             raise MetaError('Instagram tardó demasiado en procesar el Reel')
         time.sleep(10)
-    return _resp(requests.post(f"{GRAPH}/{cuenta['ig_id']}/media_publish",
-                               data={'creation_id': cid, 'access_token': tok}, timeout=TIMEOUT))['id']
+    return _publicar_contenedor_instagram(cuenta, cid)
 
 
 # ---------------------------------------------------------------- registro de posts (para métricas y comentarios)
