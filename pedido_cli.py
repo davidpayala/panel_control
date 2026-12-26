@@ -7,6 +7,7 @@ Solo LEE: no crea ventas ni escribe a nadie.
     ./pedido_cli.py cliente ID_CLIENTE [--hasta F]            # datos, direcciones registradas, ventas recientes y preventas abiertas
     ./pedido_cli.py buscar TEXTO                   # productos: SKU, modelo, color, medida, precio, stock, promo
     ./pedido_cli.py promo                          # promoción vigente (packs de lentes)
+    ./pedido_cli.py respuestas                     # respuestas clásicas aprobadas de la tienda (envíos, pago, etc.)
     ./pedido_cli.py precio SKU:CANT [SKU:CANT ...] # total con la promoción (packs) para esos productos
     ./pedido_cli.py agencias TEXTO                 # agencias Shalom de destino (ciudad, distrito o dirección)
 """
@@ -120,6 +121,13 @@ def promo(_a):
     print(("VIGENTE: " if promos.vigente(d) else "NO vigente: ") + promos.frase(d))
 
 
+def respuestas(_a):
+    import respuestas as rp
+    v = rp.valores()
+    for f in rp.listar(solo_chat=True):
+        print(f"## {f['categoria']} · {f['titulo']}\n{rp.rellenar(f['texto'], v)}\n")
+
+
 def precio(a):
     import pedido_auto
     items = []
@@ -155,6 +163,7 @@ def main():
     p = sp.add_parser("cliente"); p.add_argument("id_cliente", type=int); p.add_argument("--hasta"); p.set_defaults(f=cliente)
     p = sp.add_parser("buscar"); p.add_argument("texto"); p.set_defaults(f=buscar)
     sp.add_parser("promo").set_defaults(f=promo)
+    sp.add_parser("respuestas").set_defaults(f=respuestas)
     p = sp.add_parser("precio"); p.add_argument("items", nargs="+"); p.set_defaults(f=precio)
     p = sp.add_parser("agencias"); p.add_argument("texto"); p.set_defaults(f=agencias)
     a = ap.parse_args()

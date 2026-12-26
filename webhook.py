@@ -797,7 +797,8 @@ def procesar_evento(evento):
 
                             if texto_limpio == frase_db_limpia:
                                 es_frase_zombie = True
-                                respuesta_auto = row.respuesta_nivel_1
+                                from respuestas import para_automatica
+                                respuesta_auto = para_automatica(row.respuesta_nivel_1)  # {packs}, {hasta}… de la promo vigente
                                 break
 
                         if es_frase_zombie:

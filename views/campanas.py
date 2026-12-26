@@ -938,7 +938,8 @@ def render_tab_zombies(config):
 
     # --- 4. RESPUESTAS AUTOMÁTICAS (FRASES CLAVE) ---
     st.markdown("**📝 Frases Clave y Respuestas Automáticas (Webhooks)**")
-    st.caption("Añade, edita o elimina las frases que catalogarán a un cliente como Zombie. El webhook leerá estas reglas en vivo.")
+    st.caption("Añade, edita o elimina las frases que catalogarán a un cliente como Zombie. El webhook leerá estas reglas en vivo. "
+               "La respuesta rápida acepta {promo}, {packs}, {precio}, {hasta} y {regalo}: se llenan con la promoción vigente.")
     
     with engine.connect() as conn:
         df_resp = pd.read_sql(text("SELECT id, frase_clave, respuesta_nivel_1, respuesta_nivel_2 FROM respuestas_automaticas ORDER BY id"), conn)
@@ -983,14 +984,15 @@ def render_campanas():
         config = conn.execute(text("SELECT * FROM Configuracion_Campanas LIMIT 1")).fetchone()
 
     # 2. RENDERIZADO MODULAR DE PESTAÑAS
-    tab_general, tab_mensajes, tab_estados, tab_fb, tab_zombies, tab_promos, tab_tiktok = st.tabs([
+    tab_general, tab_mensajes, tab_estados, tab_fb, tab_zombies, tab_promos, tab_tiktok, tab_respuestas = st.tabs([
         "📊 1. General", 
         "💬 2. Mensajes", 
         "📱 3. Estados",
         "📘 4. Facebook",
         "🧟 5. Zombies",
         "🎁 6. Promociones",
-        "🎵 7. TikTok"
+        "🎵 7. TikTok",
+        "⚡ 8. Respuestas"
     ])
 
     with tab_general:
@@ -1017,3 +1019,10 @@ def render_campanas():
             render_tab_tiktok()
         except Exception as e:
             st.error(f"🎵 No se pudo cargar TikTok: {e}")
+
+    with tab_respuestas:
+        try:
+            from views.respuestas_view import render_tab_respuestas
+            render_tab_respuestas()
+        except Exception as e:
+            st.error(f"⚡ No se pudieron cargar las respuestas: {e}")

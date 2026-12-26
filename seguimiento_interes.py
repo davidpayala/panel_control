@@ -46,7 +46,7 @@ HORAS = 48
 MAX_POR_CORRIDA = 15
 GRUPO_PEDIDOS = "120363434927950608@g.us"
 LINEA_GRUPO = "principal"
-CONSULTAS = ["chat", "cliente", "buscar", "promo", "precio", "agencias"]
+CONSULTAS = ["chat", "cliente", "buscar", "promo", "precio", "agencias", "respuestas"]
 # Mensajes que NO son conversación (campañas masivas y recap)
 NO_CONVERSACION = r"^(G[0-9]+|Z[0-9]+|RECAP)$"
 
@@ -66,7 +66,7 @@ Perfil del cliente:
 Conversación de los últimos {dias} días (pedido_cli.py chat; «TIENDA(bot)» = mensajes automáticos):
 {chat}
 
-Herramientas (solo consultas): ./pedido_cli.py buscar TEXTO | promo | precio SKU:CANT ... | agencias TEXTO |
+Herramientas (solo consultas): ./pedido_cli.py buscar TEXTO | promo | respuestas | precio SKU:CANT ... | agencias TEXTO |
 chat {id_cliente} --dias N --img {img} (guarda las fotos en {img}; míralas con Read si hace falta saber qué modelo pidió).
 {ayuda}
 
@@ -74,7 +74,8 @@ Cómo hacerlo:
 1. Entiende qué quería (modelo, color, medida/graduación, cantidad, envío) y en qué quedó: ¿quedó una pregunta suya sin
    responder?, ¿le pasamos precio y no contestó?, ¿faltaba un dato (medida, dirección, forma de pago)?
 2. Verifica con las herramientas lo que vayas a afirmar: stock y precio del modelo (buscar), promoción vigente (promo) y el
-   total si son varios pares (precio). No inventes precios, stock, plazos ni promociones. Si un modelo no tiene stock,
+   total si son varios pares (precio). Condiciones de envío y pago: las de «respuestas»
+   (textos aprobados de la tienda; úsalos como fuente, sin copiarlos enteros). No inventes precios, stock, plazos ni promociones. Si un modelo no tiene stock,
    ofrece una alternativa parecida que sí tenga.
 3. Escribe el mensaje:
    - En español peruano, cálido y breve (3 a 6 líneas), con el trato que usa el cliente (tú/usted), 1 o 2 emojis máximo.

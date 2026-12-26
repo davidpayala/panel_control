@@ -1061,6 +1061,11 @@ def render_chat():
                         st.session_state.pop(k_fallo, None)
                         st.rerun()
 
+                from views.respuestas_view import boton_chat
+                boton_chat(chat_actual, telefono_destino, sesion_elegida,
+                           (getattr(info, 'nombre_corto', '') or '') if es_cliente and info else '',
+                           pendiente_pago, _enviar_desde_chat)
+
                 st.chat_input("Escribe un mensaje...", key=f"chatin_{chat_actual}",
                               on_submit=_on_submit_chat,
                               args=(chat_actual, telefono_destino, sesion_elegida))
