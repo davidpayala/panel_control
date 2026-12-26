@@ -73,11 +73,11 @@ MAPA_INICIAL = [
     ("pupilentes (genérico)", r"pupilente", "/", "pupilentes", "confirmado",
      "El usuario eligió la portada (14-dic-2026)."),
     ("miel", r"\bmiel\b|\bhoney\b", "/lentes-naturales/lentes-de-contacto-de-color-miel/", "lentes de contacto color miel", "confirmado", ""),
-    ("verdes", r"verde", "/lentes-naturales/lentes-de-contacto-verdes/", "lentes de contacto verdes", "confirmado", ""),
+    ("verdes", r"verde|\bgreen\b", "/lentes-naturales/lentes-de-contacto-verdes/", "lentes de contacto verdes", "confirmado", ""),
     ("azules", r"azul|celeste", "/lentes-naturales/lentes-de-contacto-azules/", "lentes de contacto azules", "confirmado", ""),
     ("grises", r"\bgris", "/gris/", "lentes de contacto grises", "confirmado", ""),
-    ("marrón", r"marr[oó]n|chocolate|caf[eé]\b", "/marron-chocolate/", "lentes de contacto marrón", "confirmado", ""),
-    ("rosado y morado", r"rosad|morad|violeta|lila", "/rosado-morado/", "lentes de contacto rosados", "confirmado", ""),
+    ("marrón", r"marr[oó]n|chocolate|caf[eé]\b|\bbrown\b", "/marron-chocolate/", "lentes de contacto marrón", "confirmado", ""),
+    ("rosado y morado", r"rosad|morad|violeta|lila", "/lentes-fantasia/", "lentes de contacto rosados", "confirmado", ""),
     ("rojos", r"\broj[oa]s?\b", "/lentes-fantasia/", "lentes de contacto rojos", "confirmado",
      "El usuario eligió Fantasía (14-dic-2026)."),
     ("marca FreshLady", r"fresh ?lady", "/lentes-de-contacto-freshlady/", "lentes de contacto FreshLady", "confirmado",
@@ -86,7 +86,7 @@ MAPA_INICIAL = [
      "Confirmado (14-dic-2026): /marca/meetone/ cede (canonical a esta página, km_seo_marcas.php)."),
     ("naturales", r"natural", "/lentes-naturales/", "lentes de contacto naturales", "confirmado", ""),
     ("KM Lentes (la tienda)", r"\bkm\b", "/", "KM Lentes", "confirmado", "Búsqueda de la marca de la tienda."),
-    ("lentes de contacto (genérico)", r"^(los )?lentes?( de)? contacto( de color| de colores)?$|^lentillas?$|^lentes$",
+    ("lentes de contacto (genérico)", r"^(los )?lentes?( de)? contacto( de color| de colores| colores)?$|^colores (en|de) lentes( de contacto)?$|^lentillas?$|^lentes$",
      "/", "lentes de contacto", "confirmado", ""),
     ("Perú / Lima / comprar", r"per[uú]|lima|comprar|tienda|venta|donde|dónde|delivery",
      "/", "lentes de contacto en Perú", "confirmado", ""),
@@ -157,7 +157,13 @@ def _contiene(texto, termino):
                for w in re.findall(r"\w+", termino) if w not in VACIAS)
 
 
+def _ruta(url):
+    """URL de la tabla → ruta como la da Search Console: sin dominio ni #sección (el usuario las escribe completas)."""
+    return (url or "").replace(SITIO, "").split("#")[0] or ("/" if url else "")
+
+
 def _revisar_pagina(url, termino):
+    url = _ruta(url)
     try:
         h = requests.get(SITIO + url, headers={"User-Agent": UA}, timeout=60).text
     except Exception:
@@ -209,7 +215,7 @@ def analizar(min_tema=MIN_TEMA, min_suelta=MIN_SUELTA):
             "paginas_google": [(p, round(n * 100 / total)) for p, n in d["paginas"].most_common(3)],
         }
         if t["url"]:
-            fila["destino_pct"] = round(d["paginas"].get(t["url"], 0) * 100 / total)
+            fila["destino_pct"] = round(d["paginas"].get(_ruta(t["url"]), 0) * 100 / total)
             fila["pagina"] = _revisar_pagina(t["url"], t["termino"])
         resultado.append(fila)
     def _modelo_por_ficha(q, s):

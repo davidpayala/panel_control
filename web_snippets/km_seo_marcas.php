@@ -125,6 +125,9 @@ if ( ! function_exists( 'km_marca_pagina_principal' ) ) {
 		$paginas = array(
 			'freshlady' => '/lentes-de-contacto-freshlady/',
 			'meetone'   => '/lentes-de-contacto-meetone/',
+			// Marcas que no son naturales: a la portada (pedido #7 del usuario en el grupo SEO, 19-dic-2026).
+			'magister'  => '/',
+			'uyaai'     => '/',
 		);
 		return isset( $paginas[ $slug ] ) ? home_url( $paginas[ $slug ] ) : '';
 	}
