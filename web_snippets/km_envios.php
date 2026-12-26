@@ -197,6 +197,8 @@ add_filter( 'woocommerce_states', function ( $states ) {
 /* El código postal no se usa en Perú y muchos clientes no lo saben: se oculta y deja de ser obligatorio. */
 add_filter( 'woocommerce_get_country_locale', function ( $locale ) {
 	$locale['PE']['postcode'] = array( 'required' => false, 'hidden' => true );
+	// La lista son departamentos, con Lima dividida por zonas (salía «Provincia/Condado»).
+	$locale['PE']['state'] = array_merge( $locale['PE']['state'] ?? array(), array( 'label' => 'Departamento o zona' ) );
 	return $locale;
 }, 20 );
 
