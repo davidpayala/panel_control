@@ -187,7 +187,7 @@ def revisar_html(urls):
             js_iapi = re.search(r'id="wp-script-module-data-@wordpress/interactivity"[^>]*>(.*?)</script>', h, re.S)
             preloads = re.findall(r'<link[^>]+rel=.preload[^>]+as="image"[^>]+href="([^"]+)"', h)
             norm = [U.urlparse(x).path for x in preloads]
-            banner = "/wp-content/uploads/2025/03/lentes-de-contacto.webp"
+            banner = "/wp-content/uploads/2026/12/hero-lentes-de-contacto-colores.webp"
             out[nombre] = {
                 "estado": r.status_code, "respuesta_s": ttfb, "html_kb": round(len(r.content) / 1024),
                 "cache_litespeed": r.headers.get("x-litespeed-cache", ""),

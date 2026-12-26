@@ -227,7 +227,9 @@ img[src*="/km-cat-"],img[src*="/km-col-"],img[src*="/km-sub-"],img[src*="/km-mar
 .km-hero__checks li{display:flex;align-items:center;gap:8px;color:#fff;font-size:14px;font-weight:500}
 .km-hero__checks li:before{content:"✓";display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#2bb3a3;color:#fff;font-size:12px;font-weight:700}
 .km-hero__img img{aspect-ratio:1120/576;border-radius:18px;box-shadow:0 20px 50px rgba(0,0,0,.35);width:100%;height:auto}
+.km-hero__img:not(.km-hero__img--tema) img{aspect-ratio:1290/1032;border-radius:0;box-shadow:none}
 @media(max-width:781px){.km-hero{padding:32px 16px 40px!important}.km-hero__cols{gap:28px!important}.km-hero__botones .wp-block-button{flex:1 1 100%}.km-hero__botones .wp-block-button__link{display:block;text-align:center}}
+@media(max-width:781px){.km-hero__cols{display:grid!important;grid-template-columns:minmax(0,1fr);gap:0!important}.km-hero__cols>.km-hero__texto{display:contents}.km-hero__cols>.wp-block-column:not(.km-hero__texto){order:1;margin:0 0 20px}.km-hero .km-eyebrow{justify-self:start;margin-bottom:14px}.km-hero .km-hero__desc{order:3;font-size:1rem;margin-bottom:18px}.km-hero__botones{order:2;flex-wrap:nowrap!important;gap:10px!important;margin-bottom:22px!important}.km-hero__botones .wp-block-button{flex:1 1 0;min-width:0}.km-hero .km-hero__botones .wp-block-button__link{padding:13px 8px!important;height:100%;display:flex;align-items:center;justify-content:center}.km-hero__checks{order:4}}
 
 /* Tablas de las páginas de políticas */
 .wp-block-post-content table{border-collapse:collapse;width:100%;font-size:15px;border:1px solid var(--km-line);border-radius:10px;overflow:hidden}

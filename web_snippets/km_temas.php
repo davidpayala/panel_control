@@ -8,7 +8,7 @@
 
 // Imagen normal del hero de la portada (la que vuelve cuando no hay tema).
 if ( ! defined( 'KM_HERO_NORMAL' ) ) {
-	define( 'KM_HERO_NORMAL', '/wp-content/uploads/2025/03/lentes-de-contacto.webp' );
+	define( 'KM_HERO_NORMAL', '/wp-content/uploads/2026/12/hero-lentes-de-contacto-colores.webp' );
 }
 
 // Tema activo hoy: 'navidad', … o '' (estilo normal). Vista previa: ?km_tema=navidad (solo administradores).
@@ -72,6 +72,18 @@ if ( ! function_exists( 'km_tema_banner_srcset' ) ) {
 	}
 }
 
+// srcset de la imagen normal del hero (sin temporada).
+if ( ! function_exists( 'km_hero_normal_srcset' ) ) {
+	function km_hero_normal_srcset() {
+		static $rs = null;
+		if ( null === $rs ) {
+			$id = attachment_url_to_postid( home_url( KM_HERO_NORMAL ) );
+			$rs = $id ? (string) wp_get_attachment_image_srcset( $id, 'full' ) : '';
+		}
+		return $rs;
+	}
+}
+
 // Imagen a precargar en la portada (la usa el snippet 'banner optimi').
 if ( ! function_exists( 'km_hero_imagen' ) ) {
 	function km_hero_imagen() {
@@ -82,14 +94,14 @@ if ( ! function_exists( 'km_hero_imagen' ) ) {
 
 // Imagen para compartir la portada (og:image, 1200x630) de cada temporada: ID de la biblioteca de medios.
 // Mientras el tema está activo, Rank Math la pone primero al compartir kmlentes.pe en WhatsApp/Facebook/X;
-// al terminar la promo vuelve sola la imagen normal de la portada.
+// sin temporada (o si no tiene imagen propia) se usa la normal, web_snippets/og/og-kmlentes.jpg.
 if ( ! function_exists( 'km_tema_og_imagen' ) ) {
 	function km_tema_og_imagen() {
 		$imagenes = array(
 			'navidad' => 6576, // og-navidad-kmlentes.jpg (5-dic-2026)
 		);
 		$t = km_tema_activo();
-		return isset( $imagenes[ $t ] ) ? (int) $imagenes[ $t ] : 0;
+		return isset( $imagenes[ $t ] ) ? (int) $imagenes[ $t ] : 6646; // sin temporada: og-kmlentes.jpg
 	}
 }
 foreach ( array( 'facebook', 'twitter' ) as $km_red ) {
@@ -108,7 +120,11 @@ add_filter( 'render_block_core/image', function ( $html, $block ) {
 	}
 	$b = km_tema_banner();
 	if ( ! $b ) {
-		return $html;
+		// Imagen normal: srcset con el ancho real en pantalla, igual que la precarga (si no, se bajarían dos).
+		$rs = km_hero_normal_srcset();
+		return ( $rs && false === strpos( $html, 'srcset=' ) )
+			? str_replace( '<img ', '<img width="1290" height="1032" srcset="' . esc_attr( $rs ) . '" sizes="' . KM_HERO_SIZES . '" ', $html )
+			: $html;
 	}
 	$dim = ( $b['w'] && $b['h'] ) ? ' width="' . $b['w'] . '" height="' . $b['h'] . '" style="aspect-ratio:' . $b['w'] . '/' . $b['h'] . '"' : '';
 	$rs  = km_tema_banner_srcset();
