@@ -35,3 +35,37 @@ add_filter( 'render_block', function ( $html, $block ) {
 		return preg_replace( '/<img\b/i', '<img' . $extra, $img, 1 );
 	}, $html );
 }, 20, 2 );
+
+/* 26-dic-2026: páginas rediseñadas (Ofertas, Naturales, Fantasía y secciones de la portada). WordPress ponía
+   sizes="(max-width: 1290px) 100vw, 1290px" y la PC bajaba la foto completa para mostrarla en 645, 380 o 224 px.
+   Aquí se indica el ancho real; las fotos de tarjetas y secciones van siempre con carga diferida. */
+add_filter( 'render_block_core/image', function ( $html, $block ) {
+	$clase = $block['attrs']['className'] ?? '';
+	$hero  = false !== strpos( $clase, 'km-hero__img' );
+	if ( ( ! $hero && false === strpos( $clase, 'km-sec-img' ) ) || false !== strpos( $html, 'srcset=' ) || empty( $block['attrs']['id'] ) ) {
+		return $html;
+	}
+	$id   = (int) $block['attrs']['id'];
+	$meta = wp_get_attachment_metadata( $id );
+	$set  = wp_get_attachment_image_srcset( $id, 'full' );
+	if ( ! $set || empty( $meta['width'] ) ) {
+		return $html;
+	}
+	$sizes = $hero ? '(max-width: 781px) calc(100vw - 32px), 645px' : '(max-width: 781px) calc(100vw - 32px), 590px';
+	$extra = ' srcset="' . esc_attr( $set ) . '" sizes="' . $sizes . '" ' . ( $hero ? 'fetchpriority="high"' : 'loading="lazy"' );
+	if ( false === strpos( $html, ' width=' ) ) {
+		$extra .= ' width="' . (int) $meta['width'] . '" height="' . (int) $meta['height'] . '"';
+	}
+	return preg_replace( '/<img\b/i', '<img' . $extra, str_replace( ' fetchpriority="high"', '', $html ), 1 );
+}, 30, 2 );
+// Tarjetas de 3 y 5 columnas: el ancho depende de cuántas hay por fila.
+add_filter( 'render_block_core/columns', function ( $html, $block ) {
+	$clase = $block['attrs']['className'] ?? '';
+	$ancho = array( 'km-tarjetas--5' => '(max-width: 781px) 46vw, 224px', 'km-tarjetas--3' => '(max-width: 781px) calc(100vw - 32px), 382px' );
+	foreach ( $ancho as $c => $sizes ) {
+		if ( false !== strpos( $clase, $c ) ) {
+			return str_replace( 'sizes="(max-width: 781px) calc(100vw - 32px), 590px"', 'sizes="' . $sizes . '"', $html );
+		}
+	}
+	return $html;
+}, 30, 2 );

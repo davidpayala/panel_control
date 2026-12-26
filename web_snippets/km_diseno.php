@@ -254,6 +254,7 @@ body:is(.page-id-2561,.page-id-15,.page-id-16) main{margin-top:0!important}
 .km-chips .wp-block-buttons{gap:10px!important}.km-of-color{margin-top:40px!important}.km-of-color h3{scroll-margin-top:120px}
 @media(max-width:781px){.km-tarjetas{display:grid!important;grid-template-columns:1fr 1fr;gap:22px 14px!important}.km-tarjetas--2,.km-tarjetas--3{grid-template-columns:1fr}.km-tarjetas--5>:last-child{grid-column:1/-1}.km-tarjetas--5>:last-child .km-sec-img img{aspect-ratio:16/9}.km-tarjetas h3{font-size:1.05rem!important}.km-tarjetas--3 .km-sec-img img{aspect-ratio:16/9}}
 .km-chips .wp-block-button__link{background:#fff!important;color:#0d2b45!important;border:1.5px solid #bfd0da!important;font-size:14px!important;padding:8px 16px!important}.km-chips .wp-block-button__link:hover{background:#e6f4f8!important;border-color:#096385!important}
+.chaty-whatsapp-form:before{background-image:none!important}
 .km-sec-img img{width:100%;height:auto;border-radius:18px;display:block}
 .km-sec-ventajas{padding:36px 32px!important;border-radius:18px;background:#f3f7f9!important;margin-top:32px!important}
 .km-sec-ventajas .nfd-p-card-square{background:transparent!important}
