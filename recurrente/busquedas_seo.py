@@ -39,7 +39,8 @@ load_dotenv(os.path.join(_RAIZ, ".env"))
 from database import engine  # noqa: E402
 
 SITIO = "https://kmlentes.pe"
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36"
+# Identificador propio: la CDN de Hostinger responde 403 a los scripts que dicen ser Chrome desde un VPS (26-dic-2026)
+UA = "KMLentes-Auditoria/1.0 (+https://kmlentes.pe)"
 MIN_IMPRESIONES = 15          # avisos generales (p. ej. URLs ?add-to-cart=) desde aquí (28 días)
 MIN_TEMA = 1                  # los temas se siguen siempre, aunque tengan pocas impresiones (pedido 14-dic)
 MIN_SUELTA = 3                # búsquedas de lentes sin tema: se listan desde 3 impresiones en 28 días

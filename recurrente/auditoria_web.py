@@ -32,7 +32,8 @@ import urllib.parse as U
 import requests
 
 SITIO = "https://kmlentes.pe"
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36"
+# Identificador propio: la CDN de Hostinger responde 403 a los scripts que dicen ser Chrome desde un VPS (26-dic-2026)
+UA = "KMLentes-Auditoria/1.0 (+https://kmlentes.pe)"
 UA_MOVIL = ("Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/140.0 Mobile Safari/537.36")
 LIBS_EXTRA = os.path.expanduser("~/.local/lib/km-pw")  # libasound para Chromium sin root
@@ -40,7 +41,12 @@ GA4 = "G-4M61329WLZ"
 PIXEL_META = "1744386953124404"
 SNIPPETS_KM = ["KM SEO: marcas y schema", "KM: purgar caché", "KM: diseño y confianza"]
 
-# Límites a partir de los cuales se avisa (celular 4G, CPU x4)
+# Freno de CPU que imita un celular de gama media. Depende del equipo que mide: en el servidor viejo era 4; en el VPS
+# de Contabo x4 exagera (bloqueo 1050-1770 ms) y x2 da lo mismo que antes (295-380 ms). Calibrado el 26-dic-2026:
+# si se cambia de servidor, volver a calibrar.
+FRENO_CPU = 2
+
+# Límites a partir de los cuales se avisa (celular 4G, CPU frenada)
 LIMITE_LCP_MS = 2500
 LIMITE_TBT_MS = 600
 LIMITE_CLS = 0.1
@@ -131,7 +137,7 @@ def medir_navegador(urls):
                 cdp.send("Network.emulateNetworkConditions", {"offline": False, "latency": 150,
                                                               "downloadThroughput": 1.6 * 1024 * 1024 / 8,
                                                               "uploadThroughput": 750 * 1024 / 8})
-                cdp.send("Emulation.setCPUThrottlingRate", {"rate": 4})
+                cdp.send("Emulation.setCPUThrottlingRate", {"rate": FRENO_CPU})
                 try:
                     pg.goto(url, wait_until="load", timeout=120000)
                     m = None

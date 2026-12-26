@@ -53,7 +53,8 @@ from recurrente import auditoria_web  # noqa: E402
 from recurrente import busquedas_seo  # noqa: E402
 
 SITIO = "https://kmlentes.pe"
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36"
+# Identificador propio: la CDN de Hostinger responde 403 a los scripts que dicen ser Chrome desde un VPS (26-dic-2026)
+UA = "KMLentes-Auditoria/1.0 (+https://kmlentes.pe)"
 PAGINAS_CLAVE = {
     "/": "index", "/lentes-naturales/": "index", "/lentes-fantasia/": "index",
     "/lentes-para-miopia/": "index", "/accesorios/": "index", "/envios/": "index",
