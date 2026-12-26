@@ -230,6 +230,20 @@ img[src*="/km-cat-"],img[src*="/km-col-"],img[src*="/km-sub-"],img[src*="/km-mar
 .km-hero__img:not(.km-hero__img--tema) img{aspect-ratio:1290/1032;border-radius:0;box-shadow:none}
 .wp-block-uagb-image:has(img[src*="/km-tarjeta-"]),.wp-block-uagb-image:has(img[src*="/km-tarjeta-"]) :is(figure,a){display:block!important;width:100%!important;max-width:100%!important;margin-left:0!important;margin-right:0!important}
 .wp-block-uagb-image img[src*="/km-tarjeta-"]{width:100%!important;height:auto!important;aspect-ratio:736/640!important;object-fit:cover!important;border-radius:14px!important}
+.uagb-block-pypb3do7>.wp-block-uagb-container,.uagb-block-pypb3do7>.uagb-container-inner-blocks-wrap{max-width:1200px!important;margin-left:auto!important;margin-right:auto!important}
+.km-sec-ventajas+.wp-block-group{margin-top:48px!important}
+.uagb-block-34zejwox{padding-top:56px!important;padding-bottom:24px!important}
+.uagb-block-34zejwox>.uagb-block-fv7djscn{max-width:1200px!important;width:100%!important;margin-left:auto!important;margin-right:auto!important}
+.uagb-block-pypb3do7{padding-top:56px!important;padding-bottom:40px!important}
+.km-sec-catalogo>.wp-block-columns{max-width:1200px!important;gap:48px!important}
+.km-sec-oferta .wp-block-button__link,.km-sec-catalogo .wp-block-button__link{font-size:16px!important}
+.km-sec-catalogo p.has-base-color{font-size:clamp(16px,1.3vw,18px)!important}
+.km-sec-img img{width:100%;height:auto;border-radius:18px;display:block}
+.km-sec-ventajas{padding:36px 32px!important;border-radius:18px;background:#f3f7f9!important;margin-top:32px!important}
+.km-sec-ventajas .nfd-p-card-square{background:transparent!important}
+.km-sec-ventajas .wp-block-columns{gap:32px!important;margin-top:20px}
+.km-sec-oferta{margin-top:56px!important;margin-bottom:56px!important}
+@media(max-width:781px){.uagb-block-34zejwox{padding:36px 16px 12px!important}.uagb-block-pypb3do7{padding-top:36px!important;padding-bottom:24px!important}.km-sec-catalogo>.wp-block-columns{gap:24px!important}.km-sec-ventajas{padding:28px 20px!important}.km-sec-oferta{margin-top:36px!important;margin-bottom:36px!important}}
 @media(max-width:781px){.km-hero{padding:32px 16px 40px!important}.km-hero__cols{gap:28px!important}.km-hero__botones .wp-block-button{flex:1 1 100%}.km-hero__botones .wp-block-button__link{display:block;text-align:center}}
 @media(max-width:781px){.km-hero__cols{display:grid!important;grid-template-columns:minmax(0,1fr);gap:0!important}.km-hero__cols>.km-hero__texto{display:contents}.km-hero__cols>.wp-block-column:not(.km-hero__texto){order:1;margin:0 0 20px}.km-hero .km-eyebrow{justify-self:start;margin-bottom:14px}.km-hero .km-hero__desc{order:3;font-size:1rem;margin-bottom:18px}.km-hero__botones{order:2;flex-wrap:nowrap!important;gap:10px!important;margin-bottom:22px!important}.km-hero__botones .wp-block-button{flex:1 1 0;min-width:0}.km-hero .km-hero__botones .wp-block-button__link{padding:13px 8px!important;height:100%;display:flex;align-items:center;justify-content:center}.km-hero__checks{order:4}}
 
