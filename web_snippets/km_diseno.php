@@ -238,6 +238,14 @@ img[src*="/km-cat-"],img[src*="/km-col-"],img[src*="/km-sub-"],img[src*="/km-mar
 .km-sec-catalogo>.wp-block-columns{max-width:1200px!important;gap:48px!important}
 .km-sec-oferta .wp-block-button__link,.km-sec-catalogo .wp-block-button__link{font-size:16px!important}
 .km-sec-catalogo p.has-base-color{font-size:clamp(16px,1.3vw,18px)!important}
+.km-of-sec{margin-top:56px!important;margin-bottom:0!important;scroll-margin-top:120px}.km-of-sec h2{scroll-margin-top:120px}
+.km-hero--oferta+.km-of-sec{margin-top:48px!important}
+.km-of-cols{gap:48px!important}.km-of-num{letter-spacing:2px;color:#52606d;margin:0}
+.km-of-acc .km-sec-img img{aspect-ratio:16/9;object-fit:cover}
+.km-of-faq h2{margin-bottom:16px!important}.km-of-acc .wp-block-button__link{font-size:16px!important}
+.km-of-faq{margin-bottom:64px!important}.km-of-faq details{border:1px solid #e1e8ed;border-radius:10px;padding:14px 18px;margin:0 0 10px!important}.km-of-faq summary{font-weight:600;cursor:pointer}.km-of-faq details p{margin:12px 0 0}
+@media(max-width:781px){.km-of-sec{margin-top:36px!important}.km-of-cols{gap:20px!important}}
+body.page-id-2561 main{margin-top:0!important}
 .km-sec-img img{width:100%;height:auto;border-radius:18px;display:block}
 .km-sec-ventajas{padding:36px 32px!important;border-radius:18px;background:#f3f7f9!important;margin-top:32px!important}
 .km-sec-ventajas .nfd-p-card-square{background:transparent!important}
@@ -360,3 +368,16 @@ add_filter( 'render_block_core/post-terms', function ( $html, $block ) {
 	}
 	return $html;
 }, 10, 2 );
+
+// Página de ofertas (2561): el H1 va en el encabezado azul; se quita el título de la plantilla y su grupo vacío.
+add_filter( 'render_block_core/post-title', function ( $html ) {
+	return ( is_page( 2561 ) && false !== strpos( $html, 'hostinger-ai-page-title' ) ) ? '' : $html;
+} );
+add_filter( 'render_block_core/group', function ( $html ) {
+	return ( is_page( 2561 ) && '' === trim( strip_tags( $html, '<img>' ) ) ) ? '' : $html;
+} );
+add_filter( 'rank_math/frontend/description', function ( $desc ) {
+	return is_page( 2561 )
+		? 'Lentes de contacto en oferta desde S/45: naturales y de fantasía rebajados, y lentes esclerales a mitad de precio. Envío gratis a todo el Perú.'
+		: $desc;
+}, 30 );

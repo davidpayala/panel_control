@@ -17,7 +17,7 @@ if ( ! function_exists( 'km_a11y_alt_enlace' ) ) {
 	function km_a11y_alt_enlace( $href ) {
 		$mapa = array(
 			'/shop/'                          => 'Catálogo completo de lentes de contacto KM Lentes',
-			'/lentes-de-contacto-en-oferta/'  => 'Liquidación de lentes de contacto: hasta 50 % de descuento',
+			'/lentes-de-contacto-en-oferta/'  => 'Lentes de contacto en oferta desde S/45',
 			'/lentes-fantasia/lentes-crazy/'  => 'Lentes de contacto Cosplay estándar de 14 a 16 mm',
 			'/lentes-fantasia/escleras/'      => 'Lentes de contacto escleras de 17 a 22 mm',
 			'/lentes-de-contacto-naruto/'     => 'Lentes de contacto de Naruto',
