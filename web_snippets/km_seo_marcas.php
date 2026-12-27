@@ -168,3 +168,40 @@ add_action( 'send_headers', function () {
 		header( 'X-Robots-Tag: noindex, follow', true );
 	}
 } );
+
+// 6) Envío y política de cambios en los datos que lee Google (26-dic-2026, aprobado por el usuario).
+//    Envío: la tarifa más baja disponible en todo el Perú según km_envios.php (lentes gratis, solo accesorios S/ 10).
+//    Si cambian esas tarifas, cambian aquí solas. No se declara plazo de entrega: a provincias depende de la agencia.
+//    Cambios: solo se enlaza la política. No se declara un plazo de devolución porque las 24 h son para reportar
+//    problemas, no una devolución libre.
+add_filter( 'rank_math/json_ld', function ( $data, $jsonld ) {
+	if ( ! is_array( $data ) ) {
+		return $data;
+	}
+	$producto = function_exists( 'is_product' ) && is_product();
+	foreach ( $data as $k => $e ) {
+		if ( ! is_array( $e ) || empty( $e['@type'] ) ) {
+			continue;
+		}
+		$tipos = (array) $e['@type'];
+		if ( in_array( 'OnlineStore', $tipos, true ) ) {
+			$data[ $k ]['hasMerchantReturnPolicy'] = array(
+				'@type'              => 'MerchantReturnPolicy',
+				'merchantReturnLink' => home_url( '/reembolso_devoluciones/' ),
+			);
+		}
+		if ( $producto && in_array( 'Product', $tipos, true ) && ! empty( $e['offers']['@type'] )
+			&& function_exists( 'km_env_tarifas' ) && function_exists( 'km_env_es_lente' ) ) {
+			$t = km_env_tarifas();
+			if ( isset( $t['shalom'][2], $t['shalom'][3] ) ) {
+				$costo = km_env_es_lente( get_queried_object_id() ) ? $t['shalom'][2] : $t['shalom'][3];
+				$data[ $k ]['offers']['shippingDetails'] = array(
+					'@type'               => 'OfferShippingDetails',
+					'shippingRate'        => array( '@type' => 'MonetaryAmount', 'value' => (string) $costo, 'currency' => 'PEN' ),
+					'shippingDestination' => array( '@type' => 'DefinedRegion', 'addressCountry' => 'PE' ),
+				);
+			}
+		}
+	}
+	return $data;
+}, 100, 2 );
