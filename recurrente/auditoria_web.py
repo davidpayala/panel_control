@@ -22,6 +22,7 @@ si algo se rompió o volvió (lo usa recurrente/reporte_seo.py):
 
 SOLO LECTURA. Uso directo:  python recurrente/auditoria_web.py   (imprime el JSON)
 """
+import gzip
 import json
 import os
 import re
@@ -50,7 +51,7 @@ FRENO_CPU = 2
 LIMITE_LCP_MS = 2500
 LIMITE_TBT_MS = 600
 LIMITE_CLS = 0.1
-LIMITE_HTML_KB = 500
+LIMITE_HTML_KB = 150  # comprimido (gzip), que es lo que descarga el cliente; sin comprimir daba avisos sin importancia
 
 
 def _sesion_wp():
@@ -190,6 +191,7 @@ def revisar_html(urls):
             banner = "/wp-content/uploads/2026/12/hero-lentes-de-contacto-colores.webp"
             out[nombre] = {
                 "estado": r.status_code, "respuesta_s": ttfb, "html_kb": round(len(r.content) / 1024),
+                "html_comprimido_kb": round(len(gzip.compress(r.content)) / 1024),
                 "cache_litespeed": r.headers.get("x-litespeed-cache", ""),
                 "json_incrustado_kb": round(len(js_iapi.group(1)) / 1024) if js_iapi else 0,
                 "precargas_imagen": len(preloads),
@@ -356,9 +358,9 @@ def acciones(a, anterior=None):
             usuario.append("LiteSpeed Guest Mode volvió a estar activo: apagarlo en LiteSpeed Cache → General.")
         if h.get("gtm"):
             claude.append(f"Volvió a aparecer un contenedor de Google Tag Manager en {nombre}: verificar que no duplique Analytics/Meta.")
-        if (h.get("html_kb") or 0) > LIMITE_HTML_KB:
-            usuario.append(f"La página {nombre} pesa {h['html_kb']} KB de HTML ({h.get('json_incrustado_kb')} KB son datos de productos). "
-                           "En el bloque de productos, cambiar el botón 'Añadir al carrito' por 'Ver producto' o mostrar menos productos.")
+        if (h.get("html_comprimido_kb") or 0) > LIMITE_HTML_KB:
+            usuario.append(f"La página {nombre} descarga {h['html_comprimido_kb']} KB de HTML comprimido (meta < {LIMITE_HTML_KB} KB). "
+                           "Mostrar menos productos por página en el bloque «Colección de productos».")
         if h.get("precargas_repetidas"):
             usuario.append(f"{nombre}: {h['precargas_repetidas']} imágenes se precargan dos veces. En LiteSpeed → Page Optimization → "
                            "Media → Preload images, y en el snippet 'banner optimi', dejar una sola.")
