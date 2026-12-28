@@ -5,6 +5,7 @@ from sqlalchemy import text
 from database import engine
 from datetime import datetime, timedelta
 import envios_moto
+import eservice_salida
 
 class _FilaEnvio:
     """Fila de pandas → objeto con los campos de envios_moto (para envios_moto.resumen_texto)."""
@@ -46,6 +47,118 @@ def _form_agencia(prefijo, row, todos_los_estados, guardar, boton):
                 "nombre_receptor": n_nom, "dni_receptor": n_dni, "telefono_receptor": n_tel,
                 "agencia_nombre": ag["agencia_nombre"], "sede_entrega": ag["sede_entrega"], "shalom_destino": ag["shalom_destino"],
                 "observacion": n_obs, "tipo_envio": "AGENCIA", "nuevo_estado": nuevo_estado})
+
+
+def _olvidar_listas():
+    """El texto de «Generar lista para mañana» ya generado lleva el cobro anterior: se quita para que se genere de nuevo."""
+    for k in [k for k in st.session_state if str(k).startswith("texto_ruta_")]:
+        del st.session_state[k]
+
+
+def _manana():
+    return (datetime.now() - timedelta(hours=5) + timedelta(days=1)).date()
+
+
+def _cobros_actuales(ids_venta):
+    """{id_venta: saldo por cobrar} leído ahora de la base (la tabla en pantalla puede tener horas)."""
+    with engine.connect() as conn:
+        return {r.id_venta: float(r.pendiente_pago or 0) for r in conn.execute(
+            text("SELECT id_venta, NULLIF(TRIM(pendiente_pago), '')::numeric AS pendiente_pago FROM Ventas WHERE id_venta = ANY(:i)"),
+            {"i": [int(v) for v in ids_venta]})}
+
+
+def _enviar_lista_eservice(pref):
+    """Botón «Enviar al grupo de E-service» (callback: corre entero antes de redibujar, así un doble clic no la manda dos veces)."""
+    import eservice
+    import grupos_wsp
+    texto, meta = st.session_state.get(f"texto_ruta_{pref}"), st.session_state.get(f"texto_ruta_meta_{pref}")
+    if not texto or not meta or meta.get("enviada"):
+        return
+    try:
+        if meta["fecha"] != _manana():
+            meta["error"] = "La lista es de otro día: genérala de nuevo."
+            return
+        if _cobros_actuales(meta["cobros"]) != meta["cobros"]:
+            meta["error"] = "El monto por cobrar de algún pedido cambió después de generar la lista: genérala de nuevo."
+            return
+        with engine.connect() as conn:
+            gid = eservice.grupo_id(conn, eservice.NOMBRE_GRUPO) or '120363214414129932@g.us'
+        ok, err = grupos_wsp.enviar_texto_grupo(gid, texto, "principal")
+    except Exception as e:
+        ok, err = False, str(e)
+    if ok:
+        meta["enviada"] = datetime.now()
+        meta.pop("error", None)
+    else:
+        meta["error"] = f"WhatsApp no confirmó el envío ({str(err)[:150]}). Mira el grupo antes de reintentar, por si llegó."
+
+
+def panel_lista_eservice(pref):
+    """Lista generada: texto para copiar y botón para mandarla al grupo de E-service."""
+    texto, meta = st.session_state.get(f"texto_ruta_{pref}"), st.session_state.get(f"texto_ruta_meta_{pref}")
+    if not texto or not meta:
+        return
+    st.code(texto, language=None)
+    for a in meta["avisos"]:
+        st.warning(a)
+    if meta.get("error"):
+        st.error(meta["error"])
+    if meta.get("enviada"):
+        st.success(f"✅ Enviada al grupo de E-service a las {meta['enviada']:%H:%M}.")
+        return
+    confirmado = True
+    try:
+        ya = eservice_salida.lista(meta["fecha"])[0]
+        repetidos = [ya[t]["recibe"] or t for t in meta["telefonos"] if t in ya]
+    except Exception as e:
+        repetidos = []
+        st.warning(f"No se pudo revisar si ya se había enviado: {e}")
+    if repetidos:
+        st.warning(f"Ya se informó al grupo para el {meta['fecha']:%d-%m}: {', '.join(repetidos)}.")
+        confirmado = st.checkbox("Enviar de todos modos (p. ej. para corregir un monto; vale la última versión)", key=f"reenviar_{pref}")
+    st.button("📤 Enviar al grupo de E-service", type="primary", key=f"enviar_lista_{pref}", disabled=not confirmado,
+              on_click=_enviar_lista_eservice, args=(pref,), help="Sale por la línea principal (KM).")
+
+
+def panel_pago(row, pref):
+    """Corregir lo que el cliente pagó de su última venta (p. ej. se registró «pagó todo» y paga al recibir)."""
+    if pd.isna(row.get('id_venta')):
+        return
+    id_venta = int(row['id_venta'])
+    total = float(row['total_venta']) if pd.notna(row['total_venta']) else 0.0
+    antes = row['pendiente_pago'] if pd.notna(row['pendiente_pago']) else None
+    pend = float(antes or 0)
+    if total <= 0:
+        return
+
+    def guardar(nuevo):
+        with engine.begin() as conn:       # solo si nadie lo cambió desde que se cargó la lista (p. ej. un Yape que llegó)
+            n = conn.execute(text("""UPDATE Ventas SET pendiente_pago = :n
+                WHERE id_venta = :v AND NOT COALESCE(anulado, FALSE) AND pendiente_pago IS NOT DISTINCT FROM CAST(:a AS varchar)"""),
+                {"n": f"{nuevo:.2f}", "v": id_venta, "a": None if antes is None else str(antes)}).rowcount
+        st.session_state.pop('df_seguimiento_cache', None)
+        if n:
+            _olvidar_listas()
+            st.toast(f"✅ Venta #{id_venta}: por cobrar S/ {nuevo:.2f}", icon="💵")
+        else:
+            st.toast(f"⚠️ El saldo de la venta #{id_venta} cambió mientras tanto: no se guardó. Revisa el monto actual.")
+        time.sleep(1)
+        st.rerun()
+
+    with st.container(border=True):
+        st.markdown(f"**💵 Pago de la venta #{id_venta}** — total S/ {total:.2f} · pagado S/ {max(total - pend, 0):.2f} · "
+                    f"**por cobrar S/ {pend:.2f}**")
+        c1, c2, c3, c4 = st.columns([1.4, 1, 1, 1], vertical_alignment="bottom")
+        pagado = c1.number_input("Pagado hasta ahora (S/)", min_value=0.0, max_value=total, step=1.0,
+                                 value=min(max(total - pend, 0.0), total), key=f"pago_{pref}_{id_venta}_{antes}")
+        if c2.button("💾 Guardar monto", key=f"pago_g_{pref}_{id_venta}", use_container_width=True):
+            guardar(round(total - pagado, 2))
+        if c3.button("❌ No pagó nada", key=f"pago_n_{pref}_{id_venta}", use_container_width=True, disabled=abs(pend - total) < 0.01):
+            guardar(total)
+        if c4.button("✅ Pagó todo", key=f"pago_t_{pref}_{id_venta}", use_container_width=True, disabled=abs(pend) < 0.01):
+            guardar(0.0)
+        if row.get('estado_envio') in ('programado', 'en_ruta') and row.get('courier') == 'ESERVICE':
+            st.caption("Si la lista ya se envió al grupo de E-service, avisa ahí el nuevo cobro: el mensaje enviado no se corrige solo.")
 
 
 def render_seguimiento():
@@ -219,6 +332,7 @@ def render_seguimiento():
                         pendiente_nativo = float(row['pendiente_pago']) if pd.notnull(row['pendiente_pago']) else 0.0
                         conn.execute(text("UPDATE Ventas SET pendiente_pago = :pen WHERE id_venta = :idv"),
                                         {"pen": pendiente_nativo, "idv": id_venta_nativo})
+                        _olvidar_listas()
                         cambios += 1
             
             if 'df_seguimiento_cache' in st.session_state:
@@ -404,26 +518,42 @@ def render_seguimiento():
             if es_eservice and c_btn2.button("📋 Generar lista para mañana", key=f"lista_{pref}",
                                              help="Arma el texto para el grupo de E-service y deja los pedidos marcados (👉) "
                                                   "como programados para mañana. Sin ninguno marcado, toma todos."):
-                manana = (datetime.now() - timedelta(hours=5) + timedelta(days=1)).date()
+                manana = _manana()
                 marcadas = event_m[event_m["Seleccionar"] == True]
                 df_rut = df_m.loc[marcadas.index] if not marcadas.empty else df_m.loc[event_m.index]
-                texto_ruta = f"*Fecha {manana:%d/%m/%Y}*\n----------------\n\n"
+                df_rut = df_rut[df_rut['id_venta'].notna()]
+                if df_rut.empty:
+                    st.warning("Ninguno de esos clientes tiene una venta registrada.")
+                    return
+                cobros = _cobros_actuales(df_rut['id_venta'])
+                n_ped, avisos, telefonos = len(df_rut), [], []
+                texto_ruta = (f"Buenas, queremos enviar {n_ped} pedido{'s' if n_ped != 1 else ''} para mañana:\n"
+                              f"*Fecha {manana:%d/%m/%Y}*\n----------------\n\n")
                 for count, (idx, row) in enumerate(df_rut.iterrows(), 1):
-                    monto = float(row['pendiente_pago']) if pd.notna(row['pendiente_pago']) and row['pendiente_pago'] else 0.0
+                    monto = cobros.get(int(row['id_venta']), 0.0)
+                    tel = eservice_salida._tel9(str(row['telefono_receptor'] or ''))
+                    if tel:
+                        telefonos.append(tel)
+                    falta = ([] if tel else ["teléfono"]) + [n for n, k in (("dirección", 'direccion_texto'), ("distrito", 'distrito'))
+                                                              if not str(row[k] or '').strip()]
+                    if falta:
+                        avisos.append(f"Pedido {count} ({row['nombre_corto']}): falta {', '.join(falta)}.")
                     str_cobro = "Pagó todo" if monto <= 0 else f"S/ {monto:.2f}"
                     texto_ruta += f"*Pedido {count}*\n*Recibe:* {row['nombre_receptor'] or ''}\n*Dirección:* {row['direccion_texto'] or ''}\n*Ref:* {row['referencia'] or ''}\n*Distrito:* {row['distrito'] or ''}\n*GPS:* {row['gps_link'] or ''}\n*Telf:* {row['telefono_receptor'] or ''}\n*Cobrar:* {str_cobro}\n*Observación:* {row['observacion'] or ''}\n----------------------------------\n"
+                st.session_state[f"texto_ruta_meta_{pref}"] = {"fecha": manana, "cobros": cobros, "avisos": avisos, "telefonos": telefonos}
+                st.session_state.pop(f"reenviar_{pref}", None)
                 envios_moto.programar([int(v) for v in df_rut['id_venta'].dropna()], manana)
                 st.session_state[f"texto_ruta_{pref}"] = texto_ruta
                 st.session_state.pop('df_seguimiento_cache', None)
                 st.toast(f"📅 {len(df_rut)} pedidos programados para el {manana:%d-%m}")
-            if st.session_state.get(f"texto_ruta_{pref}"):
-                st.code(st.session_state[f"texto_ruta_{pref}"])
+            panel_lista_eservice(pref)
 
             filas_sel = event_m[event_m["Seleccionar"] == True]
             if filas_sel.empty:
                 return
             row_full = df_m.loc[filas_sel.index[0]]
             st.divider()
+            panel_pago(row_full, pref)
             panel_envio(row_full, pref)
             with st.form(f"form_{pref}_dir"):
                 c1, c2, c3 = st.columns(3)
@@ -567,6 +697,7 @@ def render_seguimiento():
                 if not filas_sel_a.empty:
                     row_full_a = df_agencia.loc[filas_sel_a.index[0]]
                     st.divider()
+                    panel_pago(row_full_a, "age")
                     _form_agencia("age_ind", row_full_a, todos_los_estados, guardar_datos_envio_completo, "Actualizar Agencia")
             else:
                 st.caption("No hay envíos por agencia.")
@@ -605,6 +736,7 @@ def render_seguimiento():
                 if not filas_sel_o.empty:
                     row_full_o = df_otros.loc[filas_sel_o.index[0]]
                     st.divider()
+                    panel_pago(row_full_o, "otros")
                     with st.form("form_otros_ind"):
                         c1, c2 = st.columns(2)
                         n_nom = c1.text_input("Recibe", row_full_o['nombre_receptor'])
@@ -653,6 +785,7 @@ def render_seguimiento():
                 if not filas_sel_pr.empty:
                     row_full_pr = df_por_registrar.loc[filas_sel_pr.index[0]]
                     st.divider()
+                    panel_pago(row_full_pr, "pr")
                     st.warning(f"📝 Registrar Primera Dirección para: **{row_full_pr['nombre_corto']}**")
                     
                     tipo_nuevo_ui = st.selectbox("Tipo de Envío a Registrar", ["Motorizado", "Agencia", "Otros"], key="tipo_envio_pr_sb")
@@ -742,6 +875,7 @@ def render_seguimiento():
                 if not filas_sel_res.empty:
                     row_full_res = df_reservado.loc[filas_sel_res.index[0]]
                     st.divider()
+                    panel_pago(row_full_res, "res")
                     st.info(f"💡 Para editar los detalles de dirección de **{row_full_res['nombre_corto']}**, por favor cambia su estado a 'Venta motorizado', 'Venta agencia' u 'Otros' (según corresponda) y edítalo en su respectiva pestaña.")
             else:
                 st.caption("No hay ventas en estado de reserva.")
@@ -788,6 +922,7 @@ def render_seguimiento():
                     if not filas_sel_rm.empty:
                         row_full_rm = df_ruta_moto.loc[filas_sel_rm.index[0]]
                         st.divider()
+                        panel_pago(row_full_rm, "r_moto")
                         panel_envio(row_full_rm, "r_moto")
                         with st.form("form_r_moto_dir"):
                             c1, c2, c3 = st.columns(3)
@@ -841,6 +976,7 @@ def render_seguimiento():
                     if not filas_sel_ra.empty:
                         row_full_ra = df_ruta_agencia.loc[filas_sel_ra.index[0]]
                         st.divider()
+                        panel_pago(row_full_ra, "r_age")
                         _form_agencia("ra_ind", row_full_ra, todos_los_estados, guardar_datos_envio_completo, "Actualizar Envío Agencia")
                 else:
                     st.caption("No hay envíos en agencia en ruta.")
@@ -878,6 +1014,7 @@ def render_seguimiento():
                     if not filas_sel_ro.empty:
                         row_full_ro = df_ruta_otros.loc[filas_sel_ro.index[0]]
                         st.divider()
+                        panel_pago(row_full_ro, "r_otros")
                         with st.form("form_r_otros_ind"):
                             c1, c2 = st.columns(2)
                             n_nom = c1.text_input("Recibe", row_full_ro['nombre_receptor'])

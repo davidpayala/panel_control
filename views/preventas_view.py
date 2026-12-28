@@ -90,8 +90,9 @@ def _tarjeta(p, archivada=False):
             st.rerun()
 
         c1, c2, c3 = st.columns([1.2, 1.5, 1])
-        pagado = c1.number_input("Pagado (S/)", min_value=0.0, max_value=float(p["total"]),
-                                 value=min(float(p["pago_esperado"] if p["pago_esperado"] is not None else p["total"]), float(p["total"])),
+        # Motorizado: casi siempre paga al recibir, así que empieza en 0 (si llegó un Yape, se convierte y descuenta solo)
+        esperado = 0.0 if p["tipo_envio_db"] == "MOTO" else float(p["pago_esperado"] if p["pago_esperado"] is not None else p["total"])
+        pagado = c1.number_input("Pagado (S/)", min_value=0.0, max_value=float(p["total"]), value=min(esperado, float(p["total"])),
                                  step=1.0, key=f"pv_pag_{p['id_preventa']}")
         c1.caption(f"Saldo al recibir: S/ {float(p['total']) - pagado:.2f}")
         if c2.button("✅ Convertir en venta", key=f"pv_conv_{p['id_preventa']}", type="primary", use_container_width=True):
