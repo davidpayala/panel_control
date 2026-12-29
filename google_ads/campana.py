@@ -4,7 +4,8 @@ import csv, json, os
 from PIL import Image
 AQUI = os.path.dirname(os.path.abspath(__file__)); FOTOS = os.path.join(AQUI, '..', 'web_snippets', 'imagenes_paginas')
 W = 'https://kmlentes.pe'
-CAMP = dict(nombre='KM | Búsqueda | Lentes fin de mes', presupuesto='16.40', cpc='0.50', inicio='2026-12-29', fin='2027-01-06')
+# Montos en DÓLARES: la cuenta nueva se creó en USD (29-dic-2026; 1 USD ≈ S/ 3.50)
+CAMP = dict(nombre='KM | Búsqueda | Lentes fin de mes', presupuesto='4.70', cpc='0.14', inicio='2026-12-29', fin='2027-01-06')
 SUFIJO = 'utm_source=google&utm_medium=cpc&utm_campaign=lentes-fin-de-mes&utm_term={keyword}'
 COMUN_T = ['Envío Gratis a Todo el Perú', 'En Lima Pagas al Recibir', 'Estuche de Regalo', 'Asesoría por WhatsApp', 'KM Lentes Perú']
 PACK_T = ['1 Par S/55 - 2 Pares S/100', '3 Pares por S/150']

@@ -44,7 +44,7 @@ def avisar(desde, seco=False):
     r = resumen(desde)
     msg = (f"📣 *Anuncio de Google* (desde el {date.fromisoformat(desde):%d/%m})\n"
            f"💬 Chats: {r['chats']}\n🛒 Ventas: {r['ventas']} · S/ {r['soles']:.2f}\n\n"
-           "Mira el gasto en Google Ads: si pasó de S/ 75 y hay menos de 5 chats, pausa la campaña.")
+           "Mira el gasto en Google Ads: si pasó de US$ 21 y hay menos de 5 chats, pausa la campaña.")
     if date.today() == FIN:
         msg += "\n\nHoy es el último día de la campaña."
     print(msg)
