@@ -786,10 +786,13 @@ def render_chat():
                     
                     # Si el estado cambió fuera de esta pantalla (rastreo Shalom, bots, otra persona), el selector se pone
                     # al día con la base en vez de devolverle el valor viejo que recordaba.
-                    if st.session_state.get(f"st_db_{chat_actual}") not in (None, estado_actual_clean):
-                        st.session_state.pop(f"st_{chat_actual}", None)
+                    # Hay que ASIGNARLO: si solo se borra la clave, el navegador sigue mostrando el valor viejo y lo reenvía
+                    # (29-dic: una venta recién convertida volvió a «Interesado en venta» por eso).
+                    if (st.session_state.get(f"st_db_{chat_actual}") != estado_actual_clean
+                            or st.session_state.get(f"st_{chat_actual}") not in opciones_selectbox):
+                        st.session_state[f"st_{chat_actual}"] = opciones_selectbox[idx_estado]
                     st.session_state[f"st_db_{chat_actual}"] = estado_actual_clean
-                    nuevo_estado = st.selectbox("Estado del Cliente:", opciones_selectbox, index=idx_estado, key=f"st_{chat_actual}", label_visibility="collapsed")
+                    nuevo_estado = st.selectbox("Estado del Cliente:", opciones_selectbox, key=f"st_{chat_actual}", label_visibility="collapsed")
                     
                     if str(nuevo_estado).strip().lower() != estado_actual_clean:
                         id_etapa_val = mapa_subgrupo_id.get(nuevo_estado)
