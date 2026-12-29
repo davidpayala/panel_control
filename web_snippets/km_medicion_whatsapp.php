@@ -2,8 +2,8 @@
 // KM: medición de WhatsApp (pedido del usuario, 29-dic-2026, para la campaña de Google Ads).
 //  1) Cada clic a WhatsApp (enlaces wa.me y formulario flotante de Chaty) manda el evento «clic_whatsapp» a GA4.
 //  2) Quien llegó desde un anuncio de Google (gclid/gbraid/wbraid o utm google/cpc, recordado 30 días en su
-//     navegador) escribe con la frase «Hola, vi sus lentes en Google». El panel cuenta esos chats y sus ventas
-//     con medicion_ads.py. A los demás visitantes no se les cambia nada.
+//     navegador) escribe con la frase «Hola, vi sus lentes en Google». El panel cuenta esos chats, sus ventas y la ganancia
+//     con publicidad.py. A los demás visitantes no se les cambia nada.
 // Mantenido desde el repo panel-control (web_snippets/km_medicion_whatsapp.php).
 
 add_action( 'wp_footer', function () {

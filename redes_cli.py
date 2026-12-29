@@ -15,6 +15,9 @@ automáticos llegan a la bandeja de @km.lentes y el usuario los publica a mano c
     ./redes_cli.py promocionado VIDEO_ID si|no   # marcar si un video tuvo publicidad pagada (se excluye del análisis)
     ./redes_cli.py meta                       # Facebook/Instagram: última publicación automática y mensajes sin responder
     ./redes_cli.py meta-resumen               # resumen semanal de Facebook/Instagram
+    ./redes_cli.py publicidad                 # anuncio pagado: chats, ventas, costos y ganancia
+    ./redes_cli.py publicidad-gasto 12.50 [--clics 70] [--impresiones 900]   # gasto TOTAL acumulado que muestra Google Ads (US$)
+    ./redes_cli.py publicidad-venta ID [--quitar]   # sumar o quitar a mano una venta que vino del anuncio
 """
 import argparse
 import datetime as dt
@@ -155,6 +158,12 @@ def main():
     p = sp.add_parser("promocionado"); p.add_argument("video_id"); p.add_argument("valor"); p.set_defaults(f=promocionado)
     sp.add_parser("meta").set_defaults(f=meta)
     sp.add_parser("meta-resumen").set_defaults(f=meta_resumen)
+    import publicidad
+    sp.add_parser("publicidad").set_defaults(f=publicidad.cmd_resumen, json=False)
+    p = sp.add_parser("publicidad-gasto"); p.add_argument("monto", type=float); p.add_argument("--clics", type=int)
+    p.add_argument("--impresiones", type=int); p.set_defaults(f=publicidad.cmd_gasto)
+    p = sp.add_parser("publicidad-venta"); p.add_argument("id", type=int); p.add_argument("--quitar", action="store_true")
+    p.set_defaults(f=publicidad.cmd_venta)
     a = ap.parse_args()
     a.f(a)
 
