@@ -21,6 +21,8 @@ Acciones:
     ./yape_cli.py convertir-preventa ID_YAPE ID_PREVENTA   # el Yape es el pago de esa preventa: la convierte en venta
                                                    #   (descuenta stock, avisa lo que hay que pedir al proveedor)
     ./yape_cli.py cobrar ID_YAPE                   # descuenta el Yape del saldo pendiente de su venta asociada
+    ./yape_cli.py es-otro-pago ID_YAPE             # quedó en duda por parecer repetido y NO lo es: se cuenta y se revisa como los demás
+    ./yape_cli.py es-el-mismo ID_YAPE              # quedó en duda y sí es el mismo pago: no se cuenta
     ./yape_cli.py ignorar ID_YAPE [--nota T]       # no es del negocio (personal, familia, otra cosa)
     ./yape_cli.py ignorar-siempre "NOMBRE" [--nota T]   # sus Yapes futuros se ignoran sin avisar (tal como lo muestra
                                                    #   Yape, p. ej. «Angel Rey*»); también marca los ya recibidos
@@ -84,7 +86,9 @@ def pagos(a):
             print(f"  Yape #{p['id_wp']} · {p['recibido']:%d-%m %H:%M} · {p['nombre']} · S/{p['monto']} · revisión: {p['revision'] or 'pendiente'}"
                   + (f" · venta {p['id_venta']}" if p["id_venta"] else "") + (f" · {p['nombre_corto']}" if p["nombre_corto"] else "")
                   + (f" · {p['uso']}" if p["uso"] else "") + (f" · {p['revision_nota']}" if p["revision_nota"] else "")
-                  + (" · descontado del saldo" if p["cobrado"] else ""))
+                  + (" · descontado del saldo" if p["cobrado"] else "") + f" · llegó por {p['fuentes']}")
+        for p in c.execute(text("SELECT * FROM yape_pagos WHERE duda_de IS NOT NULL AND NOT es_pago ORDER BY recibido DESC")).mappings():
+            print(f"  EN DUDA (no contado) Yape #{p['id_wp']} · {p['recibido']:%d-%m %H:%M} · {p['nombre']} · S/{p['monto']} · ¿el mismo que #{p['duda_de']}?")
 
 
 def pago(a):
@@ -235,6 +239,18 @@ def cobrar(a):
     print(f"Venta {p['id_venta']}: saldo pendiente S/{pend} → S/{nuevo:.2f}.")
 
 
+def resolver_duda(a):
+    asegurar()
+    otro = a.cmd == "es-otro-pago"
+    with engine.begin() as c:
+        o = c.execute(text("SELECT duda_de FROM yape_pagos WHERE id_wp = :i AND NOT es_pago FOR UPDATE"), {"i": a.id_yape}).scalar()
+        if not o:
+            sys.exit("Ese Yape no está en duda (míralo con «pago»).")
+        c.execute(text("""UPDATE yape_pagos SET es_pago = TRUE, duda_de = NULL, avisado = NULL, revision = NULL WHERE id_wp = :i""" if otro else
+                       """UPDATE yape_pagos SET duplicado_de = duda_de, duda_de = NULL WHERE id_wp = :i"""), {"i": a.id_yape})
+    print(f"Yape #{a.id_yape}: " + ("es un pago distinto; se revisará en unos minutos." if otro else f"es el mismo que #{o}; no se cuenta."))
+
+
 def ignorar(a):
     if not marcar(a.id_yape, "ajeno", f"no es del negocio{': ' + a.nota if a.nota else ''} (usuario)"):
         sys.exit("No existe ese Yape.")
@@ -306,6 +322,8 @@ def main():
     p = sp.add_parser("asociar"); p.add_argument("id_yape", type=int); p.add_argument("id_venta", type=int); p.add_argument("--nota")
     p.set_defaults(f=asociar)
     p = sp.add_parser("cobrar"); p.add_argument("id_yape", type=int); p.set_defaults(f=cobrar)
+    for cmd in ("es-otro-pago", "es-el-mismo"):
+        p = sp.add_parser(cmd); p.add_argument("id_yape", type=int); p.set_defaults(f=resolver_duda)
     p = sp.add_parser("ignorar"); p.add_argument("id_yape", type=int); p.add_argument("--nota"); p.set_defaults(f=ignorar)
     p = sp.add_parser("ignorar-siempre"); p.add_argument("nombre"); p.add_argument("--nota"); p.set_defaults(f=ignorar_siempre)
     sp.add_parser("ignorados").set_defaults(f=ignorados)

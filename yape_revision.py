@@ -248,6 +248,31 @@ def enviar(dest, msg):
     return grupos_wsp.enviar_a_grupo(GRUPO_PEDIDOS if dest == "pedidos" else GRUPO, msg, LINEA)
 
 
+def avisar_dudas():
+    """Lo que no se contó como pago porque no es seguro: posible repetido, correo que no se entiende o que no es auténtico."""
+    import grupos_wsp
+    with engine.connect() as c:
+        dudas = c.execute(text("""SELECT y.*, o.recibido AS o_rec, o.nombre AS o_nom, o.fuentes AS o_fue FROM yape_pagos y
+            JOIN yape_pagos o ON o.id_wp = y.duda_de WHERE y.avisado IS NULL AND NOT y.es_pago""")).mappings().fetchall()
+        correos = c.execute(text("""SELECT * FROM yape_correos WHERE avisado IS NULL
+            AND resultado IN ('sin_leer', 'no_autentico')""")).mappings().fetchall()
+    for p in dudas:
+        msg = (f"⚠️ *Yape S/{_monto(p['monto'])}* de {p['nombre'] or '?'} · {p['recibido']:%d-%m %H:%M} (#{p['id_wp']}, por {p['fuentes']})\n"
+               f"Puede ser el mismo que #{p['duda_de']} de {p['o_nom'] or '?'} ({p['o_rec']:%d-%m %H:%M}, por {p['o_fue']}): mismo monto y "
+               "nombre, a otra hora. *No lo conté* para no duplicarlo.\n¿Es otro pago? Respóndeme «es otro pago» o «es el mismo».")
+        if grupos_wsp.enviar_a_grupo(GRUPO, msg, LINEA):
+            with engine.begin() as c:
+                c.execute(text("UPDATE yape_pagos SET avisado = NOW() WHERE id_wp = :i"), {"i": p["id_wp"]})
+    for m in correos:
+        msg = (f"📧 ⚠️ Llegó un correo de {'BCP' if m['fuente'] == 'bcp' else 'Yape'} ({m['fecha']:%d-%m %H:%M}, «{m['asunto']}») que "
+               + ("dice que recibiste un yapeo, pero *no pasa la verificación de Gmail*: puede ser falso. No lo conté."
+                  if m["resultado"] == "no_autentico" else
+                  "parece un yapeo recibido, pero no pude leerlo. No lo conté: revísalo en tu Gmail."))
+        if grupos_wsp.enviar_a_grupo(GRUPO, msg, LINEA):
+            with engine.begin() as c:
+                c.execute(text("UPDATE yape_correos SET avisado = NOW() WHERE msgid = :i"), {"i": m["msgid"]})
+
+
 def procesar(ver=None):
     yc.asegurar()
     import yape_pagos
@@ -257,6 +282,10 @@ def procesar(ver=None):
             yape_pagos.conciliar()
         except Exception as e:
             print(f"[yape] no se pudo traer/conciliar: {e}")
+        try:
+            avisar_dudas()
+        except Exception as e:
+            print(f"[yape] avisos de posibles repetidos falló: {e}")
     with engine.connect() as c:
         if ver:
             filas = c.execute(text("SELECT * FROM yape_pagos WHERE id_wp = :i"), {"i": ver}).mappings().fetchall()

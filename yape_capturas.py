@@ -83,6 +83,12 @@ def leer(b):
     return datos
 
 
+def a_nosotros(lect):
+    """Comprobante de otro banco cuyo destinatario parece el nuestro («DAVID ED*** PE*** AY***, destino YAPE»): se coteja con los
+    Yapes recibidos (BCP los avisa por correo) antes de decir que no se puede."""
+    return lect.get("a_nuestro_yape") is None and bool(re.search(r"david", str(lect.get("destinatario") or ""), re.I))
+
+
 def _codigos(lect):
     """Códigos posibles: el leído y los 3 últimos dígitos del Nro. de operación (en Yape son el mismo número)."""
     cods = set()
@@ -251,16 +257,21 @@ def procesar(ver=None):
                 print(f"[capturas] no se pudo leer {msg['id_mensaje']}: {e}")
                 continue                                  # se reintenta en la próxima corrida
             nuevo["lectura"] = lect
+            es_yape = str(lect.get("app") or "").lower() == "yape" or lect.get("a_nuestro_yape") is True
+            y = None
+            if lect.get("es_pago") and (es_yape or a_nosotros(lect)):
+                with engine.connect() as c:
+                    y = buscar_yape(c, lect, msg)
             cli = msg["nombre_corto"] or msg["telefono"]
             if not lect.get("es_pago"):
                 nuevo["estado"] = "no_pago"
-            elif str(lect.get("app") or "").lower() != "yape" and lect.get("a_nuestro_yape") is not True:
+            elif not es_yape and not y and a_nosotros(lect) and not ver and dt.datetime.now() - msg["fecha"] < dt.timedelta(minutes=ESPERA_YAPE_MIN):
+                nuevo["estado"] = "esperando"             # el correo de BCP puede tardar unos minutos
+            elif not es_yape and not y:
                 nuevo["estado"] = "otro_medio"
                 aviso = (f"📸 Comprobante de {lect.get('app') or 'pago'} S/{_m(lect.get('monto'))} de {cli} "
                          f"({msg['fecha']:%d-%m %H:%M}), a {lect.get('destinatario') or '?'}. No es Yape: no puedo cotejarlo, revísalo.")
             else:
-                with engine.connect() as c:
-                    y = buscar_yape(c, lect, msg)
                 if not y and lect.get("a_nuestro_yape") is False:
                     nuevo["estado"] = "otro_destino"
                     aviso = (f"📸 Comprobante de {lect.get('app') or 'pago'} S/{_m(lect.get('monto'))} de {cli} "
