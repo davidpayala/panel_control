@@ -224,6 +224,20 @@ AGENTES = {
             "- Usa «proceso» para el detalle de uno (modelo, llamadas, costo por llamada, días).\n"
             "- Solo consultas: no cambies modelos ni procesos desde aquí; si sugiere un cambio, lo ve David con Claude Code."),
     },
+    "Balance Mensual": {
+        "id": "120363435132882258@g.us",
+        "herramienta": "./balance_mensual.py",
+        "objetivo": (
+            "El balance mensual de KM Lentes: ingresos, costos, gastos, publicidad y sus efectos, y ganancia. El reporte sale solo "
+            "el día 1 con el mes anterior completo."),
+        "notas": (
+            "- Usa «resumen», «gastos» o «ventas» (con AAAA-MM si nombran un mes) y responde corto con las cifras que dan; no inventes.\n"
+            "- Si dicen qué es una compra («la #50 es mercadería», «la 23 no va»), usa «clasificar» y di cómo queda la ganancia. Mercadería "
+            "no se resta porque ya se cuenta el costo de lo vendido.\n"
+            "- Comisión de tarjeta de una venta («la comisión de la 700 fue 5.80», «la 700 no tuvo comisión») → «comision 700 5.80» o «comision 700 0».\n"
+            "- «enviar» solo si piden volver a mandar el reporte con el Excel.\n"
+            "- Los costos de productos se anotan en el grupo de Inventario y las compras sin documento en «SUNAT»: dilo si lo piden aquí."),
+    },
     "SUNAT": {
         "herramienta": "./sunat_cli.py",
         "fotos_del_proceso": True,     # foto/PDF de factura (+ texto) → facturas_compra.py

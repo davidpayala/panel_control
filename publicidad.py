@@ -12,8 +12,8 @@ Vistas para balances
 
 Atribución: chat que trae la frase de la web (web_snippets/km_medicion_whatsapp.php) y compra en 30 días, pedido web
 que WooCommerce marcó como google/cpc de la campaña, o venta agregada a mano.
-Costo de producto: variantes.costo_compra; si falta y es lente, precios_zigma (con/sin medida). Lo que no tiene costo
-se lista en «sin_costo» y NO se inventa: la ganancia queda sobrestimada en ese monto.
+Costo de producto (costo_linea, la misma regla que balance_mensual.py): variantes.costo_compra; si falta y es lente, precios_zigma
+(con/sin medida); si falta y no es lente, 70 % de lo que pagó el cliente (regla del usuario, 29-dic-2026; sale en «estimado»).
 Costo de publicidad: el mayor entre lo consumido × (1 + IGV) × tipo de cambio (anotado) y lo cobrado en la tarjeta. La cuenta
 es pospago: el cobro llega el día 1 o al pasar el límite. La retención de US$ 10 del alta (compra #47) NO es un gasto.
 
@@ -32,6 +32,7 @@ from sqlalchemy import text  # noqa: E402
 from database import engine  # noqa: E402
 
 DIAS = 30            # ventana para atribuir una venta a la campaña
+SIN_COSTO = 0.70     # costo de lo que no es lente y no tiene costo registrado, sobre lo que pagó el cliente
 ENVIO_AGENCIA = 8.0  # Shalom a cargo de la tienda cuando aún no hay monto (lo habitual en sus facturas)
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS publicidad_campanas (
@@ -47,6 +48,7 @@ CREATE TABLE IF NOT EXISTS publicidad_ventas (
   por_cobrar numeric, sin_costo text, estimado text, quitada boolean DEFAULT false, actualizado timestamp DEFAULT now(),
   PRIMARY KEY (id_campana, id_venta));
 ALTER TABLE publicidad_campanas ADD COLUMN IF NOT EXISTS chats integer DEFAULT 0;
+ALTER TABLE publicidad_ventas ADD COLUMN IF NOT EXISTS comision numeric DEFAULT 0;
 CREATE OR REPLACE VIEW v_publicidad_pagos AS
 SELECT id AS id_factura_compra, fecha_emision AS fecha,
        CASE WHEN razon_social ~* 'tiktok' THEN 'TikTok Ads' WHEN razon_social ~* 'google' THEN 'Google Ads' ELSE 'Meta Ads' END AS canal,
@@ -64,7 +66,7 @@ b AS (
 v AS (
   SELECT id_campana, count(*) AS ventas, count(*) FILTER (WHERE cliente_nuevo) AS clientes_nuevos, sum(ingreso) AS ingresos,
     sum(costo_producto) AS costo_producto, sum(costo_envio) AS costo_envio, sum(ganancia_antes_publicidad) AS antes,
-    sum(por_cobrar) AS por_cobrar, string_agg(nullif(sin_costo, ''), '; ') AS sin_costo
+    sum(por_cobrar) AS por_cobrar, sum(comision) AS comision, string_agg(nullif(sin_costo, ''), '; ') AS sin_costo
   FROM publicidad_ventas WHERE NOT quitada GROUP BY 1)
 SELECT b.id AS id_campana, b.canal, b.nombre, b.desde, b.hasta, b.presupuesto, b.moneda, b.impresiones, b.clics, b.chats,
   coalesce(v.ventas, 0) AS ventas, coalesce(v.clientes_nuevos, 0) AS clientes_nuevos, coalesce(v.ingresos, 0) AS ingresos,
@@ -74,12 +76,14 @@ SELECT b.id AS id_campana, b.canal, b.nombre, b.desde, b.hasta, b.presupuesto, b
   CASE WHEN b.consumido_pen IS NULL AND b.cobrado_tarjeta_pen = 0 THEN 'falta anotar el gasto' WHEN coalesce(b.consumido_pen, 0) < b.cobrado_tarjeta_pen THEN 'cobros de la tarjeta' ELSE 'consumo anotado + IGV' END AS base_publicidad,
   coalesce(v.antes, 0) - greatest(b.consumido_pen, b.cobrado_tarjeta_pen) AS ganancia_neta,
   round(coalesce(v.ingresos, 0) / nullif(greatest(b.consumido_pen, b.cobrado_tarjeta_pen), 0), 2) AS retorno_ingresos,
-  coalesce(v.por_cobrar, 0) AS por_cobrar, v.sin_costo
+  coalesce(v.por_cobrar, 0) AS por_cobrar, v.sin_costo, coalesce(v.comision, 0) AS comision
 FROM b LEFT JOIN v ON v.id_campana = b.id;
 """
 
 
 def preparar():
+    import comisiones_pago
+    comisiones_pago.preparar()
     with engine.begin() as c:
         c.exec_driver_sql(ESQUEMA)
         c.execute(text("""INSERT INTO publicidad_campanas (canal, nombre, desde, hasta, moneda, presupuesto, frase, utm, patron_cobro, nota)
@@ -92,6 +96,26 @@ def campana(c):
     return c.execute(text("SELECT * FROM publicidad_campanas ORDER BY desde DESC, id DESC LIMIT 1")).mappings().one()
 
 
+def costo_linea(d, zigma):
+    """(costo total de la línea, de dónde sale): registrado | lista | 70% | recargo."""
+    n, u, pagado = int(d["cantidad"] or 0), float(d["costo_compra"] or 0), float(d["subtotal"] or 0)
+    desc = (d["descripcion"] or "").lower()
+    if (d["categoria"] or "").startswith("Estilo") and (d["macro_categoria"] or "").lower() == "lentes":
+        base = "registrado"
+        if not u:
+            try:
+                con = abs(float(d["medida"] or 0)) > 0
+            except ValueError:
+                con = False
+            u, base = zigma.get("lente-con-medida" if con else "lente-sin-medida", 0), "lista"
+        return n * (u + zigma.get("estuche-simple", 0)), base       # cada par va con su estuche
+    if not d["sku"] and ("comisi" in desc or "recargo" in desc):
+        return 0.0, "recargo"                                       # no es producto; su costo es la comisión (comisiones_pago)
+    if not u and "estuche simple" in desc:
+        u = zigma.get("estuche-simple", 0)
+    return (n * u, "registrado") if u else (round(pagado * SIN_COSTO, 2), "70%")
+
+
 def costos(c, id_venta):
     """Ingreso, costos y avisos de una venta."""
     v = c.execute(text("""SELECT v.*, e.envio_paga, e.costo_real, e.costo_servicio, e.id_venta AS moto,
@@ -100,24 +124,18 @@ def costos(c, id_venta):
     if not v:
         return None
     zigma = {t: float(x) for t, x in c.execute(text("SELECT tipo, costo FROM precios_zigma"))}
-    producto, sin, est = 0.0, [], []
+    producto, sin, est, lineas = 0.0, [], [], []
     for d in c.execute(text("""SELECT d.*, va.costo_compra, va.medida, p.categoria FROM detalleventa d
             LEFT JOIN variantes va ON va.sku = d.sku LEFT JOIN productos p ON p.id_producto = va.id_producto
-            WHERE d.id_venta = :i"""), {"i": id_venta}).mappings():
-        n, u = int(d["cantidad"] or 0), float(d["costo_compra"] or 0)
-        lente = (d["categoria"] or "").startswith("Estilo") and (d["macro_categoria"] or "").lower() == "lentes"
-        if not u and lente:
-            try:
-                con = abs(float(d["medida"] or 0)) > 0
-            except ValueError:
-                con = False
-            u = zigma.get("lente-con-medida" if con else "lente-sin-medida", 0)
+            WHERE d.id_venta = :i ORDER BY d.id_detalle"""), {"i": id_venta}).mappings():
+        costo, base = costo_linea(d, zigma)
+        if base == "lista":
             est.append(f"{d['sku']}: precio de lista")
-        if not u and "estuche simple" in (d["descripcion"] or "").lower():
-            u = zigma.get("estuche-simple", 0)
-        if not u:
-            sin.append(f"{d['sku'] or d['descripcion']} x{n}")
-        producto += n * (u + (zigma.get("estuche-simple", 0) if lente else 0))
+        elif base == "70%":
+            est.append(f"{d['sku'] or d['descripcion']}: 70 % de lo pagado")
+        producto += costo
+        lineas.append({"sku": d["sku"], "descripcion": d["descripcion"] or "", "categoria": d["categoria"], "macro_categoria": d["macro_categoria"],
+                       "cantidad": int(d["cantidad"] or 0), "subtotal": float(d["subtotal"] or 0), "costo": costo, "base": base})
     if v["moto"]:
         if v["envio_paga"] == "cliente":
             envio = 0.0
@@ -138,7 +156,8 @@ def costos(c, id_venta):
     except ValueError:
         debe = 0.0
     ingreso = float(v["total_venta"] or 0)
-    return {"ingreso": ingreso, "prod": producto, "envio": envio, "gan": ingreso - producto - envio, "debe": debe,
+    comision = float(c.execute(text("SELECT monto FROM comisiones_pago WHERE id_venta = :i"), {"i": id_venta}).scalar() or 0)
+    return {"ingreso": ingreso, "prod": producto, "envio": envio, "comision": comision, "gan": ingreso - producto - envio - comision, "debe": debe, "lineas": lineas,
             "sin": ", ".join(sin), "est": ", ".join(est), "fecha": v["fecha_venta"], "anulado": bool(v["anulado"]), "cliente": v["id_cliente"]}
 
 
@@ -152,12 +171,12 @@ def guardar_venta(c, id_campana, id_venta, via):
         c.execute(text("DELETE FROM publicidad_ventas WHERE id_campana = :k AND id_venta = :i"), {"k": id_campana, "i": id_venta})
         return False
     c.execute(text("""INSERT INTO publicidad_ventas (id_campana, id_venta, via, cliente_nuevo, fecha_venta, ingreso, costo_producto,
-            costo_envio, ganancia_antes_publicidad, por_cobrar, sin_costo, estimado)
-        VALUES (:k, :i, :via, :nuevo, :fecha, :ingreso, :prod, :envio, :gan, :debe, :sin, :est)
+            costo_envio, comision, ganancia_antes_publicidad, por_cobrar, sin_costo, estimado)
+        VALUES (:k, :i, :via, :nuevo, :fecha, :ingreso, :prod, :envio, :comision, :gan, :debe, :sin, :est)
         ON CONFLICT (id_campana, id_venta) DO UPDATE SET ingreso = EXCLUDED.ingreso, costo_producto = EXCLUDED.costo_producto,
-            costo_envio = EXCLUDED.costo_envio, ganancia_antes_publicidad = EXCLUDED.ganancia_antes_publicidad,
+            costo_envio = EXCLUDED.costo_envio, comision = EXCLUDED.comision, ganancia_antes_publicidad = EXCLUDED.ganancia_antes_publicidad,
             por_cobrar = EXCLUDED.por_cobrar, sin_costo = EXCLUDED.sin_costo, estimado = EXCLUDED.estimado, actualizado = now()"""),
-              {**r, "k": id_campana, "i": id_venta, "via": via, "nuevo": nuevo})
+              {**{k: x for k, x in r.items() if k != "lineas"}, "k": id_campana, "i": id_venta, "via": via, "nuevo": nuevo})
     return True
 
 
@@ -217,6 +236,7 @@ def mensaje(r):
     t = [f"📣 *{r['canal']}* ({r['desde']:%d/%m} al {r['hasta']:%d/%m})",
          f"💬 Chats: {r['chats']} · 🛒 Ventas: {r['ventas']}" + (f" ({r['clientes_nuevos']} clientes nuevos)" if r["ventas"] else ""), "",
          f"Ingresos: {s(r['ingresos'])}", f"− Productos: {s(r['costo_producto'])}", f"− Envíos: {s(r['costo_envio'])}",
+         *([f"− Comisión de tarjeta: {s(r['comision'])}"] if r["comision"] else []),
          f"− Publicidad: {s(r['costo_publicidad'])} ({r['base_publicidad']})",
          f"*{'✅ Ganancia' if neta >= 0 else '🔻 Falta recuperar'}: {s(abs(neta))}*"]
     if r["base_publicidad"] == "falta anotar el gasto":
