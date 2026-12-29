@@ -642,7 +642,16 @@ def seguir():
                     al_cliente = "¡Gracias! ✅ Registramos tus datos de envío. Te avisaremos cuando salga tu pedido. 💜"
                     aviso = (f"📋 {cli} mandó sus datos y los registré (dirección principal): {texto_dir}"
                              + (f". Venta {p['id_venta']} lista para despachar." if p["id_venta"] else "."))
-                    if tipo == "AGENCIA" and not ag:
+                    if tipo == "AGENCIA" and not ag and p["id_venta"]:      # se le proponen agencias cercanas; sigue envio_datos.py
+                        import envio_datos
+                        previa = envio_datos.agencia_de(c, p["id_direccion"])
+                        d_ag = {"nombre": datos.get("nombre"), "dni": datos.get("dni"), "telefono": datos.get("telefono"),
+                                "agencia": "Shalom", "destino": datos["agencia"], "observacion": datos.get("observacion")}
+                        al_cliente = envio_datos.esperar_agencia(c, p["id_venta"], p["id_cliente"], p["telefono"], p["linea"], d_ag, idd, previa)
+                        aviso = (f"📋 {cli} mandó sus datos y los registré (dirección principal): {texto_dir}.\n⚠️ No encontré la agencia Shalom "
+                                 f"exacta para «{datos['agencia']}» ({n_ag} coincidencias): le propuse alternativas o le pedí su ubicación. "
+                                 f"La venta {p['id_venta']} aún NO está lista para despachar.")
+                    elif tipo == "AGENCIA" and not ag:
                         aviso += (f"\n⚠️ No pude elegir la agencia Shalom exacta para «{datos.get('agencia')}» "
                                   f"({n_ag} coincidencias): elígela en la venta antes de registrar el envío.")
                     nota = f"dirección {idd}"
@@ -651,8 +660,8 @@ def seguir():
                 aviso = f"💬 {cli} respondió: «{' / '.join(t['contenido'] for t in textos)[:300]}». Atiéndelo tú."
             c.execute(text("UPDATE pedido_auto SET estado=:e, ultimo_leido=:u, nota=COALESCE(:n, nota), actualizado=NOW() WHERE id=:i"),
                       {"e": estado, "u": nuevos[-1]["id_mensaje"], "n": nota, "i": p["id"]})
-        if al_cliente:
-            enviar_cliente(p["id_cliente"], p["telefono"], p["linea"], al_cliente)
+        for m in ([al_cliente] if isinstance(al_cliente, str) else al_cliente or []):
+            enviar_cliente(p["id_cliente"], p["telefono"], p["linea"], m)
         if aviso:
             avisar_grupo(aviso)
         print(f"[pedido] {cli}: {r.get('respuesta')} → {estado}")
