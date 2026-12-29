@@ -14,7 +14,8 @@ Atribución: chat que trae la frase de la web (web_snippets/km_medicion_whatsapp
 que WooCommerce marcó como google/cpc de la campaña, o venta agregada a mano.
 Costo de producto: variantes.costo_compra; si falta y es lente, precios_zigma (con/sin medida). Lo que no tiene costo
 se lista en «sin_costo» y NO se inventa: la ganancia queda sobrestimada en ese monto.
-Costo de publicidad: consumido × (1 + IGV) × tipo de cambio si se anotó; si no, lo cobrado en la tarjeta.
+Costo de publicidad: el mayor entre lo consumido × (1 + IGV) × tipo de cambio (anotado) y lo cobrado en la tarjeta. La cuenta
+es pospago: el cobro llega el día 1 o al pasar el límite. La retención de US$ 10 del alta (compra #47) NO es un gasto.
 
     ./publicidad.py resumen [--json]        ./publicidad.py gasto 12.50 [--clics 70 --impresiones 900]
     ./publicidad.py venta 670 [--quitar]    ./publicidad.py pagos        ./publicidad.py diario [--seco]
@@ -69,10 +70,10 @@ SELECT b.id AS id_campana, b.canal, b.nombre, b.desde, b.hasta, b.presupuesto, b
   coalesce(v.ventas, 0) AS ventas, coalesce(v.clientes_nuevos, 0) AS clientes_nuevos, coalesce(v.ingresos, 0) AS ingresos,
   coalesce(v.costo_producto, 0) AS costo_producto, coalesce(v.costo_envio, 0) AS costo_envio,
   coalesce(v.antes, 0) AS ganancia_antes_publicidad, b.cobrado_tarjeta_pen, b.consumido, b.consumido_pen, b.gasto_al,
-  coalesce(b.consumido_pen, b.cobrado_tarjeta_pen) AS costo_publicidad,
-  CASE WHEN b.consumido_pen IS NULL THEN 'cobros de la tarjeta' ELSE 'consumo anotado + IGV' END AS base_publicidad,
-  coalesce(v.antes, 0) - coalesce(b.consumido_pen, b.cobrado_tarjeta_pen) AS ganancia_neta,
-  round(coalesce(v.ingresos, 0) / nullif(coalesce(b.consumido_pen, b.cobrado_tarjeta_pen), 0), 2) AS retorno_ingresos,
+  greatest(b.consumido_pen, b.cobrado_tarjeta_pen) AS costo_publicidad,
+  CASE WHEN b.consumido_pen IS NULL AND b.cobrado_tarjeta_pen = 0 THEN 'falta anotar el gasto' WHEN coalesce(b.consumido_pen, 0) < b.cobrado_tarjeta_pen THEN 'cobros de la tarjeta' ELSE 'consumo anotado + IGV' END AS base_publicidad,
+  coalesce(v.antes, 0) - greatest(b.consumido_pen, b.cobrado_tarjeta_pen) AS ganancia_neta,
+  round(coalesce(v.ingresos, 0) / nullif(greatest(b.consumido_pen, b.cobrado_tarjeta_pen), 0), 2) AS retorno_ingresos,
   coalesce(v.por_cobrar, 0) AS por_cobrar, v.sin_costo
 FROM b LEFT JOIN v ON v.id_campana = b.id;
 """
@@ -218,6 +219,8 @@ def mensaje(r):
          f"Ingresos: {s(r['ingresos'])}", f"− Productos: {s(r['costo_producto'])}", f"− Envíos: {s(r['costo_envio'])}",
          f"− Publicidad: {s(r['costo_publicidad'])} ({r['base_publicidad']})",
          f"*{'✅ Ganancia' if neta >= 0 else '🔻 Falta recuperar'}: {s(abs(neta))}*"]
+    if r["base_publicidad"] == "falta anotar el gasto":
+        t[-1] = "✍️ Falta el gasto: escribe aquí cuánto muestra Google Ads (total en US$) y calculo la ganancia."
     if r["por_cobrar"]:
         t.append(f"Por cobrar: {s(r['por_cobrar'])}")
     if r["sin_costo"]:
