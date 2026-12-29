@@ -5,7 +5,8 @@ envio_datos.py — Datos de envío del cliente cuando una preventa se convierte 
 2. Claude lee el chat. Si el cliente ya tiene dirección registrada → se le envían los datos para que confirme el destino.
    Si no tiene, pero ya los mandó por el chat → se registran y se le envían para confirmar. Si faltan → se le piden con el
    formulario de agencia o de motorizado, con lo que ya dijo puesto.
-3. seguir(): lee su respuesta → confirma / registra o corrige los datos / lo que no entienda va al grupo «Pedidos».
+   Lo que falte en la dirección registrada se completa con lo que ya mandó por el chat.
+3. seguir(): vuelve a leer la dirección (lo que se corrija en el panel manda) y lee su respuesta → confirma / registra o corrige los datos / lo que no entienda va al grupo «Pedidos».
 
 No escribe si: la venta se anuló, es recojo en tienda, el pedido automático (pedido_auto.py) ya le pidió la dirección de esa
 venta, o una persona ya acordó el envío con el cliente después de la venta. Los pedidos web tienen su propia confirmación.
@@ -21,6 +22,7 @@ import random
 import re
 import subprocess
 import sys
+import unicodedata
 
 from sqlalchemy import text
 
@@ -92,7 +94,10 @@ def asegurar(c):
                                                     -- esperando_gps / listo / humano / omitido / error
         atender_en TIMESTAMP NOT NULL, tipo TEXT, datos JSONB, id_direccion INTEGER, telefono TEXT, linea TEXT, mensaje TEXT,
         enviado_en TIMESTAMP, ultimo_leido INTEGER, recordatorios INTEGER DEFAULT 0, intentos INTEGER DEFAULT 0, nota TEXT,
-        creado TIMESTAMP DEFAULT NOW(), actualizado TIMESTAMP DEFAULT NOW())"""))
+        creado TIMESTAMP DEFAULT NOW(), actualizado TIMESTAMP DEFAULT NOW(), leida JSONB)"""))
+    # leida = la dirección tal como estaba al escribirle al cliente (ver al_dia)
+    if not c.execute(text("SELECT 1 FROM information_schema.columns WHERE table_name='envio_datos' AND column_name='leida'")).first():
+        c.execute(text("ALTER TABLE envio_datos ADD COLUMN IF NOT EXISTS leida JSONB"))
 
 
 def programar(c, id_venta, id_cliente):
@@ -114,9 +119,9 @@ def ya_pedido(c, id_venta):
 
 
 def _poner(id_, **k):
-    if "datos" in k:
-        k["datos"] = json.dumps(k["datos"], ensure_ascii=False)
-    sets = ", ".join(f"{x} = CAST(:{x} AS jsonb)" if x == "datos" else f"{x} = :{x}" for x in k)
+    for x in {"datos", "leida"} & set(k):
+        k[x] = json.dumps(k[x], ensure_ascii=False)
+    sets = ", ".join(f"{x} = CAST(:{x} AS jsonb)" if x in ("datos", "leida") else f"{x} = :{x}" for x in k)
     with engine.begin() as c:
         c.execute(text(f"UPDATE envio_datos SET {sets}, actualizado = NOW() WHERE id = :id_"), {**k, "id_": id_})
 
@@ -147,6 +152,70 @@ def de_direccion(r):
                     "distrito": r["distrito"], "referencia": r["referencia"], "gps": r["gps_link"], "observacion": r["observacion"]})
 
 
+_ABREV = {"c": "calle", "cl": "calle", "ca": "calle", "av": "avenida", "avda": "avenida", "jr": "jiron", "pj": "pasaje", "psj": "pasaje",
+          "psje": "pasaje", "pje": "pasaje", "mz": "manzana", "mza": "manzana", "lt": "lote", "lte": "lote", "urb": "urbanizacion",
+          "dpto": "departamento", "dep": "departamento", "depa": "departamento", "int": "interior", "prol": "prolongacion"}
+
+
+def _palabras(t):
+    t = unicodedata.normalize("NFD", (t or "").lower())
+    t = "".join(x for x in t if unicodedata.category(x) != "Mn")
+    return [_ABREV.get(p, p) for p in re.findall(r"[a-z]+|[0-9]+[a-z]?(?![a-z])|[0-9]+", t) if p not in ("nro", "numero", "num", "no", "n")]
+
+
+def misma_direccion(a, b):
+    """¿Es el mismo lugar escrito de otra forma? «Calle Electra Mz X lt 4» = «C. Electra Mz. X Lote.4»; también si una solo
+    añade un detalle (dpto., piso…). Ante la duda, False."""
+    a, b = sorted((_palabras(a), _palabras(b)), key=len)
+    if not a or a == b:
+        return bool(a)
+    if len(a) < 3 or not any(p[0].isdigit() for p in a) or b[:len(a)] != a:
+        return False
+    return len(b[len(a)]) > 2 and not b[len(a)][0].isdigit()      # «… 12 4» o «… 12 b» es otro número, no un detalle
+
+
+def mismo_lugar(d, e):
+    """misma_direccion con el distrito (si los dos lo tienen, debe coincidir)."""
+    dist = [_palabras(x.get("distrito")) for x in (d, e)]
+    return misma_direccion(d.get("direccion"), e.get("direccion")) and (not all(dist) or dist[0] == dist[1])
+
+
+def foto_direccion(c, id_cliente, id_direccion):
+    """Cómo está la dirección ahora, para reconocer después lo que corrija una persona. _ult = última dirección del cliente."""
+    r = c.execute(text("SELECT * FROM direcciones WHERE id_direccion=:i"), {"i": id_direccion or 0}).mappings().fetchone()
+    ult = c.execute(text("SELECT COALESCE(MAX(id_direccion), 0) FROM direcciones WHERE id_cliente=:c"), {"c": id_cliente}).scalar()
+    return {**(de_direccion(r) if r else {}), "_ult": ult}
+
+
+def al_dia(c, p):
+    """(tipo, datos, id_direccion) con lo que una persona haya corregido en el panel desde que se le escribió al cliente:
+    esas correcciones mandan sobre la copia guardada. También si le registró una dirección nueva y la dejó como principal."""
+    datos, leida = dict(p["datos"] or {}), p["leida"]
+    if leida and "_ult" in leida:
+        n = c.execute(text("""SELECT * FROM direcciones WHERE id_cliente=:c AND activo AND es_principal AND tipo_envio IN ('AGENCIA', 'MOTO')
+                              AND id_direccion > :u ORDER BY id_direccion DESC LIMIT 1"""),
+                      {"c": p["id_cliente"], "u": leida["_ult"]}).mappings().fetchone()
+        if n:
+            return n["tipo_envio"], {**{k: datos.get(k) for k in ("nombre", "dni", "telefono")},
+                                     **{k: v for k, v in de_direccion(n).items() if v}}, n["id_direccion"]
+    r = c.execute(text("SELECT * FROM direcciones WHERE id_direccion=:i AND activo AND tipo_envio IN ('AGENCIA', 'MOTO')"),
+                  {"i": p["id_direccion"] or 0}).mappings().fetchone()
+    if not r:
+        return p["tipo"], datos, None
+    base = leida or datos
+    datos.update({k: v for k, v in de_direccion(r).items() if v and v != base.get(k)})
+    return r["tipo_envio"], datos, r["id_direccion"]
+
+
+def completar_direccion(c, id_direccion, d):
+    """Llena en la dirección registrada solo lo que está vacío (lo que el cliente ya había mandado por el chat)."""
+    for col, k, n in (("nombre_receptor", "nombre", 100), ("telefono_receptor", "telefono", 20), ("dni_receptor", "dni", 20),
+                      ("referencia", "referencia", 500), ("gps_link", "gps", 500)):
+        if d.get(k):
+            c.execute(text(f"UPDATE direcciones SET {col}=:v WHERE id_direccion=:i AND COALESCE(TRIM({col}), '') = ''"),
+                      {"v": d[k][:n], "i": id_direccion})
+
+
 def ficha(tipo, d, cliente=False):
     """cliente=True: sin la observación, que puede tener notas internas."""
     return "\n".join(f"{et.replace(' (opcional)', '')}: {d[k]}" for et, k in FORM[tipo] if d.get(k) and not (cliente and k == "observacion"))
@@ -157,9 +226,11 @@ def formulario(tipo, d):
 
 
 def msg_confirmar(tipo, d):
+    f = faltantes(tipo, d)
     return (f"¡Gracias por tu compra! 💜 Para enviarte tu pedido, ¿nos confirmas que estos datos están bien?\n\n📦 "
             f"{'Envío por agencia' if tipo == 'AGENCIA' else 'Envío por motorizado'}\n{ficha(tipo, d, cliente=True)}\n\n"
-            "Respóndenos *SÍ* si está correcto, o envíanos lo que haya que corregir."
+            + ("Respóndenos *SÍ* si está correcto, o envíanos lo que haya que corregir." if not f else
+               f"Si está correcto, solo nos falta: *{', '.join(NOMBRES[k] for k in f)}*. Si hay algo que corregir, envíanoslo también.")
             + ("\nSi puedes, compártenos también el enlace de tu ubicación (GPS). 📍" if tipo == "MOTO" and not d.get("gps") else ""))
 
 
@@ -181,20 +252,39 @@ def direccion_registrada(c, id_cliente, tipo, id_preferida=None):
     return None
 
 
-def registrar(c, id_cliente, id_venta, tipo, d):
-    """Guarda la dirección como principal y la anota en la venta. Devuelve (id_direccion, texto, aviso)."""
+def registrar(c, id_cliente, id_venta, tipo, d, id_actual=None):
+    """Guarda la dirección como principal y la anota en la venta. Devuelve (id_direccion, texto, aviso).
+    Si id_actual es el mismo lugar (aunque esté escrito de otra forma), se actualiza esa en vez de crear otra."""
+    act = c.execute(text("SELECT * FROM direcciones WHERE id_direccion=:i AND id_cliente=:c AND activo AND tipo_envio=:t FOR UPDATE"),
+                    {"i": id_actual or 0, "c": id_cliente, "t": tipo}).mappings().fetchone()
+    if act:
+        a = de_direccion(act)
+        if not (mismo_lugar(a, d) if tipo == "MOTO" else (a["agencia"], a["destino"]) == (d.get("agencia"), d.get("destino"))):
+            act = None
     aviso, ag, sede, agencia = "", None, d.get("destino"), d.get("agencia")
     if tipo == "AGENCIA" and "shalom" in (agencia or "").lower():
         import views.agencia_shalom as vas
         agencia = "Shalom"
-        ag, n = pa.buscar_agencia(c, d["destino"])
-        if ag:
+        ag, n = ({"nombre": act["shalom_destino"]}, 1) if act and act["shalom_destino"] else pa.buscar_agencia(c, d["destino"])
+        if act and act["shalom_destino"]:
+            pass                                    # misma agencia ya elegida: no se vuelve a buscar
+        elif ag:
             sede = vas.sede_texto(ag)
         else:
             aviso = f"\n⚠️ No pude elegir la agencia Shalom exacta para «{d['destino']}» ({n} coincidencias): elígela en Seguimiento."
     c.execute(text("UPDATE direcciones SET es_principal=FALSE WHERE id_cliente=:c"), {"c": id_cliente})
     moto = tipo == "MOTO"
-    idd = c.execute(text("""INSERT INTO direcciones (id_cliente, tipo_envio, nombre_receptor, telefono_receptor, dni_receptor,
+    if act:
+        vals = {"nombre_receptor": (d.get("nombre") or "")[:100], "telefono_receptor": (d.get("telefono") or "")[:20],
+                "dni_receptor": (d.get("dni") or "")[:20], "observacion": d.get("observacion")}
+        if moto:
+            vals.update(direccion_texto=d["direccion"], distrito=d["distrito"][:50], referencia=d.get("referencia"), gps_link=d.get("gps"))
+        elif ag:
+            vals.update(shalom_destino=ag["nombre"], sede_entrega=sede[:100])
+        vals = {k: v for k, v in vals.items() if v}             # lo que no se sabe no borra lo que había
+        c.execute(text(f"UPDATE direcciones SET es_principal=TRUE, {', '.join(f'{k}=:{k}' for k in vals)} WHERE id_direccion=:i"),
+                  {**vals, "i": act["id_direccion"]})
+    idd = act["id_direccion"] if act else c.execute(text("""INSERT INTO direcciones (id_cliente, tipo_envio, nombre_receptor, telefono_receptor, dni_receptor,
             agencia_nombre, sede_entrega, direccion_texto, distrito, referencia, gps_link, observacion, activo, es_principal, shalom_destino)
         VALUES (:c, :t, :n, :tel, :dni, :ag, :sede, :dir, :dist, :ref, :gps, :obs, TRUE, TRUE, :sd) RETURNING id_direccion"""),
         {"c": id_cliente, "t": tipo, "n": (d.get("nombre") or "")[:100], "tel": (d.get("telefono") or "")[:20],
@@ -274,8 +364,16 @@ def planear(id_venta):
     if tipo == "RECOJO" or (not tipo and not reg and tv is None and "recojo" in (v["nota"] or "").lower()):
         return {**base, "accion": "omitir", "motivo": "recojo en tienda"}
     acordado = r.get("ya_acordado") is True
+    with engine.connect() as c:             # Claude tarda: se vuelve a leer por si la corrigieron mientras tanto
+        reg = direccion_registrada(c, v["id_cliente"], tv, v["dir_preventa"])
     if reg and not r.get("otra_direccion"):
-        base.update(tipo=reg["tipo_envio"], datos=de_direccion(reg), id_direccion=reg["id_direccion"])
+        dr = de_direccion(reg)
+        extra = ["nombre", "telefono"] + (["dni"] if reg["tipo_envio"] == "AGENCIA" else
+                                          ["referencia", "gps"] if not d["direccion"] or misma_direccion(d["direccion"], dr["direccion"]) else [])
+        dr.update({k: d[k] for k in extra if d[k] and not dr[k]})          # lo vacío, con lo que ya mandó por el chat
+        if not dr["telefono"] and re.fullmatch(r"519\d{8}", str(v["tel_cliente"] or "")):
+            dr["telefono"] = v["tel_cliente"][2:]                           # el de su WhatsApp, y lo confirma
+        base.update(tipo=reg["tipo_envio"], datos=dr, id_direccion=reg["id_direccion"])
         return {**base, "accion": "avisar" if acordado else "confirmar"}
     tipo = tipo or tv
     base.update(tipo=tipo, datos=d)
@@ -309,7 +407,11 @@ def atender(fila):
     if acc in ("registrar", "registrar_sin_escribir"):
         with engine.begin() as c:
             idd, _, aviso = registrar(c, p["id_cliente"], v, p["tipo"], p["datos"])
-    comun = {"tipo": p["tipo"], "datos": p["datos"], "id_direccion": idd, "nota": p.get("motivo")}
+    with engine.begin() as c:
+        if acc == "confirmar":
+            completar_direccion(c, idd, p["datos"])
+        leida = foto_direccion(c, p["id_cliente"], idd)
+    comun = {"tipo": p["tipo"], "datos": p["datos"], "id_direccion": idd, "nota": p.get("motivo"), "leida": leida}
     if acc in ("avisar", "registrar_sin_escribir"):
         _poner(fila["id"], estado="humano", **comun)
         pa.avisar_grupo(f"{cab}\nNo le escribí: {p.get('motivo') or 'ya se conversó con el cliente'}."
@@ -374,6 +476,8 @@ def _seguir_uno(p):
     if p["estado"] == "esperando_gps":                          # ya está registrado: solo interesa el enlace
         m = re.search(r"https?://\S*(?:maps|goo\.gl)\S*", " ".join(textos))
         if m:
+            with engine.connect() as c:
+                idd = al_dia(c, p)[2] or idd
             with engine.begin() as c:
                 c.execute(text("UPDATE direcciones SET gps_link=:g WHERE id_direccion=:i"), {"g": m.group(0), "i": idd})
             pa.avisar_grupo(f"{cab}\nMandó su ubicación GPS y la registré.")
@@ -384,41 +488,49 @@ def _seguir_uno(p):
         return
     r = claude_json(PROMPT_RESPUESTA.format(nuestro=p["mensaje"], respuesta="\n".join(textos)))
     dados = {k: v for k, v in limpiar(r.get("datos")).items() if v}
-    if r.get("respuesta") == "confirma" and p["estado"] == "esperando_confirmacion" and not set(dados) - {"gps"}:
+    with engine.connect() as c:             # la dirección como está AHORA, con lo que hayan corregido en el panel
+        tipo_act, actual, idd = al_dia(c, p)
+    confirma = r.get("respuesta") == "confirma" and p["estado"] == "esperando_confirmacion" and not set(dados) - {"gps"}
+    if confirma and not faltantes(tipo_act, actual):
         if dados.get("gps") and idd:
             with engine.begin() as c:
                 c.execute(text("UPDATE direcciones SET gps_link=:g WHERE id_direccion=:i"), {"g": dados["gps"], "i": idd})
         _poner(p["id"], estado="listo", ultimo_leido=leido)
         _enviar(p["id_cliente"], p["telefono"], p["linea"], "¡Perfecto! ✅ Lo enviamos con esos datos. Te avisaremos cuando salga tu pedido. 💜")
-        pa.avisar_grupo(f"{cab}\n✅ Confirmó sus datos de envío:\n{ficha(p['tipo'], {**(p['datos'] or {}), **dados})}")
+        pa.avisar_grupo(f"{cab}\n✅ Confirmó sus datos de envío:\n{ficha(tipo_act, {**actual, **dados})}")
         return
-    if not dados or r.get("respuesta") == "otro":
+    if (not dados and not confirma) or r.get("respuesta") == "otro":
         _poner(p["id"], estado="humano", ultimo_leido=leido)
         pa.avisar_grupo(f"{cab}\n💬 Respondió: «{' / '.join(textos)[:300]}». Atiéndelo tú.")
         return
     # datos nuevos o corregidos: se suman a lo que ya se sabía
-    tipo = r.get("tipo") if r.get("tipo") in REQ else p["tipo"]
-    previo = {k: v for k, v in (p["datos"] or {}).items() if tipo == p["tipo"] or k in ("nombre", "dni", "telefono")}
-    if dados.get("direccion") and dados["direccion"] != previo.get("direccion") and not dados.get("gps"):
+    tipo = r.get("tipo") if r.get("tipo") in REQ else tipo_act
+    previo = {k: v for k, v in actual.items() if tipo == tipo_act or k in ("nombre", "dni", "telefono")}
+    if dados.get("direccion") and not mismo_lugar({"distrito": previo.get("distrito"), **dados}, previo):
         previo.update(gps=None, referencia=None)                # eran de la dirección anterior
+    if dados.get("nombre") and set(_palabras(dados["nombre"])) < set(_palabras(previo.get("nombre"))):
+        dados.pop("nombre")                                     # «soy Stefany» no recorta el nombre completo que ya se tenía
     d = limpiar({**previo, **dados})
     f = faltantes(tipo, d)
     if f:
+        with engine.connect() as c:
+            leida = foto_direccion(c, p["id_cliente"], idd)
         if (p["recordatorios"] or 0) >= 1:
             _poner(p["id"], estado="humano", datos=d, tipo=tipo, ultimo_leido=leido)
             pa.avisar_grupo(f"{cab}\n📋 Sus datos siguen incompletos (falta {', '.join(NOMBRES[k] for k in f)}). Atiéndelo tú.\n{ficha(tipo, d)}")
             return
         msg = "¡Gracias! 🙌 Nos falta: " + ", ".join(NOMBRES[k] + (" (revisa el número)" if k == "dni" and d.get("dni") else "") for k in f) + "."
-        _poner(p["id"], estado="esperando_datos", datos=d, tipo=tipo, ultimo_leido=leido, recordatorios=1, mensaje=msg,
+        _poner(p["id"], estado="esperando_datos", datos=d, tipo=tipo, id_direccion=idd, leida=leida, ultimo_leido=leido, recordatorios=1, mensaje=msg,
                enviado_en=dt.datetime.now())
         _enviar(p["id_cliente"], p["telefono"], p["linea"], msg)
         return
     with engine.begin() as c:
-        idd, txt, aviso = registrar(c, p["id_cliente"], p["id_venta"], tipo, d)
+        idd, txt, aviso = registrar(c, p["id_cliente"], p["id_venta"], tipo, d, id_actual=idd)
+        leida = foto_direccion(c, p["id_cliente"], idd)
     sin_gps = tipo == "MOTO" and not d.get("gps")
     msg = ("¡Gracias! ✅ Registramos tus datos de envío. Te avisaremos cuando salga tu pedido. 💜"
            + ("\nSi puedes, compártenos también el enlace de tu ubicación (GPS). 📍" if sin_gps else ""))
-    _poner(p["id"], estado="esperando_gps" if sin_gps else "listo", datos=d, tipo=tipo, id_direccion=idd, ultimo_leido=leido,
+    _poner(p["id"], estado="esperando_gps" if sin_gps else "listo", datos=d, tipo=tipo, id_direccion=idd, leida=leida, ultimo_leido=leido,
            mensaje=msg, enviado_en=dt.datetime.now())
     _enviar(p["id_cliente"], p["telefono"], p["linea"], msg)
     pa.avisar_grupo(f"{cab}\n📋 Mandó sus datos y los registré:\n{ficha(tipo, d)}{aviso}")
