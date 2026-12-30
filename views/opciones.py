@@ -42,7 +42,7 @@ def render_motor_whatsapp():
 
 
 def render_actualizar_waha():
-    """Botón para actualizar WAHA; solo se habilita cuando GitHub tiene una versión más nueva que la instalada."""
+    """Botón para actualizar WAHA; solo se habilita cuando Docker Hub ya tiene una versión más nueva que la instalada."""
     from waha_motor import estado_actualizacion, actualizar_waha, CONTENEDORES
 
     st.divider()

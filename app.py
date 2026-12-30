@@ -155,7 +155,7 @@ def main():
 # ==========================================
         # 🔄 RADAR DE ACTUALIZACIONES DE WAHA
         # ==========================================
-        # Misma revisión que Opciones → Motor WhatsApp (GitHub se consulta como máximo cada 6 horas)
+        # Misma revisión que Opciones → Motor WhatsApp (Docker Hub se consulta como máximo cada 6 horas)
         try:
             from waha_motor import estado_actualizacion
             _upd = estado_actualizacion()

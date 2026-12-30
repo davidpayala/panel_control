@@ -141,8 +141,8 @@ def url_media(media_url, motor=None):
 SERVICIOS_COMPOSE = {"GOWS": "waha-gows", "NOWEB": "waha-noweb", "WEBJS": "waha"}
 IMAGEN_WAHA = "devlikeapro/waha:latest"
 _DIR_PROYECTO = os.path.dirname(os.path.abspath(__file__))
-_CACHE_GITHUB_SEG = 6 * 3600
-_cache_github = {"t": 0.0, "version": None}
+_CACHE_DOCKER_SEG = 6 * 3600
+_cache_docker = {"t": 0.0, "version": None}
 
 
 def _a_tupla(version):
@@ -151,19 +151,26 @@ def _a_tupla(version):
 
 
 def ultima_version_waha(forzar=False):
-    """Última versión publicada de WAHA en GitHub (se consulta como máximo cada 6 horas)."""
+    """Última versión de WAHA que YA se puede descargar de Docker Hub (se consulta como máximo cada 6 horas).
+    No se usa GitHub: anuncia la versión antes de que exista la imagen (la 2026.12.1 se anunció y su imagen falló).
+    La versión es la etiqueta «latest-X.Y.Z» que apunta a la misma imagen que «latest», la que baja el botón."""
+    import re
     import requests
-    if not forzar and _cache_github["version"] and time.time() - _cache_github["t"] < _CACHE_GITHUB_SEG:
-        return _cache_github["version"]
+    if not forzar and _cache_docker["version"] and time.time() - _cache_docker["t"] < _CACHE_DOCKER_SEG:
+        return _cache_docker["version"]
     try:
-        r = requests.get("https://api.github.com/repos/devlikeapro/waha/releases/latest", timeout=5)
+        r = requests.get("https://hub.docker.com/v2/repositories/devlikeapro/waha/tags",
+                         params={"name": "latest", "page_size": 50, "ordering": "last_updated"}, timeout=5)
         if r.status_code == 200:
-            v = (r.json().get("tag_name") or "").lstrip("vV")
-            if v:
-                _cache_github.update(t=time.time(), version=v)
+            digests = {t["name"]: t.get("digest") for t in r.json().get("results", [])}
+            actual = digests.get("latest")
+            versiones = [n[len("latest-"):] for n, d in digests.items()
+                         if actual and d == actual and re.fullmatch(r"latest-\d+(\.\d+)+", n)]
+            if versiones:
+                _cache_docker.update(t=time.time(), version=max(versiones, key=_a_tupla))
     except Exception:
         pass
-    return _cache_github["version"]
+    return _cache_docker["version"]
 
 
 def version_instalada(motor):
@@ -180,7 +187,7 @@ def version_instalada(motor):
 
 def estado_actualizacion(forzar=False):
     """{'ultima': '2026.11.1', 'instaladas': {motor: versión}, 'pendientes': [motores desactualizados]}.
-    Solo revisa los motores en uso. 'pendientes' está vacío si no hay nada nuevo o no se pudo consultar GitHub."""
+    Solo revisa los motores en uso. 'pendientes' está vacío si no hay nada nuevo o no se pudo consultar Docker Hub."""
     ultima = ultima_version_waha(forzar)
     instaladas = {m: version_instalada(m) for m in motores_en_uso()}
     pendientes = [m for m, v in instaladas.items()
@@ -213,7 +220,7 @@ def actualizar_waha(motores):
     if not correr(["docker", "compose", "pull", *servicios], 900):
         return False, "Falló la descarga de la imagen nueva (WAHA sigue funcionando con la versión anterior).", "\n\n".join(log)
     if antes and _id_imagen() == antes:
-        return False, ("Docker Hub todavía no tiene la imagen nueva (GitHub la anuncia antes). "
+        return False, ("La descarga no trajo una imagen distinta de la que ya estaba. "
                        "No se tocó nada; inténtalo de nuevo en unas horas."), "\n\n".join(log)
     if not correr(["docker", "compose", "up", "-d", *servicios], 300):
         return False, "La imagen se descargó pero falló al recrear el contenedor. Revisa el log.", "\n\n".join(log)
