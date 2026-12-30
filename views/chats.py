@@ -853,19 +853,6 @@ def render_chat():
                         except Exception as e:
                             st.error(f"Error al actualizar estado: {e}")
 
-                    if id_cli_estado:
-                        with st.popover("🕘 Historial de estado", use_container_width=True):
-                            try:
-                                estado_cliente.asegurar()
-                                cambios_est = estado_cliente.historial(id_cli_estado)
-                            except Exception as e:
-                                cambios_est = []
-                                st.caption(f"No disponible: {e}")
-                            for h_e in cambios_est:
-                                st.markdown(f"**{h_e.fecha:%d-%m %H:%M}** · {h_e.antes or '—'} → **{h_e.despues or '—'}**  \n:gray[{h_e.origen}]")
-                            if not cambios_est:
-                                st.caption("Sin cambios desde el 30-dic-2026, cuando empezó este registro.")
-
                 with c_head_3:
                     nivel_z = info.nivel_zombie if info and hasattr(info, 'nivel_zombie') and info.nivel_zombie is not None else 0
                     niveles_map = {
@@ -1114,7 +1101,7 @@ def render_chat():
                 # --- 🛠️ OPCIONES ADICIONALES (AL FINAL DEL CHAT) ---
                 st.write("")
                 with st.expander("🛠️ Opciones Adicionales", expanded=False):
-                    tab_info_dir, tab_galeria_img, tab_compras = st.tabs(["🏠 Dirección Principal", "🖼️ Galería de Imágenes", "🛍️ Historial de Compras"])
+                    tab_info_dir, tab_galeria_img, tab_compras, tab_estados = st.tabs(["🏠 Dirección Principal", "🖼️ Galería de Imágenes", "🛍️ Historial de Compras", "🕘 Historial de Estado"])
                     
                     with tab_info_dir:
                         texto_cobro = f"  \n**⚠️ Monto por cobrar:** S/ {pendiente_pago:.2f}" if pendiente_pago > 0 else ""
@@ -1164,6 +1151,19 @@ def render_chat():
 
                     with tab_compras:
                         mostrar_resumen_compras_chat(str(chat_actual))
+
+                    with tab_estados:
+                        cambios_est = []
+                        if id_cli_estado:
+                            try:
+                                estado_cliente.asegurar()
+                                cambios_est = estado_cliente.historial(id_cli_estado, 15)
+                            except Exception as e:
+                                st.caption(f"No disponible: {e}")
+                        for h_e in cambios_est:
+                            st.markdown(f"**{h_e.fecha:%d-%m %H:%M}** · {h_e.antes or '—'} → **{h_e.despues or '—'}**  \n:gray[{h_e.origen}]")
+                        if not cambios_est:
+                            st.caption("Sin cambios desde el 30-dic-2026, cuando empezó este registro.")
 
             except Exception as e:
                 st.error(f"Error detallado en el chat: {str(e)}")
