@@ -1,5 +1,6 @@
 """
-envio_datos.py — Datos de envío del cliente cuando una preventa se convierte en venta (pedido del usuario, 23-dic-2026).
+envio_datos.py — Datos de envío del cliente cuando una preventa se convierte en venta (pedido del usuario, 23-dic-2026) o se
+registra una venta directa por motorizado o agencia en «Nueva Venta» (30-dic-2026; ver directas()).
 
 1. preventas.convertir() pone al cliente en «Venta» y llama a programar(): a los 10 minutos se atiende (cron cada minuto).
 2. Claude lee el chat. Si el cliente ya tiene dirección registrada → se le envían los datos para que confirme el destino.
@@ -34,6 +35,7 @@ import pedido_auto as pa
 
 ESPERA_MIN = 10
 DESDE = "2026-12-23 12:20"         # preventas convertidas antes de activar esto: no se atienden
+DIRECTAS_DESDE = "2026-12-30 12:00"  # ventas directas anteriores: no se atienden
 DIAS_CHAT = 30
 CAMPOS = ["nombre", "dni", "telefono", "agencia", "destino", "direccion", "distrito", "referencia", "gps", "observacion"]
 REQ = {"AGENCIA": ["nombre", "dni", "telefono", "agencia", "destino"], "MOTO": ["nombre", "direccion", "distrito", "telefono"]}
@@ -69,7 +71,8 @@ CHAT (últimos días, de más antiguo a más nuevo):
 """ + EXPLICA + """
 - otra_direccion: true solo si hay dirección registrada y el cliente pidió para esta compra un destino claramente distinto.
 - ya_acordado: true solo si, DESPUÉS de registrada la venta, la tienda (una persona) ya le confirmó los datos o el destino del
-  envío, o ya se los pidió. Un «gracias» o «pago conforme» no cuenta."""
+  envío, o ya se los pidió. Tiene que haberse mostrado o pedido la dirección exacta (o la agencia y sede). NO cuentan: un «gracias» o
+  «pago conforme», cómo pagar, el día de entrega, ni el resumen del pedido que solo nombra el distrito («Envío Chorrillos - Gratis»)."""
 
 PROMPT_RESPUESTA = """Una tienda le escribió esto a su cliente por WhatsApp:
 ---
@@ -115,6 +118,42 @@ def programar(c, id_venta, id_cliente):
     c.execute(text("""INSERT INTO envio_datos (id_venta, id_cliente, atender_en)
                       VALUES (:v, :c, NOW() + make_interval(mins => :m)) ON CONFLICT (id_venta) DO NOTHING"""),
               {"v": int(id_venta), "c": int(id_cliente), "m": ESPERA_MIN})
+
+
+def directas(c):
+    """Ventas directas del panel (sin preventa, ni de la web ni de Mercado Libre) que aún no están en la cola: se atienden a los
+    10 minutos de registradas. El cliente pasa a «Venta» solo si estaba en etapa 0 o 1: si ya lo movieron a otra, se respeta."""
+    hay = set(c.execute(text("SELECT table_name FROM information_schema.tables WHERE table_name IN ('pedidos_web', 'pedidos_ml', 'pedido_auto')")).scalars())
+    fuera = " ".join(f"AND NOT EXISTS (SELECT 1 FROM {t} x WHERE x.id_venta = v.id_venta)" for t in sorted(hay))
+    filas = c.execute(text(f"""INSERT INTO envio_datos (id_venta, id_cliente, atender_en)
+        SELECT v.id_venta, v.id_cliente, v.fecha_venta + make_interval(mins => :m) FROM ventas v
+        WHERE v.fecha_venta >= CAST(:d AS timestamp) AND v.fecha_venta > NOW() - INTERVAL '12 hours'
+          AND v.fecha_venta < NOW() - INTERVAL '1 minute' AND v.id_cliente IS NOT NULL AND NOT COALESCE(v.anulado, FALSE)
+          AND v.tipo_envio IN ('Motorizado', 'Agencia') AND COALESCE(v.nota, '') NOT LIKE 'Web #%'
+          AND NOT EXISTS (SELECT 1 FROM preventas p WHERE p.id_venta = v.id_venta) {fuera}
+        ON CONFLICT (id_venta) DO NOTHING RETURNING id_venta, id_cliente"""), {"m": ESPERA_MIN, "d": DIRECTAS_DESDE}).fetchall()
+    for f in filas:
+        c.execute(text("""UPDATE clientes cl SET estado = 'Venta', id_etapa = COALESCE(
+                            (SELECT id_etapa FROM etapascliente WHERE LOWER(TRIM(subgrupo)) = 'venta' LIMIT 1), cl.id_etapa)
+                          WHERE cl.id_cliente = :c AND (cl.id_etapa IS NULL OR cl.id_etapa IN
+                            (SELECT id_etapa FROM etapascliente WHERE LOWER(TRIM(grupo)) IN ('etapa 0', 'etapa 1')))"""), {"c": f.id_cliente})
+        print(f"[envio] venta {f.id_venta} (directa): en cola")
+
+
+def direccion_de_venta(c, id_cliente, nota):
+    """La dirección guardada que se eligió al registrar la venta (queda escrita en la nota), aunque no sea la principal."""
+    nota = f" {_unir(nota)} "
+    for r in c.execute(text("""SELECT * FROM direcciones WHERE id_cliente=:c AND activo ORDER BY es_principal DESC NULLS LAST, id_direccion DESC"""),
+                       {"c": id_cliente}).mappings():
+        t = (_unir(f"{r['direccion_texto']} - {r['distrito']}") if r["tipo_envio"] == "MOTO" and r["direccion_texto"] and r["distrito"] else
+             _unir(f"{r['agencia_nombre']} - {r['sede_entrega']}") if r["tipo_envio"] == "AGENCIA" and r["agencia_nombre"] and r["sede_entrega"] else "")
+        if t and f": {t} " in nota:
+            return r["id_direccion"]
+    return None
+
+
+def _unir(t):
+    return " ".join(str(t or "").lower().split())
 
 
 def ya_pedido(c, id_venta):
@@ -483,7 +522,8 @@ def planear(id_venta):
         u = c.execute(text("""SELECT telefono, session_name FROM mensajes WHERE id_cliente=:c AND session_name IS NOT NULL
                               ORDER BY fecha DESC LIMIT 1"""), {"c": v["id_cliente"]}).fetchone()
         tv = tipo_de_venta(v["tipo_envio"])
-        reg = direccion_registrada(c, v["id_cliente"], tv, v["dir_preventa"])
+        preferida = v["dir_preventa"] or direccion_de_venta(c, v["id_cliente"], v["nota"])
+        reg = direccion_registrada(c, v["id_cliente"], tv, preferida)
     base["telefono"], base["linea"] = (u.telefono if u else v["tel_cliente"]), (u.session_name if u else "principal")
     if not base["telefono"]:
         return {**base, "accion": "avisar", "motivo": "el cliente no tiene WhatsApp registrado"}
@@ -499,7 +539,7 @@ def planear(id_venta):
         return {**base, "accion": "omitir", "motivo": "recojo en tienda"}
     acordado = r.get("ya_acordado") is True
     with engine.connect() as c:             # Claude tarda: se vuelve a leer por si la corrigieron mientras tanto
-        reg = direccion_registrada(c, v["id_cliente"], tv, v["dir_preventa"])
+        reg = direccion_registrada(c, v["id_cliente"], tv, preferida)
     if reg and not r.get("otra_direccion"):
         dr = de_direccion(reg)
         extra = ["nombre", "telefono"] + (["dni"] if reg["tipo_envio"] == "AGENCIA" else
@@ -544,6 +584,9 @@ def atender(fila):
     with engine.begin() as c:
         if acc == "confirmar":
             completar_direccion(c, idd, p["datos"])
+            # la que se confirma es la que usan Seguimiento y la lista de E-service (toman la principal)
+            c.execute(text("""UPDATE direcciones SET es_principal = (id_direccion = :i) WHERE id_cliente = :c
+                              AND COALESCE(es_principal, FALSE) <> (id_direccion = :i)"""), {"i": idd, "c": p["id_cliente"]})
         leida = foto_direccion(c, p["id_cliente"], idd)
         msgs, nombres = ((proponer(c, p["datos"]["destino"], compra=True)) if acc == "registrar" and falta_agencia(c, p["tipo"], p["datos"], idd)
                          else (None, None))
@@ -699,6 +742,7 @@ def procesar():
                 WHERE p.estado='convertida' AND p.id_venta IS NOT NULL AND p.convertida_en > CAST(:d AS timestamp)
                   AND e.id IS NULL"""), {"d": DESDE}).fetchall():
             programar(c, r.id_venta, r.id_cliente)
+        directas(c)
         viejas = c.execute(text("""UPDATE envio_datos SET estado='omitido', nota='pasaron más de 12 horas sin poder atenderla', actualizado=NOW()
             WHERE estado='programado' AND atender_en < NOW() - INTERVAL '12 hours' RETURNING id_venta""")).fetchall()
         filas = c.execute(text("""UPDATE envio_datos SET estado='procesando', actualizado=NOW()
