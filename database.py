@@ -1,4 +1,5 @@
 import os
+import sys
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
 
@@ -20,6 +21,8 @@ engine = create_engine(
     pool_size=5,          # Limita conexiones simultáneas para ahorrar RAM
     max_overflow=10,
     connect_args={
+        # qué programa hace cada cambio (lo usa el historial de estados, estado_cliente.py)
+        "application_name": {"streamlit": "panel"}.get(os.path.basename(sys.argv[0] or ""), os.path.basename(sys.argv[0] or "") or "python")[:60],
         "keepalives": 1,
         "keepalives_idle": 30,
         "keepalives_interval": 10,

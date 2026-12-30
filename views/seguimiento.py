@@ -6,6 +6,7 @@ from database import engine
 from datetime import datetime, timedelta
 import envios_moto
 import eservice_salida
+import estado_cliente
 
 class _FilaEnvio:
     """Fila de pandas → objeto con los campos de envios_moto (para envios_moto.resumen_texto)."""
@@ -311,6 +312,7 @@ def render_seguimiento():
         try:
             cambios = 0
             with engine.begin() as conn:
+                estado_cliente.origen(conn, "Seguimiento · tabla")
                 for index, row in df_editado.iterrows():
                     id_cliente_nativo = int(row['id_cliente'])
                     o = orig_por_id.get(id_cliente_nativo)
@@ -380,7 +382,11 @@ def render_seguimiento():
                     """), {"sd": datos['shalom_destino'], "idc": int(id_cliente),
                            "id_dir": int(id_direccion) if pd.notna(id_direccion) and str(id_direccion).strip().lower() not in ['', 'nan', 'none'] and int(id_direccion) > 0 else None})
 
-                if datos.get('nuevo_estado'):
+                cargado = st.session_state.get('df_seguimiento_cache')
+                fila = cargado[cargado['id_cliente'] == id_cliente] if cargado is not None else None
+                # el formulario trae siempre un estado: solo se escribe si lo cambiaron aquí
+                if datos.get('nuevo_estado') and (fila is None or fila.empty or datos['nuevo_estado'] != fila.iloc[0]['estado']):
+                    estado_cliente.origen(conn, "Seguimiento · datos de envío")
                     id_etapa_val = mapa_subgrupo_id.get(datos['nuevo_estado'])
                     id_etapa_nativo = int(id_etapa_val) if pd.notnull(id_etapa_val) else None
                     conn.execute(text("""

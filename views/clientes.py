@@ -166,8 +166,12 @@ def render_clientes():
 
             # Guardado rápido desde la tabla
             if st.button("💾 Guardar Cambios Rápidos", type="primary"):
+                import estado_cliente
                 with engine.begin() as conn:
+                    estado_cliente.origen(conn, "Clientes · tabla")
                     for idx, row in edited_df.iterrows():
+                        # el estado solo se escribe si se cambió aquí: si no, se devolvería el que había al abrir la pantalla
+                        cambia_est = str(row['estado']) != str(df_view.loc[idx, 'estado'])
                         id_etapa_val = mapa_subgrupo_id.get(row['estado'])
                         nia_val = row['nombre_ia'] if pd.notna(row['nombre_ia']) else ""
                         exc_val = bool(row['excluir_publicidad'])
@@ -175,9 +179,10 @@ def render_clientes():
                         
                         conn.execute(text("""
                             UPDATE clientes 
-                            SET nombre_corto=:nc, nombre_ia=:nia, estado=:est, id_etapa=:id_etapa, excluir_publicidad=:exc, activo=:act
+                            SET nombre_corto=:nc, nombre_ia=:nia, estado=CASE WHEN :ce THEN :est ELSE estado END,
+                                id_etapa=CASE WHEN :ce THEN CAST(:id_etapa AS integer) ELSE id_etapa END, excluir_publicidad=:exc, activo=:act
                             WHERE id_cliente=:id
-                        """), {"nc": row['nombre_corto'], "nia": nia_val, "est": row['estado'], "id_etapa": id_etapa_val, "exc": exc_val, "act": act_val, "id": row['id_cliente']})
+                        """), {"ce": cambia_est, "nc": row['nombre_corto'], "nia": nia_val, "est": row['estado'], "id_etapa": id_etapa_val, "exc": exc_val, "act": act_val, "id": row['id_cliente']})
                 st.success("Cambios guardados.")
                 time.sleep(1)
                 st.rerun()
@@ -273,15 +278,18 @@ def render_clientes():
                             
                             nuevo_activo_val = False if bloquear_cliente else True
 
+                            import estado_cliente
                             with engine.begin() as conn:
+                                estado_cliente.origen(conn, "Clientes · ficha")
                                 conn.execute(text("""
                                     UPDATE clientes 
-                                    SET nombre_corto=:nc, nombre_ia=:nia, nombre=:n, apellido=:a, etiquetas=:e, estado=:est, id_etapa=:id_etapa, excluir_publicidad=:exc, activo=:act, google_id=:gid,
+                                    SET nombre_corto=:nc, nombre_ia=:nia, nombre=:n, apellido=:a, etiquetas=:e, estado=CASE WHEN :ce THEN :est ELSE estado END,
+                                        id_etapa=CASE WHEN :ce THEN CAST(:id_etapa AS integer) ELSE id_etapa END, excluir_publicidad=:exc, activo=:act, google_id=:gid,
                                         es_conflictivo=:conf, es_comprador=:comp, detalle_personalidad=:det
                                     WHERE id_cliente=:id
                                 """), {
                                     "nc": new_nombre, "nia": new_nombre_ia, "n": new_real_nombre, "a": new_apellido,
-                                    "e": new_etiquetas, "est": new_estado, "id_etapa": id_etapa_val, "exc": new_excluir, "act": nuevo_activo_val, "gid": nuevo_google_id_db, "id": id_cli_sel,
+                                    "e": new_etiquetas, "est": new_estado, "ce": new_estado != (curr_est if curr_est in estados_opciones else estados_opciones[0]), "id_etapa": id_etapa_val, "exc": new_excluir, "act": nuevo_activo_val, "gid": nuevo_google_id_db, "id": id_cli_sel,
                                     "conf": new_conf, "comp": new_comp, "det": (new_detalle or "").strip() or None
                                 })
                                 

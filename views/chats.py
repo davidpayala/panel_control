@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 
 from streamlit.config import cat
 from database import engine 
+import estado_cliente
 import re 
 from views.chats_grupos import contenido_html
 
@@ -784,49 +785,86 @@ def render_chat():
                         opciones_selectbox.insert(0, estado_actual_cliente)
                         idx_estado = 0
                     
-                    # Si el estado cambió fuera de esta pantalla (rastreo Shalom, bots, otra persona), el selector se pone
-                    # al día con la base en vez de devolverle el valor viejo que recordaba.
-                    # Hay que ASIGNARLO: si solo se borra la clave, el navegador sigue mostrando el valor viejo y lo reenvía
-                    # (29-dic: una venta recién convertida volvió a «Interesado en venta» por eso).
-                    if (st.session_state.get(f"st_db_{chat_actual}") != estado_actual_clean
-                            or st.session_state.get(f"st_{chat_actual}") not in opciones_selectbox):
-                        st.session_state[f"st_{chat_actual}"] = opciones_selectbox[idx_estado]
-                    st.session_state[f"st_db_{chat_actual}"] = estado_actual_clean
-                    nuevo_estado = st.selectbox("Estado del Cliente:", opciones_selectbox, key=f"st_{chat_actual}", label_visibility="collapsed")
-                    
-                    if str(nuevo_estado).strip().lower() != estado_actual_clean:
-                        id_etapa_val = mapa_subgrupo_id.get(nuevo_estado)
-                        es_sin_empezar = (str(nuevo_estado).strip().lower() == "sin empezar")
-                        
+                    # Cada vez que el estado cambia en la base se dibuja un selector NUEVO (otra clave): lo que el navegador
+                    # recordaba del anterior ya no puede volver a guardarse (29 y 30-dic: Zaida y Mei).
+                    if st.session_state.get(f"st_db_{chat_actual}") != estado_actual_clean:
+                        st.session_state[f"st_db_{chat_actual}"] = estado_actual_clean
+                        st.session_state[f"st_ver_{chat_actual}"] = st.session_state.get(f"st_ver_{chat_actual}", 0) + 1
+                    clave_st = f"st_{chat_actual}_{st.session_state.get(f'st_ver_{chat_actual}', 0)}"
+                    nuevo_estado = st.selectbox("Estado del Cliente:", opciones_selectbox, index=idx_estado, key=clave_st, label_visibility="collapsed")
+                    id_cli_estado = int(info.id_cliente) if info else None
+
+                    def _otro_selector():
+                        st.session_state[f"st_ver_{chat_actual}"] = st.session_state.get(f"st_ver_{chat_actual}", 0) + 1
+
+                    def _guardar_estado(saldar=()):
+                        try:
+                            ok = estado_cliente.cambiar(id_cli_estado, estado_actual_cliente, nuevo_estado, mapa_subgrupo_id.get(nuevo_estado),
+                                                        "Chat", saldar)
+                        except Exception as e:
+                            st.error(f"Error al actualizar estado: {e}")
+                            return
+                        if not ok:
+                            st.toast("⚠️ El estado de este cliente cambió mientras tanto: no se guardó. Revisa el actual.")
+                            _otro_selector()
+                        st.rerun()
+
+                    if str(nuevo_estado).strip().lower() != estado_actual_clean and id_cli_estado:
+                        rango = {str(e).strip().lower(): n for n, es in enumerate((estados_e0, estados_e1, estados_e2, estados_e3, estados_e4)) for e in es}
+                        r_de, r_a = rango.get(estado_actual_clean), rango.get(str(nuevo_estado).strip().lower())
+                        con_saldo = estado_cliente.ventas_con_saldo(id_cli_estado) if r_a == 0 else []
+                        if con_saldo or (r_de is not None and r_a is not None and r_a < r_de):
+                            # retrocede de etapa (o queda dinero por cobrar): nada se guarda hasta confirmarlo
+                            with st.container(border=True):
+                                st.warning(f"¿Regresar a **{nombre}** de «{estado_actual_cliente}» a «{nuevo_estado}»? Es una etapa anterior."
+                                           if r_de is not None and r_a is not None and r_a < r_de else
+                                           f"¿Pasar a **{nombre}** a «{nuevo_estado}»? Tiene un saldo por cobrar.")
+                                saldar = []
+                                for v_s in con_saldo:
+                                    if st.checkbox(f"La venta #{v_s['id_venta']} ya se cobró: poner su saldo de S/ {float(v_s['saldo']):.2f} en S/ 0",
+                                                   value=bool(v_s['entregada'] or r_de == 4), key=f"{clave_st}_s{v_s['id_venta']}"):
+                                        saldar.append(v_s['id_venta'])
+                                    elif not v_s['entregada']:
+                                        st.caption(f"La venta #{v_s['id_venta']} no figura como entregada: conserva su saldo.")
+                                c_si, c_no = st.columns(2)
+                                if c_si.button("✅ Sí, cambiar", key=f"{clave_st}_si", use_container_width=True):
+                                    _guardar_estado(saldar)
+                                c_no.button("Cancelar", key=f"{clave_st}_no", type="primary", use_container_width=True, on_click=_otro_selector)
+                        else:
+                            _guardar_estado()
+                    elif str(nuevo_estado).strip().lower() != estado_actual_clean:
+                        # número que todavía no es cliente: se crea con ese estado
                         try:
                             with engine.begin() as conn:
-                                if es_cliente:
-                                    conn.execute(text(f"UPDATE {tabla} SET estado = :e, id_etapa = :id_etapa WHERE id_cliente = :id"), {"e": nuevo_estado, "id_etapa": id_etapa_val, "id": int(chat_actual)})
-                                    if es_sin_empezar:
-                                        conn.execute(text("UPDATE Ventas SET pendiente_pago = 0 WHERE id_cliente = :id"), {"id": int(chat_actual)})
-                                else:
-                                    existente = conn.execute(text(f"SELECT id_cliente FROM {tabla} WHERE telefono = :t"), {"t": str(chat_actual)}).fetchone()
-                                    if existente:
-                                        conn.execute(text(f"UPDATE {tabla} SET estado = :e, id_etapa = :id_etapa WHERE telefono = :t"), {"e": nuevo_estado, "id_etapa": id_etapa_val, "t": str(chat_actual)})
-                                        if es_sin_empezar:
-                                            conn.execute(text("UPDATE Ventas SET pendiente_pago = 0 WHERE id_cliente = :id"), {"id": existente.id_cliente})
-                                    else:
-                                        # Número oculto (LID): el teléfono queda vacío y el LID va en su propia columna
-                                        chat_es_lid = es_lid(chat_actual)
-                                        tel_nuevo = None if chat_es_lid else str(chat_actual)
-                                        lid_nuevo = lid_canonico(chat_actual) if chat_es_lid else None
-                                        res = conn.execute(text(f"""
-                                            INSERT INTO {tabla} (nombre_corto, telefono, whatsapp_internal_id, estado, id_etapa, activo, fecha_registro) 
-                                            VALUES (:nc, :t, :lid, :e, :id_etapa, TRUE, NOW()) 
-                                            RETURNING id_cliente
-                                        """), {"nc": str(chat_actual), "t": tel_nuevo, "lid": lid_nuevo, "e": nuevo_estado, "id_etapa": id_etapa_val})
-                                        nuevo_id = res.fetchone()[0]
-                                        conn.execute(text("INSERT INTO telefonoscliente (id_cliente, telefono, lid, es_principal) VALUES (:id, :t, :lid, TRUE)"),
-                                                     {"id": nuevo_id, "t": tel_nuevo, "lid": lid_nuevo})
-                                        st.session_state['chat_actual_id'] = str(nuevo_id)
+                                # Número oculto (LID): el teléfono queda vacío y el LID va en su propia columna
+                                chat_es_lid = es_lid(chat_actual)
+                                tel_nuevo = None if chat_es_lid else str(chat_actual)
+                                lid_nuevo = lid_canonico(chat_actual) if chat_es_lid else None
+                                res = conn.execute(text(f"""
+                                    INSERT INTO {tabla} (nombre_corto, telefono, whatsapp_internal_id, estado, id_etapa, activo, fecha_registro) 
+                                    VALUES (:nc, :t, :lid, :e, :id_etapa, TRUE, NOW()) 
+                                    RETURNING id_cliente
+                                """), {"nc": str(chat_actual), "t": tel_nuevo, "lid": lid_nuevo, "e": nuevo_estado, "id_etapa": mapa_subgrupo_id.get(nuevo_estado)})
+                                nuevo_id = res.fetchone()[0]
+                                conn.execute(text("INSERT INTO telefonoscliente (id_cliente, telefono, lid, es_principal) VALUES (:id, :t, :lid, TRUE)"),
+                                             {"id": nuevo_id, "t": tel_nuevo, "lid": lid_nuevo})
+                                st.session_state['chat_actual_id'] = str(nuevo_id)
                             st.rerun()
                         except Exception as e:
                             st.error(f"Error al actualizar estado: {e}")
+
+                    if id_cli_estado:
+                        with st.popover("🕘 Historial de estado", use_container_width=True):
+                            try:
+                                estado_cliente.asegurar()
+                                cambios_est = estado_cliente.historial(id_cli_estado)
+                            except Exception as e:
+                                cambios_est = []
+                                st.caption(f"No disponible: {e}")
+                            for h_e in cambios_est:
+                                st.markdown(f"**{h_e.fecha:%d-%m %H:%M}** · {h_e.antes or '—'} → **{h_e.despues or '—'}**  \n:gray[{h_e.origen}]")
+                            if not cambios_est:
+                                st.caption("Sin cambios desde el 30-dic-2026, cuando empezó este registro.")
 
                 with c_head_3:
                     nivel_z = info.nivel_zombie if info and hasattr(info, 'nivel_zombie') and info.nivel_zombie is not None else 0
