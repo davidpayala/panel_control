@@ -80,8 +80,17 @@ def render_reporte_seo():
             st.markdown(f"- {a}")
     with c2:
         st.subheader("🙋 Acciones para ti")
-        for a in acc.get("usuario", []) or ["Nada pendiente"]:
+        avisos, respondidas = acc.get("usuario", []), []
+        try:
+            from recurrente.busquedas_seo import separar_respondidas
+            avisos, respondidas = separar_respondidas(avisos)
+        except Exception:
+            pass  # sin el mapa de búsquedas se muestran todos los avisos del reporte
+        for a in avisos or ["Nada pendiente"]:
             st.markdown(f"- {a}")
+        if respondidas:
+            st.caption("✅ Búsquedas que ya asignaste: " + " · ".join(f"«{q}» → {u if u != '/' else 'página principal'}"
+                                                                     for q, u in respondidas))
 
     if ult.analisis:
         st.subheader("📝 Análisis de la semana")

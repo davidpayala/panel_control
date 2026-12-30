@@ -313,6 +313,22 @@ def acciones(a):
     return {"claude": claude, "usuario": usuario}
 
 
+
+def separar_respondidas(avisos):
+    """(avisos vigentes, [(búsqueda, página)]): aparta las preguntas «Búsquedas sin página asignada» de un reporte ya
+    guardado que el usuario respondió después (ya tienen tema confirmado), para que el panel no las repita."""
+    temas = [t for t in mapa() if t["estado"] == "confirmado" and t["url"]]
+    vigentes, respondidas = [], []
+    for av in avisos:
+        qs = re.findall(r"«([^»]+)»", av.split(" impresiones en ")[0]) if av.startswith("Búsquedas sin página asignada") else []
+        hallados = [next((t for t in temas if re.search(t["patron"], _norm(q))), None) for q in qs]
+        if qs and all(hallados):
+            respondidas += [(q, _ruta(t["url"])) for q, t in zip(qs, hallados)]
+        else:
+            vigentes.append(av)
+    return vigentes, respondidas
+
+
 if __name__ == "__main__":
     if "--mapa" in sys.argv:
         for m in mapa():
