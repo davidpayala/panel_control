@@ -28,7 +28,7 @@ Luces: ventana, artificial, exterior, casero (aro = extra, no obligatoria)
     ./fotos_cli.py progreso [SKU]                 # qué falta por lente (sin SKU: resumen de todos)
     ./fotos_cli.py historial [--dias N]           # fotos registradas recientes
     ./fotos_cli.py caja ARCHIVO --sku SKU --x X --y Y --zoom Z        # vista previa de la foto de caja, NO publica
-    ./fotos_cli.py subir-caja ARCHIVO --sku SKU --x X --y Y --zoom Z  # la publica en kmlentes.pe al FINAL de la galería
+    ./fotos_cli.py subir-caja ARCHIVO --sku SKU --x X --y Y --zoom Z  # la publica: reemplaza a la foto de caja anterior (--reemplaza N) o va al final (0)
         X, Y = centro del recorte cuadrado en % de la foto; ZOOM = ancho de la foto / ancho del recorte (1 = todo el
         ancho); --titulo "texto" solo si el del catálogo no sirve
     ./fotos_cli.py quitar-caja ARCHIVO            # saca de la galería una foto de caja subida desde aquí
@@ -455,6 +455,37 @@ def preparar_caja(a):
     return sku, base, f, raw, km, centro, titulo
 
 
+def caja_anterior(sku, gal, n=None):
+    """Posición (0 = principal) de la foto de caja que ya está en la web y que la nueva debe reemplazar, o None.
+    n = número de foto indicado con --reemplaza (0 = no reemplazar); si no se indica, la última que subió este grupo."""
+    if n is not None:
+        if not 0 <= n <= len(gal):
+            raise SystemExit(f"--reemplaza va de 1 a {len(gal)} (o 0 para no reemplazar ninguna).")
+        return n - 1 if n else None
+    with engine.connect() as c:
+        mias = {x[0] for x in c.execute(text("SELECT wp_media_id FROM fotos_lentes WHERE sku = :s AND wp_media_id IS NOT NULL "
+                                             "AND observacion = 'foto de caja'"), {"s": sku})}
+    pos = [i for i, g in enumerate(gal) if g["id"] in mias]
+    return pos[-1] if pos else None
+
+
+def hoja_galeria(sku, gal):
+    """Una sola imagen con las fotos que el producto tiene en la web, numeradas, para ver si ya hay una de caja."""
+    import requests
+    from PIL import ImageDraw
+    hoja = Image.new("RGB", (320 * min(len(gal), 5), 340 * ((len(gal) - 1) // 5 + 1)), "white")
+    d = ImageDraw.Draw(hoja)
+    for i, g in enumerate(gal):
+        r = requests.get(g["src"], timeout=40, headers={"User-Agent": "KM-panel-fotos"})
+        r.raise_for_status()
+        x, y = (i % 5) * 320, (i // 5) * 340
+        hoja.paste(Image.open(BytesIO(r.content)).convert("RGB").resize((310, 310)), (x, y + 24))
+        d.text((x + 4, y + 4), f"FOTO {i + 1}", fill="black", font_size=16)
+    ruta = os.path.join(LOCAL, f"galeria_{sku}.jpg")
+    hoja.save(ruta, quality=88)
+    return ruta
+
+
 def caja(a):
     import imagenes_producto as ip
     sku, base, _, _, km, _, titulo = preparar_caja(a)
@@ -465,9 +496,15 @@ def caja(a):
     print(f"Vista previa (NO publicada) de {sku} «{titulo}»: {ruta}")
     if not prod:
         print("OJO: este SKU todavía no existe en kmlentes.pe: no se puede subir.")
-    else:
-        print(f"En la web: {prod['name']} · {prod['status']} · {len(gal)} foto(s) → esta sería la foto {len(gal) + 1}"
-              + (" (y la PRINCIPAL, porque no tiene ninguna)" if not gal else " (al final)"))
+        return
+    pos = caja_anterior(sku, gal, a.reemplaza)
+    print(f"En la web: {prod['name']} · {prod['status']} · {len(gal)} foto(s) → "
+          + (f"REEMPLAZARÍA a la foto {pos + 1}" if pos is not None else
+             f"sería la foto {len(gal) + 1}" + (" (y la PRINCIPAL, porque no tiene ninguna)" if not gal else " (al final)")))
+    if gal:
+        print(f"Fotos que ya tiene en la web: {hoja_galeria(sku, gal)}\n"
+              "MÍRALA: si ya hay una foto de la caja o del blíster, indica cuál con --reemplaza N (aquí y en «subir-caja»); "
+              "si no hay ninguna, usa --reemplaza 0.")
 
 
 def subir_caja(a):
@@ -481,20 +518,28 @@ def subir_caja(a):
     prod, gal = ip.leer_galeria(sku)
     if not prod:
         raise SystemExit(f"{sku} todavía no existe en kmlentes.pe: no se subió nada.")
+    if gal and a.reemplaza is None and caja_anterior(sku, gal) is None:
+        raise SystemExit(f"{sku} ya tiene {len(gal)} foto(s) en la web: mira la hoja que da «caja» y repite con --reemplaza N "
+                         "(la foto de caja anterior) o --reemplaza 0 si no hay ninguna de caja. No se subió nada.")
     antes = [g["id"] for g in gal]
-    nuevo, url, nas = ip.publicar_foto(prod, antes, len(antes), km, raw, ".jpg", centro=centro, zoom=a.zoom,
-                                       titulo=a.titulo)
+    pos = caja_anterior(sku, gal, a.reemplaza)
+    lugar = len(antes) if pos is None else pos
+    nuevo, url, nas = ip.publicar_foto(prod, antes, lugar, km, raw, ".jpg", reemplazar=pos is not None,
+                                       centro=centro, zoom=a.zoom, titulo=a.titulo)
     ids = [i["id"] for i in nuevo["images"]]
-    if len(ids) != len(antes) + 1 or ids[:-1] != antes:
+    if len(ids) != len(antes) + (pos is None) or ids[:lugar] + ids[lugar + 1:] != antes[:lugar] + antes[lugar + (pos is not None):]:
         print(f"OJO: la galería no quedó como se esperaba (antes {antes}, ahora {ids}): avisa a David.")
     with engine.begin() as c:
+        if pos is not None:   # la anterior salió de la galería (sigue en la biblioteca de WordPress)
+            c.execute(text("UPDATE fotos_lentes SET wp_media_id = NULL, observacion = 'foto de caja reemplazada', actualizado = NOW() "
+                           "WHERE wp_media_id = :m"), {"m": antes[pos]})
         c.execute(text("""INSERT INTO fotos_lentes (archivo, carpeta, fecha_toma, tiene_dng, sku, resultado, observacion, wp_media_id)
                           VALUES (:a, :c, :t, :d, :s, 'web', 'foto de caja', :m)
                           ON CONFLICT (archivo) DO UPDATE SET sku = :s, resultado = 'web', observacion = 'foto de caja',
                               wp_media_id = :m, actualizado = NOW()"""),
-                  {"a": base, "c": f["carpeta"], "t": f["toma"], "d": bool(f["dng"]), "s": sku, "m": ids[-1]})
-    print(f"SUBIDA: {sku} «{titulo}» es ahora la foto {len(ids)} de {len(ids)}"
-          + (" (principal: no tenía ninguna)" if not antes else " (al final)")
+                  {"a": base, "c": f["carpeta"], "t": f["toma"], "d": bool(f["dng"]), "s": sku, "m": ids[lugar]})
+    print(f"SUBIDA: {sku} «{titulo}» es ahora la foto {lugar + 1} de {len(ids)}"
+          + (" (principal: no tenía ninguna)" if not antes else " (al final)" if pos is None else " (reemplazó a la anterior)")
           + f" · {nuevo['permalink']}" + ("" if nuevo["status"] == "publish" else f" · el producto está en «{nuevo['status']}», no visible"))
     print(nas)
 
@@ -533,7 +578,8 @@ def main():
     for nombre, fn in (("caja", caja), ("subir-caja", subir_caja)):
         p = sp.add_parser(nombre); p.add_argument("archivo"); p.add_argument("--sku", required=True)
         p.add_argument("--x", type=float, default=50); p.add_argument("--y", type=float, default=50)
-        p.add_argument("--zoom", type=float, default=1); p.add_argument("--titulo"); p.set_defaults(fn=fn)
+        p.add_argument("--zoom", type=float, default=1); p.add_argument("--titulo")
+        p.add_argument("--reemplaza", type=int, help="nº de la foto de caja que ya está en la web (0 = no hay)"); p.set_defaults(fn=fn)
     p = sp.add_parser("quitar-caja"); p.add_argument("archivo"); p.set_defaults(fn=quitar_caja)
     a = ap.parse_args()
     asegurar_tabla()
