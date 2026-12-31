@@ -134,15 +134,27 @@ def centro_auto(im):
     return gi.centro_ojos(im)
 
 
+def vision_de(sku):
+    """Visión del lente en el panel: 'Normal', 'Visión parcial' o 'Sin visión' (vacío = Normal)."""
+    from sqlalchemy import text
+    from database import engine
+    with engine.connect() as c:
+        v = c.execute(text("""SELECT p.detalles_tecnicos->>'vision' FROM Variantes v JOIN Productos p USING (id_producto)
+                              WHERE v.sku = :s OR v.sku ~ ('^' || :s || '-[0-9]{4}$')
+                              ORDER BY (p.detalles_tecnicos->>'vision') IS NULL LIMIT 1"""), {"s": sku_base(sku)}).scalar()
+    return v or "Normal"
+
+
 def generar_km(im, sku, titulo, diametro, centro=None, zoom=1.0):
-    """Devuelve (imagen PIL 1500×1500, modo de recorte)."""
+    """Devuelve (imagen PIL 1500×1500, modo de recorte). Si el lente es «Sin visión» o «Visión parcial»
+    en el panel, la imagen lleva la advertencia."""
     import generar_imagenes as gi
     foto, modo = gi.recortar(im, sku_base(sku), centro=centro, zoom=zoom)
     try:
         diam = float(str(diametro).replace(",", ".").split()[0]) if diametro else None
     except (ValueError, IndexError):
         diam = None
-    return gi.componer(foto, sku_base(sku), titulo, diam), modo
+    return gi.componer(foto, sku_base(sku), titulo, diam, vision=vision_de(sku)), modo
 
 
 def a_webp(im, calidad=88):

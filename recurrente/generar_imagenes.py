@@ -86,7 +86,30 @@ def recortar(im, sku, centro=None, zoom=1.0):
     return im.crop((x, y, x + lado, y + lado)).resize((LADO, LADO), Image.LANCZOS), modo
 
 
-def componer(foto, sku, titulo, diametro):
+# Advertencia de visión (Productos.detalles_tecnicos.vision); «Normal» o vacío → sin advertencia
+AVISO_VISION = {"Sin visión": ("SIN VISIÓN", (200, 16, 32), BLANCO),
+                "Visión parcial": ("VISIÓN PARCIAL", (255, 193, 7), (33, 33, 33))}
+
+
+def aviso_vision(d, vision):
+    """Etiqueta de advertencia abajo a la derecha, a la altura del código."""
+    if vision not in AVISO_VISION:
+        return
+    t, fondo, letra = AVISO_VISION[vision]
+    f = fuente("Bold", 25 * K)
+    alto, tri, margen, sep = 46 * K, 28 * K, 14 * K, 9 * K
+    ancho = margen + tri + sep + d.textlength(t, font=f) + margen
+    x1, y1 = LADO - 24 * K, 771 * K                     # misma base que el recuadro del código
+    x0, y0 = x1 - ancho, y1 - alto
+    d.rounded_rectangle((x0, y0, x1, y1), 8 * K, fill=fondo, outline=BLANCO, width=int(2 * K))
+    cy = (y0 + y1) / 2
+    tx = x0 + margen
+    d.polygon([(tx, cy + tri * 0.43), (tx + tri, cy + tri * 0.43), (tx + tri / 2, cy - tri * 0.45)], fill=letra)
+    d.text((tx + tri / 2, cy + tri * 0.12), "!", font=fuente("Bold", 19 * K), fill=fondo, anchor="mm")
+    d.text((tx + tri + sep, cy), t, font=f, fill=letra, anchor="lm")
+
+
+def componer(foto, sku, titulo, diametro, vision=None):
     lienzo = Image.new("RGB", (LADO, LADO), BLANCO)
     m, borde, radio = int(8 * K), int(4 * K), int(14 * K)
     # foto dentro de un rectángulo redondeado con borde azul
@@ -135,6 +158,7 @@ def componer(foto, sku, titulo, diametro):
     cx, cy = 24 * K, 742 * K
     d.rounded_rectangle((cx, cy, cx + cw + 20 * K, cy + 29 * K), 5 * K, fill=BLANCO, outline=NAVY, width=int(1.5 * K))
     d.text((cx + 10 * K + cw / 2, cy + 14.5 * K), sku, font=fc, fill=NAVY, anchor="mm")
+    aviso_vision(d, vision)
     return lienzo
 
 

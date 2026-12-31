@@ -392,6 +392,15 @@ def render_catalogo():
                                 new_contorno = st.radio("Contorno:", opts_cont, horizontal=True,
                                                         index=opts_cont.index(cont_act) if cont_act in opts_cont else 2,
                                                         help="Anillo oscuro alrededor del iris. Se copia al filtro «Contorno» de kmlentes.pe")
+                            # Visión: los dos últimos ponen la advertencia en las fotos KM (generar_imagenes.aviso_vision)
+                            vis_act = det_act.get('vision') or "Normal"
+                            new_vision = None
+                            if new_macro == 'Lentes' and new_cat != 'Accesorios':
+                                opts_vis = ["Normal", "Visión parcial", "Sin visión"]
+                                new_vision = st.radio("Visión:", opts_vis, horizontal=True,
+                                                      index=opts_vis.index(vis_act) if vis_act in opts_vis else 0,
+                                                      help="Si se puede ver con el lente puesto. «Visión parcial» y «Sin visión» "
+                                                           "agregan una advertencia a las fotos que subas desde aquí")
                             
                             c_ub1, c_ub2 = st.columns(2)
                             new_url_buy = c_ub1.text_input("URL Compra (Proveedor):", value=curr['url_compra'] or "")
@@ -483,6 +492,12 @@ def render_catalogo():
                                                     || jsonb_build_object('contorno', CAST(:ct AS text))
                                                 WHERE id_producto = :idp
                                             """), {"ct": new_contorno, "idp": int(curr['id_producto'])})
+                                        if new_vision and new_vision != vis_act:
+                                            conn.execute(text("""
+                                                UPDATE Productos SET detalles_tecnicos = COALESCE(detalles_tecnicos, '{}'::jsonb)
+                                                    || jsonb_build_object('vision', CAST(:vi AS text))
+                                                WHERE id_producto = :idp
+                                            """), {"vi": new_vision, "idp": int(curr['id_producto'])})
                                         if cambia_sku:
                                             cambio_sku.actualizar_tablas_panel(conn, curr['sku'], new_sku_val)
                                             for v_old, v_new in hermanos.items():
@@ -811,6 +826,9 @@ def seccion_fotos_web(curr):
 
     # --- agregar desde foto RAW ---
     with st.expander("➕ Agregar foto desde imagen RAW (se genera con el formato KM)", expanded=not orden):
+        vision = (curr['detalles_tecnicos'] or {}).get('vision') if isinstance(curr['detalles_tecnicos'], dict) else None
+        if vision in ("Sin visión", "Visión parcial"):
+            st.warning(f"**{vision}**: la foto saldrá con esta advertencia. Se cambia arriba, en «Visión».", icon="⚠️")
         archivo = st.file_uploader("Foto RAW (jpg, png o webp):", type=["jpg", "jpeg", "png", "webp"], key=f"raw_{base}")
         if not archivo:
             return
