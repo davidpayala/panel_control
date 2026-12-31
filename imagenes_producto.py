@@ -189,6 +189,14 @@ def _subir_nas(ruta_local, carpeta_nas):
     return destino
 
 
+def fotos_con_raw(ids):
+    """De estas fotos de la web (id de WordPress), las que tienen su RAW registrada en imagenes_raw."""
+    from sqlalchemy import text
+    from database import engine
+    with engine.connect() as c:
+        return {r[0] for r in c.execute(text("SELECT wp_media_id FROM imagenes_raw WHERE wp_media_id = ANY(:i)"), {"i": list(ids)})}
+
+
 def registrar_raw(sku, raw_rel, posicion, wp_media_id, centro=None, zoom=1.0, titulo=None, diametro=None):
     """Anota en imagenes_raw qué RAW (y con qué encuadre/título) generó esta foto de la web."""
     from sqlalchemy import text

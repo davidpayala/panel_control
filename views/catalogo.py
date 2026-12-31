@@ -787,6 +787,7 @@ def seccion_fotos_web(curr):
     if not orden:
         st.info("Este producto no tiene fotos en la web.")
     else:
+        con_raw = ip.fotos_con_raw(orden)
         por_fila = 5
         for ini in range(0, len(orden), por_fila):
             cols = st.columns(por_fila)
@@ -794,6 +795,8 @@ def seccion_fotos_web(curr):
                 n = ini + k
                 with cols[k]:
                     st.image(por_id[iid]["src"], caption=("⭐ Principal" if n == 0 else f"Foto {n + 1}"), width='stretch')
+                    if iid in con_raw:
+                        st.badge("RAW", icon="📷", color="green", help="Tiene su foto RAW guardada: se puede regenerar con otro diseño")
                     b1, b2, b3, b4 = st.columns(4)
                     if b1.button("⬅️", key=f"izq_{base}_{iid}", disabled=n == 0, help="Mover antes"):
                         orden[n - 1], orden[n] = orden[n], orden[n - 1]
