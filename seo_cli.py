@@ -11,6 +11,8 @@ sábados, que avisa en el grupo cuando termina.
     ./seo_cli.py pendientes                   # pendientes del usuario y pedidos para Claude
     ./seo_cli.py hecho ID [--nota TEXTO]      # el usuario hizo el pendiente #ID
     ./seo_cli.py descartar ID [--nota TEXTO]  # el usuario no lo hará / ya no aplica
+    ./seo_cli.py avisos [--comprobar]         # avisos abiertos del reporte (A12…); --comprobar los verifica en Google y la web
+    ./seo_cli.py aviso-listo A12 [--nota TEXTO]   # cierra un aviso del reporte ya resuelto
     ./seo_cli.py nuevo "TEXTO" [--prioridad alta|media|baja] [--como TEXTO]   # pendiente nuevo del usuario
     ./seo_cli.py pedir "TEXTO" [--prioridad ...]   # pedido para Claude (lo hace la revisión semanal)
     ./seo_cli.py busquedas                    # temas de búsqueda → página (y los que esperan respuesta)
@@ -104,12 +106,23 @@ def pendientes(_a):
 
 def _cerrar(a, estado_):
     seo_grupo.asegurar_tablas()
-    with engine.begin() as c:
-        t = c.execute(text("""UPDATE seo_pendientes SET estado = :e, cerrado = NOW(),
-                              nota = CASE WHEN :n = '' THEN nota ELSE COALESCE(nota || ' · ', '') || :n END
-                              WHERE id = :i AND estado = 'pendiente' RETURNING texto"""),
-                      {"e": estado_, "n": a.nota or "", "i": a.id}).scalar()
+    t = seo_grupo.cerrar_pendiente(a.id, estado_, a.nota)
     print(f"#{a.id} marcado como {estado_}: {t}" if t else f"No hay un pendiente abierto #{a.id}.")
+
+
+def avisos(a):
+    import seo_avisos
+    if a.comprobar:
+        seo_avisos.revisar()
+    for x in seo_avisos.listar(estado="abierto"):
+        print(f"  A{x['id']} [{x['para']}] {x['texto']}")
+
+
+def aviso_listo(a):
+    import seo_avisos
+    n = int(a.id.upper().lstrip("A#"))
+    t = seo_avisos.cerrar(n, a.nota or "")
+    print(f"A{n} cerrado: {t}" if t else f"No hay un aviso abierto A{n}.")
 
 
 def hecho(a):
@@ -203,6 +216,8 @@ def main():
     sp.add_parser("pendientes").set_defaults(f=pendientes)
     for n, fn in (("hecho", hecho), ("descartar", descartar)):
         p = sp.add_parser(n); p.add_argument("id", type=int); p.add_argument("--nota"); p.set_defaults(f=fn)
+    p = sp.add_parser("avisos"); p.add_argument("--comprobar", action="store_true"); p.set_defaults(f=avisos)
+    p = sp.add_parser("aviso-listo"); p.add_argument("id"); p.add_argument("--nota"); p.set_defaults(f=aviso_listo)
     p = sp.add_parser("nuevo"); p.add_argument("texto"); p.add_argument("--prioridad", default="media", choices=["alta", "media", "baja"])
     p.add_argument("--como"); p.set_defaults(f=nuevo)
     p = sp.add_parser("pedir"); p.add_argument("texto"); p.add_argument("--prioridad", default="media", choices=["alta", "media", "baja"])

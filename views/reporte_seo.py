@@ -51,6 +51,58 @@ def _cargar(n=8):
         ), {"n": n}).fetchall()
 
 
+def _render_pendientes(ult):
+    """Pendientes al día: los del grupo «SEO» (#id) y los avisos del reporte (se comprueban solos y se cierran aquí)."""
+    try:
+        from recurrente import seo_avisos
+        import seo_grupo
+        avisos, grupo = seo_avisos.listar(), seo_grupo.abiertos("usuario")
+    except Exception as e:   # sin la tabla de avisos, al menos se muestra lo que dice el reporte
+        st.warning(f"No se pudieron cargar los pendientes al día ({str(e)[:120]}). Esto es lo que decía el reporte:")
+        for quien, titulo in (("usuario", "🙋 Acciones para ti"), ("claude", "🤖 Acciones de Claude")):
+            st.subheader(titulo)
+            for a in _dict(ult.acciones).get(quien, []) or ["Nada pendiente"]:
+                st.markdown(f"- {a}")
+        return
+
+    abiertos = [a for a in avisos if a["estado"] == "abierto"]
+    mios = [a for a in abiertos if a["para"] == "usuario"]
+    if any("google rechaza" in p["texto"].lower() for p in grupo):   # ya está como pendiente #id: no repetirlo
+        mios = [a for a in mios if not a["texto"].startswith("Google rechaza")]
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader(f"🙋 Tus pendientes ({len(grupo) + len(mios)})")
+        for p in grupo:
+            t, b = st.columns([6, 1])
+            t.markdown(f"**#{p['id']}** {p['texto']}" + (f"  \n_Cómo:_ {p['como']}" if p["como"] else ""))
+            if b.button("✔", key=f"seo_pend_{p['id']}", help="Ya lo hice"):
+                seo_grupo.cerrar_pendiente(p["id"], "hecho", "marcado en el panel")
+                st.rerun()
+        for a in mios:
+            t, b = st.columns([6, 1])
+            t.markdown(a["texto"])
+            if b.button("✔", key=f"seo_aviso_{a['id']}", help="Ya está o no aplica"):
+                seo_avisos.cerrar(a["id"], "marcado en el panel")
+                st.rerun()
+        if not grupo and not mios:
+            st.success("Nada pendiente")
+        if st.button("🔄 Comprobar ahora", key="seo_avisos_revisar", help="Consulta a Google y la web y quita lo ya resuelto"):
+            with st.spinner("Comprobando en Google y en la web..."):
+                n = seo_avisos.revisar(log=lambda _m: None)
+            st.toast(f"{n[0]} resueltos · {n[1]} actualizados" + (f" · {n[2]} sin comprobar" if n[2] else ""))
+            st.rerun()
+    with c2:
+        de_claude = [a for a in abiertos if a["para"] == "claude"]
+        st.subheader(f"🤖 Pendientes de Claude ({len(de_claude)})")
+        for a in de_claude or [{"texto": "Nada pendiente"}]:
+            st.markdown(f"- {a['texto']}")
+    cerrados = [a for a in avisos if a["estado"] == "cerrado"]
+    if cerrados:
+        with st.expander(f"✅ Resueltos desde el reporte ({len(cerrados)})"):
+            for a in cerrados:
+                st.markdown(f"- ~~{a['texto'][:160]}~~" + (f" — {a['nota']}" if a["nota"] else ""))
+
+
 def render_reporte_seo():
     filas = _cargar()
     if not filas:
@@ -72,25 +124,7 @@ def render_reporte_seo():
         cols[i % 4].metric(etiqueta, "—" if valor is None else valor, delta,
                            delta_color="inverse" if clave in MENOS_ES_MEJOR else "normal")
 
-    acc = _dict(ult.acciones)
-    c1, c2 = st.columns(2)
-    with c1:
-        st.subheader("🤖 Acciones de Claude")
-        for a in acc.get("claude", []) or ["Nada pendiente"]:
-            st.markdown(f"- {a}")
-    with c2:
-        st.subheader("🙋 Acciones para ti")
-        avisos, respondidas = acc.get("usuario", []), []
-        try:
-            from recurrente.busquedas_seo import separar_respondidas
-            avisos, respondidas = separar_respondidas(avisos)
-        except Exception:
-            pass  # sin el mapa de búsquedas se muestran todos los avisos del reporte
-        for a in avisos or ["Nada pendiente"]:
-            st.markdown(f"- {a}")
-        if respondidas:
-            st.caption("✅ Búsquedas que ya asignaste: " + " · ".join(f"«{q}» → {u if u != '/' else 'página principal'}"
-                                                                     for q, u in respondidas))
+    _render_pendientes(ult)
 
     if ult.analisis:
         st.subheader("📝 Análisis de la semana")

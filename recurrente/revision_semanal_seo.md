@@ -13,6 +13,8 @@ ANTES DE EMPEZAR
    - «PENDIENTES DEL USUARIO» abiertos y «CERRADOS»: tenlos en cuenta para no volver a pedirle lo que ya hizo o descartó (salvo que haya datos nuevos), y en el análisis indica qué pendientes siguen abiertos.
    - Usa también `./seo_cli.py busquedas` para ver si el usuario ya respondió en el grupo a qué página van las búsquedas que preguntaste.
 
+   - AVISOS DEL REPORTE (A12…, tabla seo_avisos, se ven en el panel): el usuario quiere que se vayan borrando a medida que se avanza (30-dic-2026). Después de generar el reporte, cierra cada aviso en cuanto lo resuelvas y verifiques con `./seo_cli.py aviso-listo A12 --nota "qué hiciste"`, y al terminar ejecuta `./seo_cli.py avisos --comprobar`: que solo quede abierto lo que de verdad falta.
+
 1. Genera el reporte: `.venv/bin/python recurrente/reporte_seo.py` (tarda ~7 min: córrelo en segundo plano, con la salida a un archivo, y espera a que termine). Incluye catálogo, Merchant Center, Search Console, reseñas, blog, enlaces rotos, la auditoría técnica de recurrente/auditoria_web.py (velocidad en celular, doble carga, visitas duplicadas en Analytics/Meta, marca del schema, páginas de marca, blog, descripciones con promociones/errores, plugins nuevos o quitados), el análisis de búsquedas de recurrente/busquedas_seo.py (búsquedas de Google sobre lentes → qué página debe atraer cada una, con seguimiento contra la semana anterior) y los pedidos/pendientes del grupo SEO. Guarda en seo_reportes y compara con la semana anterior.
 
 2. Ejecuta tú las "Acciones de Claude", dentro de estos límites:

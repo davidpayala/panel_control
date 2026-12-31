@@ -128,6 +128,15 @@ def abiertos(para="usuario"):
             "CASE prioridad WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END, id"), {"para": para}).mappings()]
 
 
+def cerrar_pendiente(id_, estado="hecho", nota=""):
+    """Cierra el pendiente #id. Devuelve su texto, o None si no estaba abierto."""
+    with engine.begin() as c:
+        return c.execute(text("""UPDATE seo_pendientes SET estado = :e, cerrado = NOW(),
+                                 nota = CASE WHEN :n = '' THEN nota ELSE COALESCE(nota || ' · ', '') || :n END
+                                 WHERE id = :i AND estado = 'pendiente' RETURNING texto"""),
+                         {"e": estado, "n": nota or "", "i": id_}).scalar()
+
+
 def cerrados(dias=45):
     with engine.connect() as c:
         return [f"{r.texto} → {r.estado}{' (' + r.nota + ')' if r.nota else ''}" for r in c.execute(text(

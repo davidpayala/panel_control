@@ -69,6 +69,8 @@ AGENTES = {
         "notas": (
             "- Los pendientes tienen número (#id). Si el usuario dice que hizo uno («el #3 ya está», «ya subí las fotos de "
             "Himalaya»), márcalo con «hecho»; si no queda claro cuál es, pregunta mostrando la lista.\n"
+            "- Los avisos del reporte del panel llevan letra (A12): míralos con «avisos» y, si el usuario dice que uno ya está, "
+            "ciérralo con «aviso-listo».\n"
             "- Desde aquí NO se cambia la web (páginas, títulos, artículos nuevos, snippets, productos). Si piden algo así, "
             "anótalo con «pedir» y responde que lo hará la revisión del sábado y avisará en el grupo. Si es urgente, "
             "dilo: David puede pedírmelo directamente en Claude Code.\n"
