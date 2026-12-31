@@ -866,7 +866,7 @@ def seleccionar_producto_para_estado(prob_natural, prob_fantasia, prob_accesorio
                 COALESCE(p.macro_categoria, 'Lentes') AS macro_categoria, 
                 p.color_principal, g.nombre_grupo, g.descripcion AS descripcion_grupo, 
                 v.stock_interno, 
-                COALESCE(NULLIF(TRIM(v.url_imagen), ''), NULLIF(TRIM(p.url_imagen), '')) AS imagen
+                COALESCE(foto_publica(v.url_imagen), foto_publica(p.url_imagen)) AS imagen
             FROM Productos p
             JOIN Variantes v ON p.id_producto = v.id_producto
             LEFT JOIN Grupos_Productos g ON v.id_grupo = g.id_grupo
@@ -887,7 +887,7 @@ def seleccionar_producto_para_estado(prob_natural, prob_fantasia, prob_accesorio
                        COALESCE(p.macro_categoria, 'Lentes') AS macro_categoria, 
                        p.color_principal, g.nombre_grupo, g.descripcion AS descripcion_grupo, 
                        v.stock_interno, 
-                       COALESCE(NULLIF(TRIM(v.url_imagen), ''), NULLIF(TRIM(p.url_imagen), '')) AS imagen
+                       COALESCE(foto_publica(v.url_imagen), foto_publica(p.url_imagen)) AS imagen
                 FROM Productos p
                 JOIN Variantes v ON p.id_producto = v.id_producto
                 LEFT JOIN Grupos_Productos g ON v.id_grupo = g.id_grupo
@@ -1046,8 +1046,7 @@ def buscar_producto_aleatorio_en_stock(conn, macro_categoria, subcategorias_perm
         WHERE TRIM(p.macro_categoria) ILIKE :macro
           AND LOWER(TRIM(p.categoria)) IN ({lista_sql})
           AND COALESCE(v.stock_interno, 0) > 0
-          AND p.url_imagen IS NOT NULL
-          AND TRIM(p.url_imagen) != ''
+          AND foto_publica(p.url_imagen) IS NOT NULL
         ORDER BY RANDOM()
         LIMIT 1
     """)
@@ -1064,8 +1063,7 @@ def buscar_producto_aleatorio_en_stock(conn, macro_categoria, subcategorias_perm
             JOIN Productos p ON v.id_producto = p.id_producto
             WHERE p.macro_categoria ILIKE '%peluca%'
               AND COALESCE(v.stock_interno, 0) > 0
-              AND p.url_imagen IS NOT NULL
-              AND TRIM(p.url_imagen) != ''
+              AND foto_publica(p.url_imagen) IS NOT NULL
             ORDER BY RANDOM()
             LIMIT 1
         """)

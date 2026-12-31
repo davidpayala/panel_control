@@ -55,7 +55,7 @@ def config():
 SQL_LINEAS = """
 SELECT v.id_cliente, v.id_venta, v.fecha_venta, d.sku, d.descripcion, d.cantidad,
        va.sku AS sku_ok, p.id_producto, p.categoria, p.marca, p.modelo, p.nombre AS nombre_prod,
-       p.color_principal, COALESCE(NULLIF(va.url_imagen, ''), p.url_imagen) AS imagen
+       p.color_principal, COALESCE(foto_publica(va.url_imagen), foto_publica(p.url_imagen)) AS imagen
 FROM detalleventa d
 JOIN ventas v USING (id_venta)
 LEFT JOIN variantes va ON va.sku = d.sku

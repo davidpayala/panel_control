@@ -121,13 +121,13 @@ SELECT var.sku, COALESCE(NULLIF(TRIM(p.nombre), ''), NULLIF(TRIM(var.nombre_vari
        COALESCE(NULLIF(TRIM(p.marca), ''), '') AS marca, COALESCE(NULLIF(TRIM(p.modelo), ''), '') AS modelo,
        p.categoria, COALESCE(var.stock_interno, 0) AS st_int, COALESCE(var.stock_externo, 0) AS st_ext,
        COALESCE(NULLIF(var.precio_rebajado, 0), var.precio) AS precio,
-       COALESCE(NULLIF(TRIM(var.url_imagen), ''), NULLIF(TRIM(p.url_imagen), '')) AS img
+       COALESCE(foto_publica(var.url_imagen), foto_publica(p.url_imagen)) AS img
 FROM variantes var JOIN productos p ON p.id_producto = var.id_producto
 WHERE p.categoria IN ('Estilo Natural', 'Estilo Fantasía')
   AND COALESCE(TRIM(var.medida), '') IN ('', 'nan', '0', '0.00', '-0.00', '+0.00')
   AND COALESCE(NULLIF(var.precio_rebajado, 0), var.precio) > 0
   AND COALESCE(NULLIF(var.precio_rebajado, 0), var.precio) <= :pmax
-  AND COALESCE(NULLIF(TRIM(var.url_imagen), ''), NULLIF(TRIM(p.url_imagen), '')) IS NOT NULL
+  AND COALESCE(foto_publica(var.url_imagen), foto_publica(p.url_imagen)) IS NOT NULL
 """
 
 

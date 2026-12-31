@@ -207,7 +207,7 @@ def buscar_producto_dinamico(conn, col_probabilidad, excluir_macro=None):
         JOIN Subcategorias_Sistema s ON TRIM(p.categoria) ILIKE TRIM(s.subcategoria) 
                                     AND TRIM(p.macro_categoria) ILIKE TRIM(s.macro_categoria)
         WHERE COALESCE(v.stock_interno, 0) > 0
-          AND p.url_imagen IS NOT NULL AND TRIM(p.url_imagen) != ''
+          AND foto_publica(p.url_imagen) IS NOT NULL
           AND (CAST(:excl AS TEXT) IS NULL OR TRIM(s.macro_categoria) NOT ILIKE CAST(:excl AS TEXT))
         GROUP BY TRIM(s.macro_categoria), TRIM(s.subcategoria)
         HAVING COALESCE(MAX(s.{col_probabilidad}), 0) > 0
@@ -257,7 +257,7 @@ def buscar_producto_dinamico(conn, col_probabilidad, excluir_macro=None):
         WHERE TRIM(p.categoria) ILIKE :cat
           AND TRIM(p.macro_categoria) ILIKE :macro
           AND COALESCE(v.stock_interno, 0) > 0
-          AND p.url_imagen IS NOT NULL AND TRIM(p.url_imagen) != ''
+          AND foto_publica(p.url_imagen) IS NOT NULL
           {condicion_historial}
         ORDER BY RANDOM()
         LIMIT 1

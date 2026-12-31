@@ -82,7 +82,7 @@ def procesar_catalogos():
         SELECT v.sku, v.precio, p.color_principal, p.diametro, v.medida,
                CASE WHEN p.macro_categoria ILIKE 'peluca%' THEN 'Pelucas' ELSE 'Lentes' END AS macro_categoria, 
                p.categoria, p.marca, p.modelo, p.nombre, v.stock_interno, v.stock_externo,
-               COALESCE(NULLIF(TRIM(v.url_imagen), ''), NULLIF(TRIM(p.url_imagen), '')) AS url_imagen
+               COALESCE(foto_publica(v.url_imagen), foto_publica(p.url_imagen)) AS url_imagen
         FROM Variantes v
         JOIN Productos p ON v.id_producto = p.id_producto
         WHERE (p.macro_categoria NOT ILIKE 'peluca%' AND p.macro_categoria = 'Lentes' OR p.macro_categoria IS NULL)

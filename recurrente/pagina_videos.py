@@ -72,7 +72,8 @@ def fecha_txt(f):
 def tarjeta(num, sku, p, v):
     e = html.escape
     if p:
-        img = (p.get('images') or [{}])[0].get('src', '')
+        import imagenes_producto as ip
+        img = ip.foto_publicidad(p) or ''   # nunca la foto de la caja
         nombre = e(html.unescape(p['name']))
         precio = f"S/ {float(p['price']):.0f}" if p.get('price') else ''
         agotado = p.get('stock_status') == 'outofstock'

@@ -706,12 +706,11 @@ def render_catalogo():
                         q_feed = text("""
                             SELECT 
                                 v.sku, p.macro_categoria, p.categoria, p.marca, p.modelo, p.nombre, 
-                                COALESCE(NULLIF(TRIM(v.url_imagen), ''), NULLIF(TRIM(p.url_imagen), '')) AS url_imagen, 
+                                COALESCE(foto_publica(v.url_imagen), foto_publica(p.url_imagen)) AS url_imagen, 
                                 v.precio, (v.stock_interno + v.stock_externo) as stock_total 
                             FROM Variantes v 
                             JOIN Productos p ON v.id_producto = p.id_producto 
-                            WHERE (v.url_imagen IS NOT NULL AND v.url_imagen != '') 
-                               OR (p.url_imagen IS NOT NULL AND p.url_imagen != '')
+                            WHERE COALESCE(foto_publica(v.url_imagen), foto_publica(p.url_imagen)) IS NOT NULL
                         """)
                         df_raw = pd.read_sql(q_feed, conn)
 
@@ -788,6 +787,7 @@ def seccion_fotos_web(curr):
         st.info("Este producto no tiene fotos en la web.")
     else:
         con_raw = ip.fotos_con_raw(orden)
+        de_caja = ip.cajas(orden)
         por_fila = 5
         for ini in range(0, len(orden), por_fila):
             cols = st.columns(por_fila)
@@ -797,6 +797,13 @@ def seccion_fotos_web(curr):
                     st.image(por_id[iid]["src"], caption=("⭐ Principal" if n == 0 else f"Foto {n + 1}"), width='stretch')
                     if iid in con_raw:
                         st.badge("RAW", icon="📷", color="green", help="Tiene su foto RAW guardada: se puede regenerar con otro diseño")
+                    es_caja = st.checkbox("📦 Caja", value=iid in de_caja, key=f"caja_{base}_{iid}_{iid in de_caja}",
+                                          help="Foto de la caja o del blíster: se ve en la tienda y va a Google, pero no se usa en "
+                                               "estados, videos, mensajes, publicaciones ni catálogos")
+                    if es_caja != (iid in de_caja):
+                        ip.marcar_caja(iid, base, por_id[iid]["src"], es_caja)
+                        ip.sincronizar_publicidad(ip.leer_galeria(curr['sku'])[0])
+                        st.rerun()
                     b1, b2, b3, b4 = st.columns(4)
                     if b1.button("⬅️", key=f"izq_{base}_{iid}", disabled=n == 0, help="Mover antes"):
                         orden[n - 1], orden[n] = orden[n], orden[n - 1]
@@ -879,6 +886,7 @@ def seccion_fotos_web(curr):
         v1.image(im, caption=f"RAW ({im.size[0]}×{im.size[1]})", width='stretch')
         v2.image(km, caption=f"Vista previa KM 1500×1500 · recorte: {modo}", width='stretch')
 
+        nueva_caja = st.checkbox("📦 Es foto de la caja (no usar en publicidad)", key=f"nueva_caja_{base}")
         publicar = False
         if prod["status"] != "publish":
             publicar = st.checkbox("📢 Publicar el producto en la web al subir esta foto", value=True, key=f"pub_{base}")
@@ -889,7 +897,8 @@ def seccion_fotos_web(curr):
                     nuevo, url, msg_nas = ip.publicar_foto(prod, orden, posicion, km, raw, ext,
                                                            reemplazar=reemplazar, publicar=publicar,
                                                            centro=centro, zoom=zoom,
-                                                           titulo=titulo if titulo != titulo_def else None)
+                                                           titulo=titulo if titulo != titulo_def else None,
+                                                           es_caja=nueva_caja)
                 except Exception as e:
                     st.error(f"Error al publicar: {e}")
                     return

@@ -173,7 +173,8 @@ def main():
                 continue
             pos = ids.index(r["wp_media_id"])
             alt = prod["name"] if pos == 0 else f"{prod['name']} - foto {pos + 1}"
-            mid, _ = ip.subir_a_wordpress(open(ruta, "rb").read(), f"{sku}_{pos + 1}.webp", alt, prod["name"])
+            mid, src = ip.subir_a_wordpress(open(ruta, "rb").read(), f"{sku}_{pos + 1}.webp", alt, prod["name"])
+            ip.heredar_caja(ids[pos], mid, sku, src)
             ids[pos] = mid
             cambios.append((r["id"], mid))
         if cambios:

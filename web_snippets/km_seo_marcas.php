@@ -205,3 +205,35 @@ add_filter( 'rank_math/json_ld', function ( $data, $jsonld ) {
 	}
 	return $data;
 }, 100, 2 );
+
+// 7) Productos con la foto de la caja como principal (para Google Shopping): al compartir el enlace y en el catálogo de
+//    Facebook/Instagram sale la foto de publicidad. La fija el panel (imagenes_producto.py) en _km_foto_publicidad.
+if ( ! function_exists( 'km_foto_publicidad' ) ) {
+	function km_foto_publicidad( $id ) {
+		$u = $id ? (string) get_post_meta( $id, '_km_foto_publicidad', true ) : '';
+		return 0 === strpos( $u, 'https://' ) ? $u : '';
+	}
+}
+foreach ( array( 'facebook', 'twitter' ) as $km_red ) {
+	add_filter( "rank_math/opengraph/{$km_red}/image", function ( $url ) {
+		$u = ( function_exists( 'is_product' ) && is_product() ) ? km_foto_publicidad( get_queried_object_id() ) : '';
+		return $u ? $u : $url;
+	}, 99 );
+}
+add_filter( 'facebook_for_woocommerce_integration_prepare_product', function ( $datos, $id ) {
+	if ( ! is_array( $datos ) ) {
+		return $datos;
+	}
+	$u = km_foto_publicidad( $id );
+	if ( ! $u && wp_get_post_parent_id( $id ) ) {
+		$u = km_foto_publicidad( wp_get_post_parent_id( $id ) );
+	}
+	if ( $u ) {
+		foreach ( array( 'image_link', 'image_url' ) as $k ) {
+			if ( isset( $datos[ $k ] ) && is_string( $datos[ $k ] ) ) {
+				$datos[ $k ] = $u;
+			}
+		}
+	}
+	return $datos;
+}, 99, 2 );

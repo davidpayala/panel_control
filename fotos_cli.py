@@ -525,7 +525,7 @@ def subir_caja(a):
     pos = caja_anterior(sku, gal, a.reemplaza)
     lugar = len(antes) if pos is None else pos
     nuevo, url, nas = ip.publicar_foto(prod, antes, lugar, km, raw, ".jpg", reemplazar=pos is not None,
-                                       centro=centro, zoom=a.zoom, titulo=a.titulo)
+                                       centro=centro, zoom=a.zoom, titulo=a.titulo, es_caja=True)
     ids = [i["id"] for i in nuevo["images"]]
     if len(ids) != len(antes) + (pos is None) or ids[:lugar] + ids[lugar + 1:] != antes[:lugar] + antes[lugar + (pos is not None):]:
         print(f"OJO: la galería no quedó como se esperaba (antes {antes}, ahora {ids}): avisa a David.")

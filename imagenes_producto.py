@@ -34,6 +34,7 @@ import seo_woo
 
 WP = "https://kmlentes.pe/wp-json/wp/v2"
 LOCAL = "/home/panel-control/imagenes_km/panel"
+META_PUBLICIDAD = "_km_foto_publicidad"   # la lee web_snippets/km_seo_marcas.php
 PENDIENTES = os.path.join(LOCAL, "pendientes_nas.json")
 NAS_SSH = os.getenv("NAS_SSH", "synology-respaldo")
 NAS_IMAGENES = os.getenv("NAS_IMAGENES", "/volume1/Neko/Panel-Control/Imagenes")
@@ -67,6 +68,74 @@ def leer_galeria(sku):
     return p, [{"id": i["id"], "src": i["src"], "alt": i.get("alt", ""), "name": i.get("name", "")} for i in p["images"]]
 
 
+# ------------------------------------------------------------------------------------------
+# Fotos de la caja: valen para la tienda y para Google, NUNCA para publicidad (pedido del usuario, 30-dic-2026)
+# ------------------------------------------------------------------------------------------
+# Las consultas de estados, videos, mensajes, publicaciones, catálogos y cotizaciones usan la función SQL
+# foto_publica(url), que devuelve NULL si la foto es de una caja.
+def asegurar_fotos_caja():
+    from sqlalchemy import text
+    from database import engine
+    with engine.begin() as c:
+        if c.execute(text("SELECT to_regclass('public.fotos_caja') IS NOT NULL AND to_regproc('public.foto_publica') IS NOT NULL")).scalar():
+            return
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtext('fotos_caja'))"))
+        c.execute(text("""CREATE TABLE IF NOT EXISTS fotos_caja (
+            wp_media_id INTEGER PRIMARY KEY, sku VARCHAR(50), src TEXT NOT NULL, creado TIMESTAMP DEFAULT NOW())"""))
+        c.execute(text("CREATE INDEX IF NOT EXISTS fotos_caja_src ON fotos_caja (src)"))
+        c.execute(text("""CREATE OR REPLACE FUNCTION foto_publica(u TEXT) RETURNS TEXT LANGUAGE sql STABLE AS $f$
+            SELECT CASE WHEN TRIM(u) = '' OR EXISTS (SELECT 1 FROM public.fotos_caja f WHERE f.src = TRIM(u)) THEN NULL ELSE TRIM(u) END
+            $f$"""))
+
+
+def cajas(ids):
+    """De estos medios de WordPress, cuáles son fotos de caja."""
+    from sqlalchemy import text
+    from database import engine
+    asegurar_fotos_caja()
+    with engine.connect() as c:
+        return {r[0] for r in c.execute(text("SELECT wp_media_id FROM fotos_caja WHERE wp_media_id = ANY(:i)"), {"i": list(ids)})}
+
+
+def marcar_caja(media_id, sku, src, es_caja=True):
+    from sqlalchemy import text
+    from database import engine
+    asegurar_fotos_caja()
+    with engine.begin() as c:
+        if es_caja:
+            c.execute(text("INSERT INTO fotos_caja (wp_media_id, sku, src) VALUES (:i, :s, :u) "
+                           "ON CONFLICT (wp_media_id) DO UPDATE SET sku = :s, src = :u"), {"i": media_id, "s": sku_base(sku), "u": src})
+        else:
+            c.execute(text("DELETE FROM fotos_caja WHERE wp_media_id = :i"), {"i": media_id})
+
+
+def heredar_caja(viejo_id, nuevo_id, sku, src):
+    """La foto se volvió a generar con otro id: si la anterior era de caja, la nueva también."""
+    if cajas([viejo_id]):
+        marcar_caja(nuevo_id, sku, src)
+
+
+def foto_publicidad(producto):
+    """Primera foto del producto de la web que no es de la caja, o None si todas lo son."""
+    ims = producto.get("images") or []
+    de_caja = cajas([i["id"] for i in ims])
+    return next((i["src"] for i in ims if i["id"] not in de_caja), None)
+
+
+def sincronizar_publicidad(producto):
+    """Tras cambiar fotos o marcas: foto del panel y, en la web, la foto para compartir el enlace y el catálogo de Facebook."""
+    _actualizar_panel(producto)
+    ims = producto.get("images") or []
+    pub = foto_publicidad(producto)
+    valor = pub if ims and pub and pub != ims[0]["src"] else ""   # solo si la principal es de caja
+    actual = next((m["value"] for m in producto.get("meta_data") or [] if m["key"] == META_PUBLICIDAD), "")
+    if valor != (actual or ""):
+        r = seo_woo.conectar_woo().put(f"products/{producto['id']}", {"meta_data": [{"key": META_PUBLICIDAD, "value": valor}]})
+        if r.status_code not in (200, 201):
+            raise RuntimeError(f"La web no guardó la foto de publicidad: {r.status_code}")
+        refrescar_pagina(producto)
+
+
 def guardar_orden(producto, ids, publicar=None):
     """Deja la galería del producto con estas fotos y en este orden. Devuelve el producto actualizado."""
     w = seo_woo.conectar_woo()
@@ -79,7 +148,7 @@ def guardar_orden(producto, ids, publicar=None):
     if r.status_code not in (200, 201):
         raise RuntimeError(f"La web respondió {r.status_code}: {r.text[:300]}")
     nuevo = r.json()
-    _actualizar_panel(nuevo)
+    sincronizar_publicidad(nuevo)
     refrescar_pagina(nuevo)
     return nuevo
 
@@ -96,10 +165,11 @@ def refrescar_pagina(producto):
 
 
 def _actualizar_panel(producto):
-    """Foto principal y estado publicado en el panel (Productos.url_imagen / publicado)."""
+    """Foto y estado publicado en el panel (Productos.url_imagen / publicado). La foto del panel es la de publicidad: la
+    primera que no sea de la caja; si solo hay de caja se guarda esa (miniatura) y foto_publica() la descarta."""
     from sqlalchemy import text
     from database import engine
-    principal = producto["images"][0]["src"] if producto.get("images") else None
+    principal = foto_publicidad(producto) or (producto["images"][0]["src"] if producto.get("images") else None)
     with engine.begin() as c:
         ids = [r[0] for r in c.execute(text(
             "SELECT DISTINCT id_producto FROM Variantes WHERE sku = :s OR sku ~ ('^' || :s || '-[0-9]{4}$')"),
@@ -261,7 +331,7 @@ def pendientes_nas():
 # Todo junto
 # ------------------------------------------------------------------------------------------
 def publicar_foto(producto, ids_actuales, posicion, km_img, raw_bytes, ext_raw, reemplazar=False, publicar=None,
-                  centro=None, zoom=1.0, titulo=None):
+                  centro=None, zoom=1.0, titulo=None, es_caja=False):
     """Sube la foto generada y la coloca en `posicion` (0 = principal). Con reemplazar=True ocupa el
     lugar de la foto que estaba en esa posición (la quita de la galería, no la borra de la biblioteca)."""
     base = sku_base(producto.get("sku") or "")
@@ -269,6 +339,8 @@ def publicar_foto(producto, ids_actuales, posicion, km_img, raw_bytes, ext_raw, 
     n = posicion + 1
     alt = producto["name"] if posicion == 0 else f"{producto['name']} - foto {n}"
     mid, url = subir_a_wordpress(km_bytes, f"{base}_{n}.webp", alt, producto["name"])
+    if es_caja:
+        marcar_caja(mid, base, url)
     ids = list(ids_actuales)
     if reemplazar and posicion < len(ids):
         ids[posicion] = mid

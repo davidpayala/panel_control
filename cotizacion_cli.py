@@ -70,7 +70,7 @@ def info_sku(c, sku):
     sku = sku.strip().upper()
     q = """SELECT v.sku, v.nombre_variante, v.stock_interno, v.stock_externo, v.stock_transito, v.precio,
                   v.precio_rebajado, v.medida, p.marca, p.modelo, p.categoria, p.nombre, p.publicado, p.nombre_proveedor,
-                  COALESCE(NULLIF(v.url_imagen, ''), p.url_imagen) AS imagen
+                  COALESCE(foto_publica(v.url_imagen), foto_publica(p.url_imagen)) AS imagen
            FROM variantes v JOIN productos p USING (id_producto) WHERE UPPER(v.sku) = :s"""
     v = c.execute(text(q), {"s": sku}).mappings().fetchone()
     if not v:

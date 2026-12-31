@@ -229,7 +229,8 @@ def cambiar_en_web(viejo, nuevo, mapa_medidas=None, log=print):
             igual.append(n + 1)
             continue
         alt = datos["name"] if n == 0 else f"{datos['name']} - foto {n + 1}"
-        mid, _ = ip.subir_a_wordpress(ip.a_webp(nueva), f"{bn}_{n + 1}.webp", alt, datos["name"])
+        mid, src = ip.subir_a_wordpress(ip.a_webp(nueva), f"{bn}_{n + 1}.webp", alt, datos["name"])
+        ip.heredar_caja(img["id"], mid, bn, src)
         imagenes.append({"id": mid, "alt": alt})
         if tipo == "raw":
             regen += 1
@@ -251,7 +252,7 @@ def cambiar_en_web(viejo, nuevo, mapa_medidas=None, log=print):
     with engine.begin() as c:
         c.execute(text("""UPDATE Productos SET url_tienda = :u, url_imagen = COALESCE(:i, url_imagen)
                           WHERE id_producto IN (SELECT id_producto FROM Variantes WHERE sku = :s)"""),
-                  {"u": nuevo_prod["permalink"], "i": nuevo_prod["images"][0]["src"] if nuevo_prod.get("images") else None,
+                  {"u": nuevo_prod["permalink"], "i": ip.foto_publicidad(nuevo_prod) or (nuevo_prod["images"][0]["src"] if nuevo_prod.get("images") else None),
                    "s": nuevo})
         c.execute(text("UPDATE woo_permalinks SET permalink = :u WHERE sku = ANY(:s)"),
                   {"u": nuevo_prod["permalink"], "s": [bn, nuevo]})
