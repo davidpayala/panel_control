@@ -31,6 +31,7 @@ from sqlalchemy import text
 
 from database import engine
 import agencias_cerca as cerca
+import fecha_entrega
 import pedido_auto as pa
 
 ESPERA_MIN = 10
@@ -460,7 +461,7 @@ def _elegir_agencia(p, textos, leido, cab):
             leida = foto_direccion(c, p["id_cliente"], idd)
         d = {**d, "agencia": "Shalom", "destino": sede}
         msg = (f"¡Perfecto! ✅ Enviaremos tu pedido con estos datos:\n\n{ficha('AGENCIA', d, cliente=True)}\n\n"
-               "Si algo no está bien, avísanos. Te avisaremos cuando salga tu pedido. 💜")
+               "Si algo no está bien, avísanos. Te avisaremos cuando salga tu pedido. 💜" + _dia(p))
         _poner(p["id"], estado="listo", datos=d, leida=leida, id_direccion=idd, ultimo_leido=leido, mensaje=msg, enviado_en=dt.datetime.now())
         _enviar(p["id_cliente"], p["telefono"], p["linea"], msg)
         pa.avisar_grupo(f"{cab}\n✅ Eligió su agencia Shalom y la registré:\n{ficha('AGENCIA', d)}")
@@ -597,7 +598,11 @@ def atender(fila):
                         + (f"\nRegistré los datos que mandó por el chat:\n{ficha(p['tipo'], p['datos'])}" if acc != "avisar" else
                            "\nRevisa sus datos de envío.") + aviso)
         return
-    msg = msgs[0] if msgs else msg_pedir(p["tipo"], p["datos"]) if acc == "pedir" else msg_confirmar(p["tipo"], p["datos"])
+    dia = fecha_entrega.para_cliente(v)                      # «Tu envío está programado para el martes 05/01»
+    if msgs and dia:
+        msgs[0] += f"\n\n{dia}"
+    msg = msgs[0] if msgs else (msg_pedir(p["tipo"], p["datos"]) if acc == "pedir" else msg_confirmar(p["tipo"], p["datos"])) + (
+        f"\n\n{dia}" if dia else "")
     if not _enviar(p["id_cliente"], p["telefono"], p["linea"], msg):
         _poner(fila["id"], estado="error", mensaje=msg, telefono=p["telefono"], linea=p["linea"], **comun)
         pa.avisar_grupo(f"{cab}\n⚠️ No pude enviarle el mensaje por WhatsApp. Escríbele tú.{aviso}")
@@ -615,6 +620,11 @@ def atender(fila):
                                   "pedir": "No tiene dirección registrada: le pedí sus datos."}[acc]
                     + (f"\n{ficha(p['tipo'], p['datos'])}" if acc != "pedir" else "") + aviso
                     + (aviso_propuestas(nombres) if msgs else ""))
+
+
+def _dia(p):
+    d = fecha_entrega.para_cliente(p["id_venta"])
+    return f"\n{d}" if d else ""
 
 
 def _enviar(id_cliente, telefono, linea, texto):
@@ -682,7 +692,7 @@ def _seguir_uno(p):
             with engine.begin() as c:
                 c.execute(text("UPDATE direcciones SET gps_link=:g WHERE id_direccion=:i"), {"g": dados["gps"], "i": idd})
         _poner(p["id"], estado="listo", ultimo_leido=leido)
-        _enviar(p["id_cliente"], p["telefono"], p["linea"], "¡Perfecto! ✅ Lo enviamos con esos datos. Te avisaremos cuando salga tu pedido. 💜")
+        _enviar(p["id_cliente"], p["telefono"], p["linea"], "¡Perfecto! ✅ Lo enviamos con esos datos. Te avisaremos cuando salga tu pedido. 💜" + _dia(p))
         pa.avisar_grupo(f"{cab}\n✅ Confirmó sus datos de envío:\n{ficha(tipo_act, {**actual, **dados})}")
         return
     if (not dados and not confirma) or r.get("respuesta") == "otro":
@@ -723,7 +733,7 @@ def _seguir_uno(p):
         pa.avisar_grupo(f"{cab}\n📋 Mandó sus datos y los registré:\n{ficha(tipo, d)}{aviso}{aviso_propuestas(nombres)}")
         return
     sin_gps = tipo == "MOTO" and not d.get("gps")
-    msg = ("¡Gracias! ✅ Registramos tus datos de envío. Te avisaremos cuando salga tu pedido. 💜"
+    msg = ("¡Gracias! ✅ Registramos tus datos de envío. Te avisaremos cuando salga tu pedido. 💜" + _dia(p)
            + ("\nSi puedes, compártenos también el enlace de tu ubicación (GPS). 📍" if sin_gps else ""))
     _poner(p["id"], estado="esperando_gps" if sin_gps else "listo", datos=d, tipo=tipo, id_direccion=idd, leida=leida, ultimo_leido=leido,
            mensaje=msg, enviado_en=dt.datetime.now())

@@ -23,6 +23,7 @@ from sqlalchemy import text
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 from database import engine
+import fecha_entrega
 import grupos_wsp
 
 GRUPO_ALISTAR = "120363430576154053@g.us"      # por id: el grupo se puede renombrar
@@ -98,6 +99,7 @@ def armar(id_venta, todo=False):
     total = sum(d["cantidad"] for d in listas)
     msg = [f"📦 *{'Falta agregar a la venta' if segunda else 'Alistar venta'} {id_venta}* — {v['nombre_corto'].strip()}",
            f"🚚 {v['tipo_envio'] or 'Sin tipo de envío'}{destino}",
+           *([f"📅 *Se envía el {fecha_entrega.texto(v['fecha_entrega'])}*"] if fecha_entrega.pendiente(v.get("fecha_entrega")) else []),
            f"Por sacar: *{total} {'unidad' if total == 1 else 'unidades'}*"]
     for (orden, ubi), ds in sorted(grupos.items()):
         msg += ["", f"📍 *{ubi}*"]

@@ -47,6 +47,7 @@ def asegurar_tablas(c=None):
             id_venta INTEGER, convertida_en TIMESTAMP, convertida_por TEXT, yape_id BIGINT, motivo_anulacion TEXT)"""))
         c.execute(text("ALTER TABLE preventas ADD COLUMN IF NOT EXISTS yapes_previos_revisados TIMESTAMP"))
         c.execute(text("ALTER TABLE preventas ADD COLUMN IF NOT EXISTS editada TIMESTAMP"))
+        c.execute(text("ALTER TABLE preventas ADD COLUMN IF NOT EXISTS fecha_entrega DATE"))     # día acordado (fecha_entrega.py)
         c.execute(text("ALTER TABLE preventas ADD COLUMN IF NOT EXISTS archivada_en TIMESTAMP"))
         c.execute(text("ALTER TABLE preventa_detalle ADD COLUMN IF NOT EXISTS precio_lista NUMERIC"))
         c.execute(text("""CREATE TABLE IF NOT EXISTS preventa_detalle (
@@ -78,17 +79,17 @@ def _m(x):
 
 # ------------------------------------------------------------------ crear / anular
 def crear(id_cliente, items, *, tipo_envio, tipo_envio_db, costo_envio, total, pago_esperado, nota="",
-          texto_direccion="", id_direccion=None, direccion_nueva=None, envio_moto=None, clave=None):
+          texto_direccion="", id_direccion=None, direccion_nueva=None, envio_moto=None, clave=None, fecha_entrega=None):
     """items: dicts del carrito (sku, descripcion, cantidad, precio, subtotal, es_inventario, macro_categoria)."""
     with engine.begin() as c:
         asegurar_tablas(c)
         idp = c.execute(text("""INSERT INTO preventas (id_cliente, tipo_envio, tipo_envio_db, costo_envio, total, pago_esperado, nota,
-                texto_direccion, id_direccion, direccion_nueva, envio_moto, clave)
-            VALUES (:c, :t, :tdb, :ce, :tot, :pe, :n, :td, :idd, CAST(:dn AS jsonb), CAST(:em AS jsonb), :k) RETURNING id_preventa"""),
+                texto_direccion, id_direccion, direccion_nueva, envio_moto, clave, fecha_entrega)
+            VALUES (:c, :t, :tdb, :ce, :tot, :pe, :n, :td, :idd, CAST(:dn AS jsonb), CAST(:em AS jsonb), :k, :fe) RETURNING id_preventa"""),
             {"c": int(id_cliente), "t": tipo_envio, "tdb": tipo_envio_db, "ce": costo_envio, "tot": total, "pe": pago_esperado,
              "n": nota, "td": texto_direccion, "idd": int(id_direccion) if id_direccion else None,
              "dn": json.dumps(direccion_nueva) if direccion_nueva else None,
-             "em": json.dumps(envio_moto) if envio_moto else None, "k": clave}).scalar()
+             "em": json.dumps(envio_moto) if envio_moto else None, "k": clave, "fe": fecha_entrega}).scalar()
         _items_detalle(c, idp, items)
     return idp
 
@@ -110,7 +111,7 @@ def _items_detalle(c, idp, items):
 
 
 def actualizar(id_preventa, id_cliente, items, *, tipo_envio, tipo_envio_db, costo_envio, total, pago_esperado, nota="",
-               texto_direccion="", id_direccion=None, direccion_nueva=None, envio_moto=None, clave=None):
+               texto_direccion="", id_direccion=None, direccion_nueva=None, envio_moto=None, clave=None, fecha_entrega=None):
     """Edición desde «🛒 Nueva Venta»: reemplaza todo (cliente, productos, envío, pago, nota). Si estaba archivada, se reabre."""
     with engine.begin() as c:
         asegurar_tablas(c)
@@ -119,13 +120,13 @@ def actualizar(id_preventa, id_cliente, items, *, tipo_envio, tipo_envio_db, cos
             raise ValueError(f"La preventa #{id_preventa} ya está {est}: no se puede editar.")
         c.execute(text("""UPDATE preventas SET id_cliente=:c, tipo_envio=:t, tipo_envio_db=:tdb, costo_envio=:ce, total=:tot,
                 pago_esperado=:pe, nota=:n, texto_direccion=:td, id_direccion=:idd, direccion_nueva=CAST(:dn AS jsonb),
-                envio_moto=CAST(:em AS jsonb), clave=:k, estado='abierta', archivada_en=NULL, editada=NOW(),
+                envio_moto=CAST(:em AS jsonb), clave=:k, fecha_entrega=:fe, estado='abierta', archivada_en=NULL, editada=NOW(),
                 yapes_previos_revisados=NULL
             WHERE id_preventa=:i"""),
             {"i": int(id_preventa), "c": int(id_cliente), "t": tipo_envio, "tdb": tipo_envio_db, "ce": costo_envio, "tot": total,
              "pe": pago_esperado, "n": nota, "td": texto_direccion, "idd": int(id_direccion) if id_direccion else None,
              "dn": json.dumps(direccion_nueva) if direccion_nueva else None,
-             "em": json.dumps(envio_moto) if envio_moto else None, "k": clave})
+             "em": json.dumps(envio_moto) if envio_moto else None, "k": clave, "fe": fecha_entrega})
         c.execute(text("DELETE FROM preventa_detalle WHERE id_preventa=:i"), {"i": int(id_preventa)})
         _items_detalle(c, int(id_preventa), items)
     return int(id_preventa)
@@ -351,6 +352,8 @@ def _detalle(c, id_venta, d, cantidad, descripcion, id_ubi):
 
 def convertir(id_preventa, pagado, yape_id=None, por="panel", avisar=True, en_segundo_plano=True):
     """Crea la venta. pagado = lo que ya pagó (queda como adelanto). Devuelve dict con id_venta, pendiente y faltantes."""
+    import fecha_entrega
+    fecha_entrega.asegurar()
     with engine.begin() as c:
         asegurar_tablas(c)
         p = c.execute(text("SELECT * FROM preventas WHERE id_preventa=:i FOR UPDATE"), {"i": int(id_preventa)}).mappings().fetchone()
@@ -369,10 +372,10 @@ def convertir(id_preventa, pagado, yape_id=None, por="panel", avisar=True, en_se
         total = _num(p["total"])
         pendiente = round(max(total - _num(pagado), 0), 2)
         nota = f"{p['nota'] or ''} | Envío: {p['texto_direccion'] or ''} | Preventa #{p['id_preventa']}"
-        id_venta = c.execute(text("""INSERT INTO Ventas (id_cliente, tipo_envio, costo_envio, total_venta, nota, clave_seguridad, pendiente_pago)
-            VALUES (:idc, :tipo, :costo, :total, :nota, :clave, :pend) RETURNING id_venta"""),
+        id_venta = c.execute(text("""INSERT INTO Ventas (id_cliente, tipo_envio, costo_envio, total_venta, nota, clave_seguridad, pendiente_pago, fecha_entrega)
+            VALUES (:idc, :tipo, :costo, :total, :nota, :clave, :pend, :fe) RETURNING id_venta"""),
             {"idc": id_cliente, "tipo": p["tipo_envio"], "costo": _num(p["costo_envio"]), "total": total, "nota": nota,
-             "clave": p["clave"], "pend": pendiente}).scalar()
+             "clave": p["clave"], "pend": pendiente, "fe": p["fecha_entrega"]}).scalar()
         if p["envio_moto"]:
             import envios_moto
             envios_moto.crear(c, id_venta, **dict(p["envio_moto"]))

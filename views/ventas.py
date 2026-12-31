@@ -686,6 +686,16 @@ def render_nueva_venta():
                 
                 nota_venta = st.text_input("Nota Interna:", placeholder="Opcional", value=pv_edit['nota'] if pv_edit else "")
 
+                import datetime as dt_fe
+                import fecha_entrega
+                f_prev = pv_edit.get('fecha_entrega') if pv_edit else None
+                c_fe, c_fe2 = st.columns([1, 2], vertical_alignment="bottom")
+                f_entrega = c_fe.date_input("📅 Fecha de envío acordada (opcional)", value=f_prev, format="DD/MM/YYYY",
+                                            min_value=min(f_prev, dt_fe.date.today()) if f_prev else dt_fe.date.today(),
+                                            help="Déjala vacía para enviarlo lo antes posible. Con fecha, no entra antes en la lista de E-service.")
+                if f_entrega:
+                    c_fe2.caption(f"Se enviará el **{fecha_entrega.texto(f_entrega)}**.")
+
                 falta_agencia_sh = (not usar_guardada and bool(datos_nuevos) and datos_nuevos.get("tipo") == "AGENCIA"
                                     and "shalom" in str(datos_nuevos.get("age") or "").lower() and not datos_nuevos.get("sd"))
                 if es_preventa:
@@ -702,7 +712,7 @@ def render_nueva_venta():
                                 texto_direccion=texto_direccion_final,
                                 id_direccion=int(dir_data['id_direccion']) if usar_guardada else None,
                                 direccion_nueva=datos_nuevos if (not usar_guardada and datos_nuevos) else None,
-                                envio_moto=envio_moto, clave=clave_agencia)
+                                envio_moto=envio_moto, clave=clave_agencia, fecha_entrega=f_entrega)
                             if pv_edit:
                                 id_prev = preventas.actualizar(pv_edit['id'], id_cliente, st.session_state.carrito, **datos_prev)
                             else:
@@ -732,6 +742,7 @@ def render_nueva_venta():
                         st.error("🏢 Elige la agencia Shalom de destino (puedes buscarla por la dirección que te dio el cliente).")
                         st.stop()
                     try:
+                        fecha_entrega.asegurar()
                         with engine.connect() as conn:
                             trans = conn.begin()
                             
@@ -759,9 +770,9 @@ def render_nueva_venta():
                             nota_full = f"{nota_venta} | Envío: {texto_direccion_final}"
                             
                             res_v = conn.execute(text("""
-                                INSERT INTO Ventas (id_cliente, tipo_envio, costo_envio, total_venta, nota, clave_seguridad, pendiente_pago)
-                                VALUES (:idc, :tipo, :costo, :total, :nota, :clave, :pendiente) RETURNING id_venta
-                            """), {"idc": id_cliente, "tipo": tipo_envio_ui, "costo": costo_envio, "total": total_final, "nota": nota_full, "clave": clave_agencia, "pendiente": restante})
+                                INSERT INTO Ventas (id_cliente, tipo_envio, costo_envio, total_venta, nota, clave_seguridad, pendiente_pago, fecha_entrega)
+                                VALUES (:idc, :tipo, :costo, :total, :nota, :clave, :pendiente, :fe) RETURNING id_venta
+                            """), {"idc": id_cliente, "tipo": tipo_envio_ui, "costo": costo_envio, "total": total_final, "nota": nota_full, "clave": clave_agencia, "pendiente": restante, "fe": f_entrega})
                             
                             id_venta = res_v.fetchone()[0]
                             if envio_moto:

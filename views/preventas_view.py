@@ -22,7 +22,7 @@ def _cargar_para_editar(idp):
         "id": int(idp), "id_cliente": int(p["id_cliente"]), "costo_envio": float(p["costo_envio"] or 0),
         "total": float(p["total"] or 0), "pago_esperado": None if p["pago_esperado"] is None else float(p["pago_esperado"]),
         "nota": p["nota"] or "", "id_direccion": p["id_direccion"], "direccion_nueva": dict(p["direccion_nueva"] or {}),
-        "tipo_envio_db": p["tipo_envio_db"], "envio_moto": dict(p["envio_moto"] or {})}
+        "tipo_envio_db": p["tipo_envio_db"], "envio_moto": dict(p["envio_moto"] or {}), "fecha_entrega": p.get("fecha_entrega")}
     st.session_state["clave_temp"] = p["clave"] or str(random.randint(1000, 9999))
     em = dict(p["envio_moto"] or {})
     if em.get("courier") in envios_moto.COURIERS:
@@ -88,6 +88,19 @@ def _tarjeta(p, archivada=False):
                                    help="Vuelve a «Abiertas» con otra semana de plazo."):
             preventas.reabrir(p["id_preventa"])
             st.rerun()
+
+        # día acordado con el cliente: se guarda al elegirlo, así vale también si la convierte un Yape
+        import datetime as dt
+        import fecha_entrega
+        k_fe, f_act = f"pv_fe_{p['id_preventa']}_{p.get('fecha_entrega')}", p.get("fecha_entrega")
+        d1, d2 = st.columns([1.2, 2.5], vertical_alignment="bottom")
+        f_nueva = d1.date_input("📅 Fecha de envío acordada", value=f_act, format="DD/MM/YYYY", key=k_fe,
+                                min_value=min(f_act, dt.date.today()) if f_act else dt.date.today())
+        if f_nueva != f_act:
+            fecha_entrega.poner_preventa(p["id_preventa"], f_nueva)
+            st.rerun()
+        d2.caption(f"Se enviará el **{fecha_entrega.texto(f_act)}**: no entra antes en la lista de E-service." if f_act
+                   else "Sin fecha: sale en la próxima lista. Elige un día si el cliente lo pidió para después.")
 
         c1, c2, c3 = st.columns([1.2, 1.5, 1])
         # Motorizado: casi siempre paga al recibir, así que empieza en 0 (si llegó un Yape, se convierte y descuenta solo)

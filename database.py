@@ -22,7 +22,7 @@ engine = create_engine(
     max_overflow=10,
     connect_args={
         # qué programa hace cada cambio (lo usa el historial de estados, estado_cliente.py)
-        "application_name": {"streamlit": "panel"}.get(os.path.basename(sys.argv[0] or ""), os.path.basename(sys.argv[0] or "") or "python")[:60],
+        "application_name": {"streamlit": "panel", "app.py": "panel"}.get(os.path.basename(sys.argv[0] or ""), os.path.basename(sys.argv[0] or "") or "python")[:60],
         "keepalives": 1,
         "keepalives_idle": 30,
         "keepalives_interval": 10,

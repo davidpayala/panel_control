@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import envios_moto
 import eservice_salida
 import estado_cliente
+import fecha_entrega
 
 class _FilaEnvio:
     """Fila de pandas → objeto con los campos de envios_moto (para envios_moto.resumen_texto)."""
@@ -162,6 +163,28 @@ def panel_pago(row, pref):
             st.caption("Si la lista ya se envió al grupo de E-service, avisa ahí el nuevo cobro: el mensaje enviado no se corrige solo.")
 
 
+def panel_fecha(row, pref):
+    """Día acordado con el cliente para el envío de su última venta."""
+    if pd.isna(row.get('id_venta')):
+        return
+    id_venta = int(row['id_venta'])
+    act = pd.to_datetime(row['fecha_entrega']).date() if pd.notna(row.get('fecha_entrega')) else None
+    hoy = datetime.now().date()
+    with st.container(border=True):
+        c1, c2, c3 = st.columns([1.4, 1, 2], vertical_alignment="bottom")
+        nueva = c1.date_input("📅 Fecha de envío acordada", value=act, format="DD/MM/YYYY", min_value=min(act, hoy) if act else hoy,
+                              key=f"fe_{pref}_{id_venta}_{act}")
+        if c2.button("💾 Guardar fecha", key=f"fe_g_{pref}_{id_venta}", use_container_width=True, disabled=nueva == act):
+            fecha_entrega.poner(id_venta, nueva)
+            _olvidar_listas()
+            st.session_state.pop('df_seguimiento_cache', None)
+            st.toast(f"📅 Venta #{id_venta}: " + (f"envío el {fecha_entrega.texto(nueva)}" if nueva else "sin fecha, sale en la próxima lista"))
+            time.sleep(1)
+            st.rerun()
+        c3.caption(f"Se envía el **{fecha_entrega.texto(act)}**. Vacíala para que salga en la próxima lista." if act
+                   else "Sin fecha: sale en la próxima lista.")
+
+
 def render_seguimiento():
     # CSS para ajustar altura de filas
     st.markdown("""
@@ -214,6 +237,7 @@ def render_seguimiento():
                                              FROM clientes WHERE activo""")).scalar()
     except Exception:
         huella_bd = None
+    fecha_entrega.asegurar()
     if 'df_seguimiento_cache' not in st.session_state:
         try:
             envios_moto.sincronizar()          # ficha de envío para ventas por motorizado nuevas (p. ej. de la web)
@@ -240,7 +264,7 @@ def render_seguimiento():
                 UltimaVenta AS (
                     SELECT DISTINCT ON (v2.id_cliente) 
                         v2.id_cliente, v2.id_venta, v2.total_venta, v2.clave_seguridad, 
-                        v2.fecha_venta, v2.pendiente_pago
+                        v2.fecha_venta, v2.pendiente_pago, v2.fecha_entrega
                     FROM Ventas v2
                     INNER JOIN ClientesActivos ca ON v2.id_cliente = ca.id_cliente
                     WHERE v2.anulado = FALSE
@@ -270,7 +294,7 @@ def render_seguimiento():
                 SELECT 
                     c.id_cliente, c.nombre_corto, c.estado, c.fecha_seguimiento,
                     COALESCE(tc.telefono, 'Sin Contacto') AS telefono,
-                    v.id_venta, v.total_venta, v.clave_seguridad, v.fecha_venta, v.pendiente_pago,
+                    v.id_venta, v.total_venta, v.clave_seguridad, v.fecha_venta, v.pendiente_pago, v.fecha_entrega,
                     ri.resumen_items,
                     dir.id_direccion, dir.tipo_envio, dir.nombre_receptor, dir.telefono_receptor,
                     dir.direccion_texto, dir.distrito, dir.referencia, dir.gps_link,
@@ -297,7 +321,7 @@ def render_seguimiento():
             st.rerun()
 
     # --- PARCHE DE SEGURIDAD PARA CACHÉ DESACTUALIZADO ---
-    if 'tipo_envio' not in df_seg.columns or 'courier' not in df_seg.columns:
+    if 'tipo_envio' not in df_seg.columns or 'courier' not in df_seg.columns or 'fecha_entrega' not in df_seg.columns:
         del st.session_state['df_seguimiento_cache']
         st.rerun()
 
@@ -482,7 +506,8 @@ def render_seguimiento():
             if pd.isnull(row['id_venta']): return ""
             fecha_str = row['fecha_venta'].strftime('%d/%m %H:%M') if pd.notnull(row['fecha_venta']) else "--"
             total = float(row['total_venta']) if pd.notnull(row['total_venta']) else 0.0
-            return (f"📅 {fecha_str}\n"
+            f_ent = pd.to_datetime(row['fecha_entrega']).date() if pd.notnull(row.get('fecha_entrega')) else None
+            return ((f"⏰ ENVIAR EL {fecha_entrega.texto(f_ent).upper()}\n" if f_ent else "") + f"📅 {fecha_str}\n"
                     f"🛒 {row['resumen_items']}\n"
                     f"💰 Total: S/ {total:.2f}")
 
@@ -523,16 +548,27 @@ def render_seguimiento():
 
             if es_eservice and c_btn2.button("📋 Generar lista para mañana", key=f"lista_{pref}",
                                              help="Arma el texto para el grupo de E-service y deja los pedidos marcados (👉) "
-                                                  "como programados para mañana. Sin ninguno marcado, toma todos."):
+                                                  "como programados para mañana. Sin ninguno marcado, toma todos los que ya tocan (no los acordados para después)."):
                 manana = _manana()
                 marcadas = event_m[event_m["Seleccionar"] == True]
                 df_rut = df_m.loc[marcadas.index] if not marcadas.empty else df_m.loc[event_m.index]
                 df_rut = df_rut[df_rut['id_venta'].notna()]
+                fechas = fecha_entrega.de_ventas(df_rut['id_venta'])
+                despues = df_rut[[bool(fechas.get(int(v)) and fechas[int(v)] > manana) for v in df_rut['id_venta']]]
+                nota_fe = [f"{r['nombre_corto']} (el {fecha_entrega.texto(fechas[int(r['id_venta'])])})" for _, r in despues.iterrows()]
+                if marcadas.empty and nota_fe:          # los acordados para otro día no salen solos
+                    df_rut = df_rut.drop(despues.index)
+                    if df_rut.empty:
+                        st.info("Para mañana no hay pedidos. Acordados para después: " + ", ".join(nota_fe) + ".")
+                        return
                 if df_rut.empty:
                     st.warning("Ninguno de esos clientes tiene una venta registrada.")
                     return
                 cobros = _cobros_actuales(df_rut['id_venta'])
                 n_ped, avisos, telefonos = len(df_rut), [], []
+                if nota_fe:
+                    avisos.append(("Fuera de esta lista, acordados para después: " if marcadas.empty else
+                                   "⚠️ Marcaste pedidos acordados para otro día: ") + ", ".join(nota_fe) + ".")
                 texto_ruta = (f"Buenas, queremos enviar {n_ped} pedido{'s' if n_ped != 1 else ''} para mañana:\n"
                               f"*Fecha {manana:%d/%m/%Y}*\n----------------\n\n")
                 for count, (idx, row) in enumerate(df_rut.iterrows(), 1):
@@ -560,6 +596,7 @@ def render_seguimiento():
             row_full = df_m.loc[filas_sel.index[0]]
             st.divider()
             panel_pago(row_full, pref)
+            panel_fecha(row_full, pref)
             panel_envio(row_full, pref)
             with st.form(f"form_{pref}_dir"):
                 c1, c2, c3 = st.columns(3)
@@ -704,6 +741,7 @@ def render_seguimiento():
                     row_full_a = df_agencia.loc[filas_sel_a.index[0]]
                     st.divider()
                     panel_pago(row_full_a, "age")
+                    panel_fecha(row_full_a, "age")
                     _form_agencia("age_ind", row_full_a, todos_los_estados, guardar_datos_envio_completo, "Actualizar Agencia")
             else:
                 st.caption("No hay envíos por agencia.")
@@ -743,6 +781,7 @@ def render_seguimiento():
                     row_full_o = df_otros.loc[filas_sel_o.index[0]]
                     st.divider()
                     panel_pago(row_full_o, "otros")
+                    panel_fecha(row_full_o, "otros")
                     with st.form("form_otros_ind"):
                         c1, c2 = st.columns(2)
                         n_nom = c1.text_input("Recibe", row_full_o['nombre_receptor'])
@@ -792,6 +831,7 @@ def render_seguimiento():
                     row_full_pr = df_por_registrar.loc[filas_sel_pr.index[0]]
                     st.divider()
                     panel_pago(row_full_pr, "pr")
+                    panel_fecha(row_full_pr, "pr")
                     st.warning(f"📝 Registrar Primera Dirección para: **{row_full_pr['nombre_corto']}**")
                     
                     tipo_nuevo_ui = st.selectbox("Tipo de Envío a Registrar", ["Motorizado", "Agencia", "Otros"], key="tipo_envio_pr_sb")
@@ -882,6 +922,7 @@ def render_seguimiento():
                     row_full_res = df_reservado.loc[filas_sel_res.index[0]]
                     st.divider()
                     panel_pago(row_full_res, "res")
+                    panel_fecha(row_full_res, "res")
                     st.info(f"💡 Para editar los detalles de dirección de **{row_full_res['nombre_corto']}**, por favor cambia su estado a 'Venta motorizado', 'Venta agencia' u 'Otros' (según corresponda) y edítalo en su respectiva pestaña.")
             else:
                 st.caption("No hay ventas en estado de reserva.")
@@ -929,6 +970,7 @@ def render_seguimiento():
                         row_full_rm = df_ruta_moto.loc[filas_sel_rm.index[0]]
                         st.divider()
                         panel_pago(row_full_rm, "r_moto")
+                        panel_fecha(row_full_rm, "r_moto")
                         panel_envio(row_full_rm, "r_moto")
                         with st.form("form_r_moto_dir"):
                             c1, c2, c3 = st.columns(3)
@@ -983,6 +1025,7 @@ def render_seguimiento():
                         row_full_ra = df_ruta_agencia.loc[filas_sel_ra.index[0]]
                         st.divider()
                         panel_pago(row_full_ra, "r_age")
+                        panel_fecha(row_full_ra, "r_age")
                         _form_agencia("ra_ind", row_full_ra, todos_los_estados, guardar_datos_envio_completo, "Actualizar Envío Agencia")
                 else:
                     st.caption("No hay envíos en agencia en ruta.")
@@ -1021,6 +1064,7 @@ def render_seguimiento():
                         row_full_ro = df_ruta_otros.loc[filas_sel_ro.index[0]]
                         st.divider()
                         panel_pago(row_full_ro, "r_otros")
+                        panel_fecha(row_full_ro, "r_otros")
                         with st.form("form_r_otros_ind"):
                             c1, c2 = st.columns(2)
                             n_nom = c1.text_input("Recibe", row_full_ro['nombre_receptor'])
