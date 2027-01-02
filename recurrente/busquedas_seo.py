@@ -70,7 +70,7 @@ MAPA_INICIAL = [
     ("precios", r"precio|cuanto|cuánto|cuesta|barato|económic",
      "/cuanto-cuestan-los-lentes-de-contacto-en-peru/", "cuánto cuestan los lentes de contacto", "confirmado",
      "Artículo creado el 14-dic-2026 a pedido del usuario."),
-    ("pupilentes (genérico)", r"pupilente", "/", "pupilentes", "confirmado",
+    ("pupilentes (genérico)", r"pupi ?lente", "/", "pupilentes", "confirmado",
      "El usuario eligió la portada (14-dic-2026)."),
     ("miel", r"\bmiel\b|\bhoney\b", "/lentes-naturales/lentes-de-contacto-de-color-miel/", "lentes de contacto color miel", "confirmado", ""),
     ("verdes", r"verde|\bgreen\b", "/lentes-naturales/lentes-de-contacto-verdes/", "lentes de contacto verdes", "confirmado", ""),
@@ -153,7 +153,7 @@ VACIAS = {"de", "del", "la", "el", "en", "para", "los", "las", "y", "con", "colo
 def _contiene(texto, termino):
     """Todas las palabras importantes del término están en el texto (sin tildes ni mayúsculas)."""
     palabras = set(re.findall(r"\w+", texto))
-    return all(w in palabras or w.rstrip("s") in palabras or w + "s" in palabras
+    return all(w in palabras or w.rstrip("s") in palabras or w + "s" in palabras or w + "es" in palabras
                for w in re.findall(r"\w+", termino) if w not in VACIAS)
 
 
