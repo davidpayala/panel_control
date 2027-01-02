@@ -61,7 +61,7 @@ def actualizar_tablas_panel(conn, viejo, nuevo):
             conn.execute(text(f"UPDATE {t} SET sku = :n WHERE sku = :v"), {"n": nuevo, "v": viejo})
         except Exception:
             raise
-    # Presencia en la hoja del proveedor (la rehace stock_proveedor a las 07:40; mientras, que siga al SKU)
+    # Presencia en la hoja del proveedor (la rehace stock_proveedor a las 07:40 y 14:40; mientras, que siga al SKU)
     conn.execute(text("DELETE FROM proveedor_presencia WHERE sku = :n AND EXISTS "
                       "(SELECT 1 FROM proveedor_presencia WHERE sku = :v)"), {"n": nuevo, "v": viejo})
     conn.execute(text("UPDATE proveedor_presencia SET sku = :n WHERE sku = :v"), {"n": nuevo, "v": viejo})

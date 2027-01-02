@@ -148,7 +148,7 @@ AGENTES = {
         "id": "120363434936845671@g.us",
         "herramienta": "./inventario_cli.py",
         "objetivo": (
-            "Inventario de KM Lentes: stock propio, stock del proveedor (actualización diaria 7:40 desde su hoja), "
+            "Inventario de KM Lentes: stock propio, stock del proveedor (se actualiza 7:40 y 14:40 desde su hoja), "
             "modelos nuevos del proveedor sin código KM, el pedido de compra al proveedor (Zigma) y fechas de vencimiento en los estantes."),
         "notas": (
             "- «mapear» solo cuando el usuario diga a qué SKU corresponde un modelo nuevo del proveedor (o lo confirme si "

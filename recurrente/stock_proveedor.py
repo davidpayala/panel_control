@@ -28,7 +28,7 @@ Uso:
     .venv/bin/python recurrente/stock_proveedor.py             # simulación: muestra qué cambiaría
     .venv/bin/python recurrente/stock_proveedor.py --aplicar   # actualiza la base de datos
     .venv/bin/python recurrente/stock_proveedor.py --archivo=prov.xlsx   # usa un archivo ya descargado
-    Cron: todos los días 07:40, antes del sync_woo de las 08:00.
+    Cron: todos los días 07:40 y 14:40 (la web lo toma en el sync_woo siguiente: 08:00 y 16:00).
 """
 import io
 import json

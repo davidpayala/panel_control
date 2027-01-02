@@ -3,7 +3,7 @@
 inventario_cli.py — Acciones de inventario para el agente del grupo «Inventario».
 
 Es lo ÚNICO que Claude puede ejecutar desde el grupo. El stock del proveedor lo actualiza solo
-recurrente/stock_proveedor.py (7:40); los movimientos de stock propio se hacen en el panel.
+recurrente/stock_proveedor.py (7:40 y 14:40); los movimientos de stock propio se hacen en el panel.
 
     ./inventario_cli.py stock TEXTO            # stock propio, del proveedor y en tránsito (SKU, modelo o color)
     ./inventario_cli.py proveedor              # última actualización del proveedor y modelos sin código KM
@@ -94,7 +94,7 @@ def mapear(a):
                           VALUES (:t, :k, :s, :co, :m, :col) ON CONFLICT DO NOTHING"""),
                   {"t": a.tipo, "k": a.clave, "s": a.sku, "co": nm["codigo"], "m": nm["modelo"], "col": nm["color"]})
         c.execute(text("DELETE FROM proveedor_no_mapeados WHERE tipo = :t AND clave = :k"), {"t": a.tipo, "k": a.clave})
-    print(f"«{a.clave}» ({a.tipo}) → {a.sku}. Su stock se toma en la próxima actualización del proveedor (7:40).")
+    print(f"«{a.clave}» ({a.tipo}) → {a.sku}. Su stock se toma en la próxima actualización del proveedor (7:40 o 14:40).")
 
 
 def _items(lista):

@@ -30,7 +30,7 @@ y no escribe a clientes. Lo único que publica es el Excel en el grupo de cotiza
             # Lentes siempre SIN medida (base → -0000) salvo que el cliente diga la medida.
 
 Disponibilidad: «Stock propio» si tenemos ≥ cantidad; si no, «Pedir al proveedor» (lo que falte) si el proveedor lo
-tiene (hoja del proveedor de cada día a las 07:40); si no, «Agotado».
+tiene (hoja del proveedor, leída a las 07:40 y 14:40); si no, «Agotado».
 """
 import argparse
 import base64

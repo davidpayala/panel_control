@@ -239,7 +239,7 @@ def vista_productos():
                 filtro_prov = _sel(cf_prov, "🏭 Proveedor:", ["Todos", "✅ Lo trae (disponible)", "⏳ Lo trae (agotado)",
                                                              "✅+⏳ Lo trae (cualquiera)", "❌ No lo trae"], "inv_f_prov",
                                                 help="Si figura en la hoja del proveedor (aunque esté agotado) podrás pedírselo cuando lo traiga. "
-                                                     "❌ No lo trae = no está en su hoja: hay que importarlo. Se actualiza cada día a las 07:40.")
+                                                     "❌ No lo trae = no está en su hoja: hay que importarlo. Se actualiza cada día a las 07:40 y 14:40.")
                 if filtro_prov == "✅+⏳ Lo trae (cualquiera)": df_calc = df_calc[df_calc['proveedor'].str.startswith(('✅', '⏳'))]
                 elif filtro_prov != "Todos": df_calc = df_calc[df_calc['proveedor'] == filtro_prov]
 
@@ -964,7 +964,7 @@ def vista_sync_proveedor():
     import sys
 
     st.markdown("### 🔄 Sincronización automática con la hoja del proveedor")
-    st.caption("Todos los días a las 07:40 se lee la hoja del proveedor y se actualiza el stock externo. "
+    st.caption("Todos los días a las 07:40 y 14:40 se lee la hoja del proveedor y se actualiza el stock externo. "
                "Los modelos del proveedor que todavía no tienen SKU KM aparecen abajo para asignarlos.")
 
     try:
