@@ -162,6 +162,12 @@ AGENTES = {
             "varios productos, pregunta cuál y no agregues ese todavía.\n"
             "- Tras cada cambio responde con la lista que imprime el comando, TAL CUAL y completa (líneas «* Xu Producto Compra»): "
             "es exactamente lo que recibirá el proveedor. Nunca armes esas líneas tú.\n"
+            "- AGREGAR DESPUÉS DE ENVIAR: es normal que otro cliente pida algo cuando la lista ya se envió. Usa «agregar» como siempre: "
+            "mientras no salga la moto, al dar conforme se suma al mismo pedido (la lista ya lo dice). «¿qué lleva el pedido?» → "
+            "«pedido-zigma».\n"
+            "- «ya se lo pedí a Zigma» / «lo agregué en su grupo», o «sí, súmalo» a un aviso 👀 → «ya-pedido» (lo anota sin escribirle a "
+            "Zigma). «Zigma no tiene X» / «X está agotado» de algo ya pedido, o «sí, sácalo» a un aviso ⚠️ → «agotado»; si era para un "
+            "cliente, dilo siempre. Si al recibir dicen que algo no vino: «agotado» si Zigma no lo tiene, «--falto» solo si lo mandará después.\n"
             "- «ya pedí el motorizado» / «ya viene el pedido» / «regístralo en camino» → «en-camino» (suma el pedido enviado a Zigma a "
             "«En Camino» en Compras) y responde con lo que imprime. Si luego dicen cuánto costaron, «costo» solo con los montos que "
             "digan, nunca supuestos; «el motorizado cobró X», o un monto suelto («14») como respuesta a tu "
@@ -660,6 +666,11 @@ def procesar():
         pedido_proveedor.avisar_liquido(AGENTES["Inventario"]["id"])
     except Exception as e:
         print(f"[agente] líquido: {type(e).__name__}: {e}")
+    try:
+        import pedido_proveedor
+        pedido_proveedor.vigilar_zigma(AGENTES["Inventario"]["id"])
+    except Exception as e:
+        print(f"[agente] grupo de Zigma: {type(e).__name__}: {e}")
 
 
 if __name__ == "__main__":

@@ -298,7 +298,7 @@ def registrar(pedido, w):
     costo_envio = float(pedido.get("shipping_total") or 0)
     direccion = ", ".join(x for x in [s.get("address_1") or b.get("address_1"), s.get("address_2") or b.get("address_2")] if x)
     distrito = s.get("city") or b.get("city") or ""
-    lineas, lineas_ubi, alertas, skus = [], [], [], []
+    lineas, lineas_ubi, alertas, skus, por_pedir = [], [], [], [], False
 
     with engine.begin() as conn:
         if conn.execute(text("SELECT 1 FROM pedidos_web WHERE id_pedido = :i"), {"i": idp}).scalar():
@@ -345,12 +345,18 @@ def registrar(pedido, w):
                 skus.append(sku)
             donde = []
             for c_fila, inv, extra, idu, estante in filas:
-                conn.execute(text("""
+                if extra and not inv:
+                    extra = " (por pedir al proveedor)"      # mismo texto que las preventas: se cambia al llegar
+                idd = conn.execute(text("""
                     INSERT INTO DetalleVenta (id_venta, sku, descripcion, cantidad, precio_unitario, subtotal, es_inventario,
                                               macro_categoria, id_ubicacion)
-                    VALUES (:v, :s, :d, :c, :pu, :sub, :inv, :m, :u)"""), {
+                    VALUES (:v, :s, :d, :c, :pu, :sub, :inv, :m, :u) RETURNING id_detalle"""), {
                     "v": idv, "s": sku or None, "d": f"{it.get('name')}{extra}", "c": c_fila, "pu": pu,
-                    "sub": round(pu * c_fila, 2), "inv": inv, "m": macro, "u": idu})
+                    "sub": round(pu * c_fila, 2), "inv": inv, "m": macro, "u": idu}).scalar()
+                if extra and not inv:                        # entra a la lista de Zigma del grupo «Inventario - Compras»
+                    import preventas
+                    preventas.registrar_faltante(conn, idv, idd, sku, it.get("name"), c_fila)
+                    por_pedir = True
                 if estante:
                     donde.append(f"{estante}" + (f" ({c_fila})" if len(filas) > 1 else ""))
                 elif inv:
@@ -413,6 +419,15 @@ def registrar(pedido, w):
     if not enviado:
         aviso += "\n\n❌ No se pudo enviar el WhatsApp al cliente: escríbele tú."
     avisar_dueno(aviso)
+    if por_pedir:
+        try:
+            import pedido_proveedor
+            import preventas
+            espera = {"pendiente": "\n⏳ El cliente aún no confirma.", "espera_pago": "\n⏳ El cliente aún no paga."}.get(confirmacion, "")
+            pedido_proveedor.avisar_venta(f"🛒 Pedido web #{idp} (venta {idv}) de {nombre or 'cliente web'}: falta pedir al proveedor.{espera}",
+                                          preventas.GRUPO_INVENTARIO)
+        except Exception as e:
+            log(f"No se pudo avisar al grupo Inventario del pedido #{idp}: {e}")
     log(f"Pedido #{idp} → venta #{idv} (cliente {idc}{', nuevo' if nuevo_cli else ''}); alertas: {len(alertas)}")
     return idv
 

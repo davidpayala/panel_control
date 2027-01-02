@@ -14,6 +14,10 @@ recurrente/stock_proveedor.py (7:40 y 14:40); los movimientos de stock propio se
     ./inventario_cli.py cantidad SKU=N [SKU=N…]  # deja ese producto del pedido en N unidades en total
     ./inventario_cli.py quitar SKU [SKU…]      # lo saca del pedido
     ./inventario_cli.py enviar-zigma --autorizado "texto exacto del usuario"   # ENVÍA el pedido al grupo del proveedor
+            # si el pedido anterior aún no sale (sin moto), se SUMA a ese mismo pedido y a Zigma le llega como «por favor agregar…»
+    ./inventario_cli.py pedido-zigma [--pedido N]   # el pedido ya enviado que falta llegar, completo y para qué ventas es
+    ./inventario_cli.py ya-pedido SKU=CANT [SKU=CANT…] [--pedido N]   # anota lo que YA le pidieron a Zigma a mano, en su grupo; NO le escribe
+    ./inventario_cli.py agotado SKU[=CANT] [SKU…] [--pedido N]   # Zigma NO tiene algo ya pedido: lo saca del pedido y dice qué venta afecta
     ./inventario_cli.py en-camino [--pedido N]   # el motorizado ya va por el pedido enviado a Zigma: lo registra «En Camino» en Compras
     ./inventario_cli.py costo SKU=MONTO [SKU=MONTO…]  # costo unitario de compra (S/): pedido reciente y próximas compras
     ./inventario_cli.py por-recibir [--pedido N]   # pedido a Zigma en camino: qué trae, costo y para qué venta es
@@ -133,6 +137,30 @@ def en_camino(a):
     import pedido_proveedor
     try:
         print(pedido_proveedor.registrar_en_camino(a.pedido))
+    except ValueError as e:
+        sys.exit(str(e))
+
+
+def pedido_zigma(a):
+    import pedido_proveedor
+    try:
+        print(pedido_proveedor.ver_pedido(a.pedido))
+    except ValueError as e:
+        sys.exit(str(e))
+
+
+def ya_pedido(a):
+    import pedido_proveedor
+    try:
+        print(pedido_proveedor.ya_pedido(_items(a.items), a.pedido))
+    except ValueError as e:
+        sys.exit(str(e))
+
+
+def agotado(a):
+    import pedido_proveedor
+    try:
+        print(pedido_proveedor.agotado([_items([x])[0] if "=" in x else (x.strip().upper(), None) for x in a.items], a.pedido))
     except ValueError as e:
         sys.exit(str(e))
 
@@ -272,6 +300,9 @@ def main():
     p.set_defaults(f=lambda a: _cambiar([(x.strip().upper(), 0) for x in a.skus], "quitar"))
     p = sp.add_parser("enviar-zigma"); p.add_argument("--autorizado", required=True); p.set_defaults(f=enviar_zigma)
     p = sp.add_parser("en-camino"); p.add_argument("--pedido", type=int); p.set_defaults(f=en_camino)
+    p = sp.add_parser("pedido-zigma"); p.add_argument("--pedido", type=int); p.set_defaults(f=pedido_zigma)
+    p = sp.add_parser("ya-pedido"); p.add_argument("items", nargs="+"); p.add_argument("--pedido", type=int); p.set_defaults(f=ya_pedido)
+    p = sp.add_parser("agotado"); p.add_argument("items", nargs="+"); p.add_argument("--pedido", type=int); p.set_defaults(f=agotado)
     p = sp.add_parser("costo"); p.add_argument("items", nargs="+"); p.set_defaults(f=costo)
     p = sp.add_parser("por-recibir"); p.add_argument("--pedido", type=int); p.set_defaults(f=por_recibir)
     p = sp.add_parser("recibir"); p.add_argument("--autorizado", required=True); p.add_argument("--pedido", type=int)

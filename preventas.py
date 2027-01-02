@@ -350,6 +350,13 @@ def _detalle(c, id_venta, d, cantidad, descripcion, id_ubi):
          "st": round(cantidad * float(d["precio"]), 2), "inv": bool(d["es_inventario"]), "mac": d["macro_categoria"], "u": id_ubi}).scalar()
 
 
+def registrar_faltante(c, id_venta, id_detalle, sku, descripcion, cantidad, id_preventa=None):
+    """Lo vendido que hay que pedir al proveedor: entra solo a la lista de Zigma y, al recibirlo, se separa para la venta."""
+    c.execute(text("""INSERT INTO preventa_faltantes (id_preventa, id_venta, id_detalle, sku, descripcion, cantidad)
+                      VALUES (:p, :v, :d, :s, :desc, :c)"""),
+              {"p": id_preventa, "v": id_venta, "d": id_detalle, "s": sku, "desc": descripcion, "c": cantidad})
+
+
 def convertir(id_preventa, pagado, yape_id=None, por="panel", avisar=True, en_segundo_plano=True):
     """Crea la venta. pagado = lo que ya pagó (queda como adelanto). Devuelve dict con id_venta, pendiente y faltantes."""
     import fecha_entrega
@@ -390,9 +397,7 @@ def convertir(id_preventa, pagado, yape_id=None, por="panel", avisar=True, en_se
                     _detalle(c, id_venta, d, cant, d["descripcion"] + (f" (Ubi: {nom})" if nom else ""), id_ubi)
             if d["falta"]:
                 idd = _detalle(c, id_venta, d, d["falta"], d["descripcion"] + " (por pedir al proveedor)", None)
-                c.execute(text("""INSERT INTO preventa_faltantes (id_preventa, id_venta, id_detalle, sku, descripcion, cantidad)
-                                  VALUES (:p, :v, :d, :s, :desc, :c)"""),
-                          {"p": id_preventa, "v": id_venta, "d": idd, "s": d["sku"], "desc": d["descripcion"], "c": d["falta"]})
+                registrar_faltante(c, id_venta, idd, d["sku"], d["descripcion"], d["falta"], id_preventa)
                 faltantes.append({"sku": d["sku"], "descripcion": d["descripcion"], "cantidad": d["falta"], "proveedor": d["proveedor"]})
         try:            # cliente a «Venta» y, a los 10 minutos, confirmar o pedir sus datos de envío (envio_datos.py)
             import envio_datos
@@ -476,7 +481,7 @@ def entregar_faltante_en(c, id_faltante):
                          "recepción de la compra (Compras) para que entre al stock.")
     partes = _descontar(c, f["sku"], int(f["cantidad"]), f"Venta #{f['id_venta']} (llegó del proveedor)", f["id_cliente"])
     ubi = next((u for u, _, _ in partes if u), None)
-    c.execute(text("UPDATE DetalleVenta SET id_ubicacion = COALESCE(:u, id_ubicacion), descripcion = REPLACE(descripcion, "
+    c.execute(text("UPDATE DetalleVenta SET es_inventario = TRUE, id_ubicacion = COALESCE(:u, id_ubicacion), descripcion = REPLACE(descripcion, "
                    "' (por pedir al proveedor)', ' (llegó del proveedor)') WHERE id_detalle=:d"), {"u": ubi, "d": f["id_detalle"]})
     c.execute(text("UPDATE preventa_faltantes SET estado='entregado', actualizado=NOW() WHERE id=:i"), {"i": int(id_faltante)})
     return f

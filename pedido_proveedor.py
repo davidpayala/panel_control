@@ -12,6 +12,10 @@ Líquido de contacto (usuario, 23-dic): nunca debe faltar en la tienda. Si un ta
 está vendido), se recomienda pedir más: en la lista y con un aviso propio en «Inventario» (avisar_liquido, cada minuto
 desde agente_grupos.py, una vez por cada vez que se acaba). Es solo recomendación: no se agrega sola.
 
+Agregados (usuario, 2-ene-2027): mientras el pedido enviado no haya salido (sin moto), lo que se pida después se SUMA a ese
+mismo pedido en vez de abrir otro; «ya_pedido» anota lo que David escribió a mano en el grupo de Zigma y «agotado» saca lo que
+Zigma no tiene. vigilar_zigma() (cada minuto, desde agente_grupos.py) lee ese grupo y avisa en «Inventario».
+
 PEDIDO_PROVEEDOR_PRUEBA=1 → usa un borrador aparte y simula el envío.
 """
 import json
@@ -26,6 +30,7 @@ from database import engine
 
 GRUPO_ZIGMA = "120363317612792728@g.us"     # «Pedidos KMLentes - Zigma Lentes»
 LINEA_ZIGMA = "default"                     # solo la línea LENTES está en ese grupo
+TEL_DAVID = "986203398"                      # desde aquí David escribe a mano en el grupo de Zigma
 LIQUIDOS = ["7751030000173", "7751030000494",   # Solución Multimax 60ml y StarLens 120ml
             "EL065-A", "EL065-B", "EL065-C"]    # Líquido para Lentes FreshLady 60, 100 y 360ml
 LIQUIDO_MINIMO = 2                          # unidades que se recomiendan como mínimo
@@ -36,6 +41,7 @@ PEDIR_RECIBIDO = ("📦 Cuando llegue y lo revises, responde «recibido conforme
 PRECIOS_INICIALES = {"lente-sin-medida": 17, "lente-con-medida": 27, "estuche-simple": 0.50}   # usuario, 23-dic-2026
 VENTA_MAX_LENTE = 65                        # los lentes de más precio de venta son especiales: no usan la lista
 DIAS_CORREGIR_COSTO = 3                     # hasta cuándo un costo nuevo corrige también el pedido ya registrado
+DIAS_ABIERTO = 3                            # pedido enviado hace menos de esto y sin moto: lo nuevo se le suma
 DIAS_EN_CAMINO = 7                          # líquido pedido a Zigma hace menos de esto: ya viene, no se recomienda otra vez
 
 
@@ -95,12 +101,19 @@ def _faltantes(c, bloquear=False):
                      ).mappings().fetchall()
 
 
-def mensaje_zigma(lista):
+def _abierto(c, bloquear=False):
+    """Último pedido enviado que aún no sale de Zigma (sin moto registrada), o None."""
+    return c.execute(text("""SELECT * FROM pedidos_proveedor WHERE en_camino IS NULL AND recibido IS NULL
+                             AND enviado > NOW() - make_interval(days => :d) ORDER BY id DESC LIMIT 1""" + (" FOR UPDATE" if bloquear else "")),
+                     {"d": DIAS_ABIERTO}).mappings().fetchone()
+
+
+def mensaje_zigma(lista, agregado=False):
     """Lo que recibe el proveedor: saludo según la hora + la lista. La comparación «¿es la que se mostró?» usa solo la
     lista, para que el cambio de «Buenos días» a «Buenas tardes» no obligue a confirmar otra vez."""
     h = datetime.now().hour
     saludo = "Buenos días" if h < 12 else "Buenas tardes" if h < 19 else "Buenas noches"
-    return f"{saludo}, queríamos hacer este pedido:\n\n{lista}"
+    return f"{saludo}, " + ("por favor agregar a nuestro pedido:" if agregado else "queríamos hacer este pedido:") + f"\n\n{lista}"
 
 
 def nombre_linea(v):
@@ -225,8 +238,10 @@ def vista_previa():
         texto, items, agotados = _armar(c, falt, limpios, forzados)
         consultar = texto_consultar(por_consultar(c, items))
         liquido = liquido_por_pedir(c, limpios)
+        abierto = _abierto(c)
     if texto:
-        msg = ("📋 *Así se enviará a Zigma:*\n\n" + mensaje_zigma(texto)
+        msg = ("📋 *Así se enviará a Zigma" + (f" (se suma al pedido #{abierto['id']} del {abierto['enviado']:%d/%m}, que aún no sale)"
+                                                if abierto else "") + ":*\n\n" + mensaje_zigma(texto, bool(abierto))
                + "\n\n¿Agrego otros modelos o cambio algo? Si está bien, responde «conforme» y lo envío.")
     else:
         msg = "No hay nada para pedir a Zigma por ahora."
@@ -277,8 +292,40 @@ def cambiar(sku_cant, modo, aunque_agotado=False):
         _guardar(c, ajustes, forzados)
 
 
+def _marcar_pedidos(c, faltantes, items):
+    """Lo vendido que cubren esos items pasa a «pedido»; si la cantidad no alcanza, el resto sigue por pedir.
+    Devuelve lo que sobra (es para la tienda)."""
+    resta = dict(items)
+    for f in faltantes:
+        n = min(resta.get(f["sku"], 0), int(f["cantidad"]))
+        if n > 0:
+            resta[f["sku"]] -= n
+            c.execute(text("""UPDATE preventa_faltantes SET cantidad_pedida = cantidad_pedida + :n, actualizado = NOW(),
+                              estado = CASE WHEN cantidad_pedida + :n >= cantidad THEN 'pedido' ELSE estado END WHERE id = :i"""),
+                      {"n": n, "i": f["id"]})
+    return {s: n for s, n in resta.items() if n > 0}
+
+
+def _mas(a, b):
+    """Suma de dos {sku: cantidad}."""
+    return {s: int(a.get(s, 0)) + int(b.get(s, 0)) for s in [*a, *(x for x in b if x not in a)]}
+
+
+def _sumar_al_pedido(c, p, items, extras, texto=None, autorizado=None):
+    c.execute(text("""UPDATE pedidos_proveedor SET items = CAST(:i AS jsonb), extras = CAST(:x AS jsonb),
+                      texto = CONCAT_WS(E'\n\n', texto, CAST(:t AS text)), autorizado = CONCAT_WS(' | ', autorizado, CAST(:a AS text)) WHERE id = :id"""),
+              {"i": json.dumps(_mas(p["items"], items)), "x": json.dumps(_mas(p["extras"], extras)), "t": texto, "a": autorizado, "id": p["id"]})
+
+
+def _nuevo_pedido(c, items, extras, texto, autorizado):
+    return c.execute(text("INSERT INTO pedidos_proveedor (texto, items, autorizado, extras) "
+                          "VALUES (:t, CAST(:i AS jsonb), :a, CAST(:x AS jsonb)) RETURNING id"),
+                     {"t": texto, "i": json.dumps(items), "a": autorizado, "x": json.dumps(extras)}).scalar()
+
+
 def enviar(autorizado):
-    """Envía la lista al grupo de Zigma si es la misma que se mostró. ValueError si no se envió."""
+    """Envía la lista al grupo de Zigma si es la misma que se mostró. Si el último pedido aún no sale, se le suma.
+    ValueError si no se envió."""
     import grupos_wsp
     asegurar_tablas()
     prueba = _clave() == "prueba"
@@ -291,29 +338,261 @@ def enviar(autorizado):
         if texto != mostrado:
             raise ValueError("NO se envió: la lista cambió desde la última que se mostró (o aún no se había mostrado). "
                              "Muéstrala con «lista-zigma» y pide el «conforme» otra vez.")
-        mensaje = mensaje_zigma(texto)
+        abierto = _abierto(c, bloquear=True)
+        mensaje = mensaje_zigma(texto, bool(abierto))
         if prueba:
             return "(SIMULADO, no se envió nada) A Zigma le llegaría:\n\n" + mensaje + "\n\n" + PREGUNTA_MOTO
         ok, err = grupos_wsp.enviar_texto_grupo(GRUPO_ZIGMA, mensaje, LINEA_ZIGMA)
         if not ok:
             raise ValueError(f"WhatsApp no confirmó el envío ({err[:150]}). Puede que sí haya salido: que miren el grupo de "
                              "Zigma antes de volver a intentarlo, para no pedir doble.")
-        # Lo vendido que cubre este envío pasa a «pedido»; si se redujo la cantidad, lo que no alcanza sigue por pedir
-        resta = dict(items)
-        for f in falt:
-            n = min(resta.get(f["sku"], 0), int(f["cantidad"]))
-            if n > 0:
-                resta[f["sku"]] -= n
-                c.execute(text("""UPDATE preventa_faltantes SET cantidad_pedida = cantidad_pedida + :n, actualizado = NOW(),
-                                  estado = CASE WHEN cantidad_pedida + :n >= cantidad THEN 'pedido' ELSE estado END WHERE id = :i"""),
-                          {"n": n, "i": f["id"]})
-        c.execute(text("INSERT INTO pedidos_proveedor (texto, items, autorizado, extras) "
-                       "VALUES (:t, CAST(:i AS jsonb), :a, CAST(:x AS jsonb))"),
-                  {"t": mensaje, "i": json.dumps(items), "a": autorizado,
-                   "x": json.dumps({s: n for s, n in resta.items() if n > 0})})
+        extras = _marcar_pedidos(c, falt, items)
+        if abierto:
+            _sumar_al_pedido(c, abierto, items, extras, mensaje, autorizado)
+        else:
+            _nuevo_pedido(c, items, extras, mensaje, autorizado)
         c.execute(text("UPDATE pedido_proveedor_borrador SET ajustes = '{}', forzados = '[]', mostrado = NULL WHERE clave = :k"),
                   {"k": _clave()})
-    return "Enviado al grupo de Zigma:\n\n" + mensaje + "\n\n" + PREGUNTA_MOTO
+        completo = f"\n\n{texto_pedido(c, abierto['id'])}" if abierto else ""
+    return "Enviado al grupo de Zigma:\n\n" + mensaje + completo + "\n\n" + PREGUNTA_MOTO
+
+
+# ------------------------------------------------------------------ cambios a un pedido ya enviado
+def _pedido_vivo(c, id_pedido=None):
+    """Pedido enviado que aún no se recibe (el más nuevo), bloqueado, o None."""
+    return c.execute(text("""SELECT * FROM pedidos_proveedor WHERE recibido IS NULL AND (CAST(:i AS int) = id OR (CAST(:i AS int) IS NULL
+                             AND (en_camino IS NOT NULL OR enviado > NOW() - make_interval(days => :d)))) ORDER BY id DESC LIMIT 1 FOR UPDATE"""),
+                     {"i": id_pedido, "d": DIAS_ABIERTO}).mappings().fetchone()
+
+
+def texto_pedido(c, id_pedido):
+    """El pedido completo como está ahora, con lo que es para clientes."""
+    import cotizacion_cli
+    p = c.execute(text("SELECT * FROM pedidos_proveedor WHERE id = :i"), {"i": id_pedido}).mappings().fetchone()
+    estado = "recibido" if p["recibido"] else "en camino" if p["en_camino"] else "aún no sale"
+    lineas = []
+    for s, n in p["items"].items():
+        v = cotizacion_cli.info_sku(c, s)
+        lineas.append(f"* {n}u {nombre_linea(v) if v else s}")
+    msg = f"📦 *Pedido #{p['id']} a Zigma completo* ({sum(p['items'].values())}u, {estado}):\n" + ("\n".join(lineas) or "(vacío)")
+    if not p["recibido"]:
+        ventas = {}
+        for f in _reservas(c, p["items"]):
+            ventas.setdefault((f["id_venta"], f["cliente"]), []).append(f"{f['cantidad']}u {f['sku']}")
+        if ventas:
+            msg += "\n\n*Para clientes:*\n" + "\n".join(f"• Venta {v} de {cli}: {', '.join(x)}" for (v, cli), x in ventas.items())
+    return msg
+
+
+def ver_pedido(id_pedido=None):
+    asegurar_tablas()
+    with engine.begin() as c:
+        p = _pedido_vivo(c, id_pedido)
+        if not p and not id_pedido:
+            raise ValueError("No hay ningún pedido a Zigma pendiente de llegar.")
+        if not p and not c.execute(text("SELECT 1 FROM pedidos_proveedor WHERE id = :i"), {"i": id_pedido}).scalar():
+            raise ValueError(f"No existe el pedido #{id_pedido}.")
+        return texto_pedido(c, id_pedido or p["id"])
+
+
+def ya_pedido(sku_cant, id_pedido=None, nota="agregado a mano en el grupo de Zigma"):
+    """Anota en el pedido lo que YA se le pidió a Zigma por fuera del panel. NO le escribe a Zigma. Cubre primero lo vendido
+    por pedir y lo que estaba en la lista. Sin pedido pendiente, crea uno."""
+    import cotizacion_cli
+    _solo_real()
+    asegurar_tablas()
+    with engine.begin() as c:
+        ajustes, forzados, _ = _borrador(c, bloquear=True)
+        items = {}
+        for sku, n in sku_cant:
+            v = cotizacion_cli.info_sku(c, sku)
+            if not v:
+                raise ValueError(f"El SKU {sku} no existe en el panel. No se cambió nada.")
+            items[v["sku"]] = items.get(v["sku"], 0) + int(n)
+        p = _pedido_vivo(c, id_pedido)
+        if id_pedido and not p:
+            raise ValueError(f"El pedido #{id_pedido} no existe o ya se recibió. No se cambió nada.")
+        extras = _marcar_pedidos(c, _faltantes(c, bloquear=True), items)
+        for s, n in extras.items():             # lo que esperaba en la lista para la tienda ya está pedido
+            if int(ajustes.get(s, 0)) > 0:
+                ajustes[s] = max(int(ajustes[s]) - n, 0)
+                if not ajustes[s]:
+                    del ajustes[s]
+                    forzados.discard(s)
+        _guardar(c, ajustes, forzados)
+        if p:
+            _sumar_al_pedido(c, p, items, extras, autorizado=nota)
+            id_p = p["id"]
+            if p["en_camino"]:
+                precios = _precios(c)
+                for s, n in items.items():
+                    _sumar_en_camino(c, s, n, p["nota_compra"], precios)
+        else:
+            id_p = _nuevo_pedido(c, items, extras, f"({nota})", nota)
+        msg = f"✅ Anotado en el pedido #{id_p}: " + ", ".join(f"{n}u {s}" for s, n in items.items()) + "\n\n" + texto_pedido(c, id_p)
+        if not (p and p["en_camino"]):
+            msg += "\n\n" + PREGUNTA_MOTO
+    return msg
+
+
+def agotado(sku_cant, id_pedido=None):
+    """Zigma no tiene algo ya pedido: sale del pedido (y de «En Camino» y de la deuda, si ya estaba registrado). sku_cant:
+    [(sku, n o None = todo)]. Lo que era para un cliente vuelve a «por pedir» y se avisa de qué venta es. El stock del
+    proveedor queda en 0 (la web deja de ofrecerlo) hasta la próxima lectura de su hoja."""
+    import cotizacion_cli
+    import vencimientos as venc
+    _solo_real()
+    asegurar_tablas()
+    hechos, afectadas = [], []
+    with engine.begin() as c:
+        p = _pedido_vivo(c, id_pedido)
+        if not p:
+            raise ValueError("No hay ningún pedido a Zigma pendiente de llegar.")
+        items, extras, recibidos = dict(p["items"]), dict(p["extras"]), p["recibidos"]
+        for sku, n in sku_cant:
+            v = cotizacion_cli.info_sku(c, sku)
+            s = v["sku"] if v else sku
+            queda = int(items.get(s, 0)) - int(recibidos.get(s, 0))
+            n = n or queda
+            if queda <= 0 or n > queda:
+                raise ValueError(f"El pedido #{p['id']} tiene {max(queda, 0)}u de {s} por llegar. No se cambió nada.")
+            items[s] = int(items[s]) - n
+            if not items[s]:
+                del items[s]
+            de_tienda = min(int(extras.get(s, 0)), n)   # primero se descuenta lo que era para la tienda
+            extras[s] = int(extras.get(s, 0)) - de_tienda
+            if not extras[s]:
+                del extras[s]
+            resto = n - de_tienda
+            for f in c.execute(text("""SELECT f.id, f.cantidad_pedida, f.cantidad, f.estado, f.id_venta, TRIM(cl.nombre_corto) AS cliente
+                                       FROM preventa_faltantes f JOIN ventas ve ON ve.id_venta = f.id_venta JOIN clientes cl ON cl.id_cliente = ve.id_cliente
+                                       WHERE f.sku = :s AND NOT ve.anulado AND (f.estado = 'pedido' OR (f.estado = 'por_pedir' AND f.cantidad_pedida > 0))
+                                       ORDER BY f.creado DESC, f.id DESC FOR UPDATE OF f"""), {"s": s}).mappings().fetchall():
+                pedida = int(f["cantidad_pedida"]) or int(f["cantidad"])    # «Ya lo pedí» del panel no llena cantidad_pedida
+                k = min(pedida, resto)
+                if k <= 0:
+                    break
+                resto -= k
+                c.execute(text("UPDATE preventa_faltantes SET cantidad_pedida = :q, estado = 'por_pedir', actualizado = NOW() WHERE id = :i"),
+                          {"q": pedida - k, "i": f["id"]})
+                afectadas.append(f"• Venta {f['id_venta']} de {f['cliente']}: {k}u {v['descripcion'] if v else s}")
+            if p["en_camino"]:
+                _restar_en_camino(c, s, n, p["nota_compra"])
+                if not c.execute(text("SELECT COALESCE(stock_transito, 0) FROM variantes WHERE sku = :s"), {"s": s}).scalar():
+                    venc.asegurar_tabla_transito(c)
+                    venc.cerrar_en_camino(c, s)
+            c.execute(text("UPDATE variantes SET stock_externo = 0 WHERE sku = :s"), {"s": s})
+            hechos.append((s, f"* {n}u {nombre_linea(v) if v else s}"))
+        listo = all(int(recibidos.get(s, 0)) >= int(n) for s, n in items.items())      # no queda nada por llegar
+        c.execute(text("UPDATE pedidos_proveedor SET items = CAST(:i AS jsonb), extras = CAST(:x AS jsonb), "
+                       "recibido = CASE WHEN :ok THEN NOW() END WHERE id = :id"),
+                  {"i": json.dumps(items), "x": json.dumps(extras), "ok": listo, "id": p["id"]})
+        msg = f"❌ *Agotado, sale del pedido #{p['id']}:*\n" + "\n".join(x for _, x in hechos)
+        if afectadas:
+            msg += "\n\n⚠️ *Era para un cliente* (ofrécele otro modelo):\n" + "\n".join(afectadas)
+        msg += "\n\n" + (texto_pedido(c, p["id"]) if items else "El pedido quedó vacío: no hay nada por traer.")
+        if items and not listo and not p["en_camino"]:
+            msg += "\n\n" + PREGUNTA_MOTO
+    _actualizar_web([s for s, _ in hechos], [])
+    return msg
+
+
+# ------------------------------------------------------------------ lo que se escribe a mano en el grupo de Zigma
+RE_LINEA = re.compile(r"^\s*[*•·-]?\s*(\d{1,2})\s*(?:u|und|unid|unidades|x)?\.?\s+(\S.*?)\s*$", re.I)
+RE_AGOTADO = re.compile(r"agotad|no (?:hay|tengo|tenemos|queda|contamos)|sin stock|se acab", re.I)
+
+
+def _sku_de_linea(c, nombre):
+    """SKU de «FreshLady Astral - Sight Brown (NL196A)» o de un «Nombre Proveedor» exacto; None si no es seguro."""
+    import cotizacion_cli
+    for t in re.findall(r"[A-Z0-9][A-Z0-9-]{4,}", nombre.upper())[::-1]:
+        if re.search(r"\d", t) and (v := cotizacion_cli.info_sku(c, t)):
+            return v["sku"]
+    filas = c.execute(text("""SELECT v.sku FROM productos p JOIN variantes v USING (id_producto)
+                              WHERE LOWER(TRIM(p.nombre_proveedor)) = LOWER(:n) AND v.sku !~ '-(?!0000)[0-9]{4}$'"""),
+                      {"n": nombre.strip()}).fetchall()
+    return filas[0][0] if len(filas) == 1 else None
+
+
+def _palabras(t):
+    return set(re.findall(r"[a-z0-9]{2,}", t.lower()))
+
+
+def leer_mensaje_zigma(c, contenido, de_david, items):
+    """→ (pedido a mano [(sku, n)], líneas de lista sin SKU claro, agotados [sku], habla de agotados)."""
+    a_mano, dudosas = [], []
+    if de_david:
+        for l in contenido.splitlines():
+            m = RE_LINEA.match(l)
+            if not m:
+                continue
+            sku = _sku_de_linea(c, m.group(2))
+            if sku:
+                a_mano.append((sku, int(m.group(1))))
+            elif l.strip()[:1] in "*•-":
+                dudosas.append(l.strip())
+        return a_mano, dudosas, [], False
+    if not RE_AGOTADO.search(contenido):
+        return [], [], [], False
+    import cotizacion_cli
+    sin = []
+    for s in items:
+        v = cotizacion_cli.info_sku(c, s)
+        dichas = _palabras(contenido)
+        if s.lower() in contenido.lower() or (v and any(
+                n and _palabras(n) <= dichas for n in (v["nombre_proveedor"], v["descripcion"], f"{v['modelo'] or ''} {v['nombre'] or ''}"))):
+            sin.append(s)
+    return [], [], sin, True
+
+
+def vigilar_zigma(grupo_inventario):
+    """Mensajes nuevos del grupo de Zigma: lo que David agregó a mano se suma solo al pedido si no hay duda (se avisa);
+    lo dudoso y lo agotado se pregunta en «Inventario»."""
+    import grupos_wsp
+    import cotizacion_cli
+    clave = "zigma_ultimo_mensaje"
+    with engine.begin() as c:
+        ultimo = c.execute(text("SELECT valor FROM ajustes WHERE clave = :k FOR UPDATE"), {"k": clave}).scalar()
+        msgs = c.execute(text("""SELECT id_mensaje, contenido, participante_tel, participante_nombre FROM mensajes_grupo
+                                 WHERE grupo_id = :g AND id_mensaje > :u AND tipo = 'ENTRANTE' ORDER BY id_mensaje"""),
+                         {"g": GRUPO_ZIGMA, "u": int(ultimo or 0)}).mappings().fetchall() if ultimo else []
+        if ultimo and not msgs:
+            return
+        # se da por leído antes de actuar: si algo falla, mejor un aviso menos que sumar dos veces
+        maximo = msgs[-1]["id_mensaje"] if msgs else c.execute(
+            text("SELECT COALESCE(MAX(id_mensaje), 0) FROM mensajes_grupo WHERE grupo_id = :g"), {"g": GRUPO_ZIGMA}).scalar()
+        c.execute(text("INSERT INTO ajustes (clave, valor) VALUES (:k, :v) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor"),
+                  {"k": clave, "v": str(maximo)})
+    for m in msgs:
+        cont = m["contenido"] or ""
+        with engine.begin() as c:
+            p = _pedido_vivo(c)
+            david = str(m["participante_tel"] or "").endswith(TEL_DAVID)
+            a_mano, dudosas, sin, habla = leer_mensaje_zigma(c, cont, david, p["items"] if p else {})
+            nombres = {s: nombre_linea(cotizacion_cli.info_sku(c, s)) for s in [*sin, *(x for x, _ in a_mano)]}
+        cita = "«" + re.sub(r"\s+", " ", cont).strip()[:200] + "»"
+        aviso = None
+        if a_mano or dudosas:
+            lista = "\n".join([f"* {n}u {nombres[s]}" + ("" if s in nombres[s] else f" · {s}") for s, n in a_mano] + [f"{x}  ❓" for x in dudosas])
+            if p and not p["en_camino"] and not dudosas and not any(s in p["items"] for s, _ in a_mano):
+                try:
+                    hecho = ya_pedido(a_mano, p["id"])
+                except Exception as e:
+                    print(f"[pedido_proveedor] agregado a mano: {type(e).__name__}: {e}", file=sys.stderr)
+                    hecho = f"⚠️ No lo pude anotar solo. Respóndeme «súmalo al pedido #{p['id']}»."
+                aviso = "👀 *Vi que agregaste esto en el grupo de Zigma:*\n" + lista + "\n\n" + hecho
+            else:
+                aviso = ("👀 *Vi esto en el grupo de Zigma:*\n" + lista + "\n\n"
+                         + (f"¿Lo sumo al pedido #{p['id']}" + (", que ya viene en camino" if p["en_camino"] else "") + "?"
+                            if p else "No tengo un pedido pendiente de llegar. ¿Lo anoto como pedido nuevo?")
+                         + " Responde «sí, súmalo»" + (" y dime el SKU de lo marcado con ❓." if dudosas else ".")
+                         + ("\n(Ojo: parte de esto ya está en el pedido.)" if p and any(s in p["items"] for s, _ in a_mano) else ""))
+        elif habla and p:
+            aviso = f"⚠️ *Zigma avisa:* {cita}\n\n" + (
+                f"¿Saco esto del pedido #{p['id']}? Responde «sí, sácalo».\n" + "\n".join(f"* {p['items'][s]}u {nombres[s]}" + ("" if s in nombres[s] else f" · {s}") for s in sin)
+                if sin else f"Dime qué producto saco del pedido #{p['id']}.")
+        if aviso:
+            grupos_wsp.enviar_a_grupo(grupo_inventario, aviso)
 
 
 def avisar_venta(encabezado, grupo_inventario):
@@ -356,14 +635,52 @@ def _solo_real():
         raise ValueError("(MODO PRUEBA) No se registró nada: esta acción cambia datos reales.")
 
 
+def _precios(c):
+    return {r.tipo: r.costo for r in c.execute(text("SELECT tipo, costo FROM precios_zigma"))}
+
+
+def _sumar_en_camino(c, sku, n, nota, precios):
+    """Un producto a «En Camino» con su movimiento de compra. Devuelve (info, costo unitario)."""
+    import cotizacion_cli
+    v = c.execute(text("SELECT COALESCE(stock_transito, 0) AS camino, COALESCE(costo_compra, 0) AS costo FROM variantes "
+                       "WHERE sku = :s FOR UPDATE"), {"s": sku}).fetchone()
+    if not v:
+        raise ValueError(f"El SKU {sku} ya no existe en el panel. No se registró nada.")
+    info = cotizacion_cli.info_sku(c, sku)
+    costo = precios.get(tipo_precio(info), v.costo)
+    c.execute(text("UPDATE variantes SET stock_transito = COALESCE(stock_transito, 0) + :n, costo_compra = :c WHERE sku = :s"),
+              {"n": n, "c": costo, "s": sku})
+    c.execute(text("""INSERT INTO movimientos (sku, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, costo_unitario, nota, fecha)
+                      VALUES (:s, 'PEDIDO_IMPORT', :n, :a, :d, :c, :nota, NOW())"""),
+              {"s": sku, "n": n, "a": v.camino, "d": v.camino + n, "c": costo, "nota": nota})
+    return info, costo
+
+
+def _restar_en_camino(c, sku, n, nota):
+    """Quita unidades que no vendrán: baja «En Camino» y la compra registrada (así no cuentan en la deuda con Zigma)."""
+    camino = c.execute(text("SELECT COALESCE(stock_transito, 0) FROM variantes WHERE sku = :s FOR UPDATE"), {"s": sku}).scalar() or 0
+    if camino < n:
+        raise ValueError(f"De {sku} figuran {camino}u en camino: quizá ya se recibió en el panel. No se cambió nada.")
+    c.execute(text("UPDATE variantes SET stock_transito = stock_transito - :n WHERE sku = :s"), {"n": n, "s": sku})
+    for m in c.execute(text("""SELECT id, cantidad FROM movimientos WHERE sku = :s AND tipo_movimiento = 'PEDIDO_IMPORT' AND nota = :nota
+                               ORDER BY id DESC FOR UPDATE"""), {"s": sku, "nota": nota}).fetchall():
+        k = min(n, int(m.cantidad))
+        n -= k
+        if k == int(m.cantidad):
+            c.execute(text("DELETE FROM movimientos WHERE id = :i"), {"i": m.id})
+        elif k:
+            c.execute(text("UPDATE movimientos SET cantidad = cantidad - :k, stock_nuevo = stock_nuevo - :k WHERE id = :i"), {"k": k, "i": m.id})
+        if not n:
+            break
+
+
 def registrar_en_camino(id_pedido=None, preguntar_moto=True):
     """El motorizado ya va por el pedido: suma cada producto a «En Camino», igual que Compras → Registrar Pedido (mismo
     movimiento PEDIDO_IMPORT). La nota agrupa todo el pedido para recibirlo junto. Una sola vez por pedido."""
-    import cotizacion_cli
     _solo_real()
     asegurar_tablas()
     with engine.begin() as c:
-        ps = c.execute(text("""SELECT * FROM pedidos_proveedor WHERE en_camino IS NULL AND (CAST(:i AS int) IS NULL OR id = :i)
+        ps = c.execute(text("""SELECT * FROM pedidos_proveedor WHERE en_camino IS NULL AND recibido IS NULL AND (CAST(:i AS int) IS NULL OR id = :i)
                                ORDER BY id FOR UPDATE"""), {"i": id_pedido}).mappings().fetchall()
         if not ps:
             raise ValueError("No hay ningún pedido enviado a Zigma sin registrar en camino.")
@@ -373,19 +690,9 @@ def registrar_en_camino(id_pedido=None, preguntar_moto=True):
         p = ps[0]
         nota = f"Zigma {p['enviado']:%d/%m} (pedido #{p['id']})"
         lineas, sin_costo = [], []
-        precios = {r.tipo: r.costo for r in c.execute(text("SELECT tipo, costo FROM precios_zigma"))}
+        precios = _precios(c)
         for sku, n in p["items"].items():
-            v = c.execute(text("SELECT COALESCE(stock_transito, 0) AS camino, COALESCE(costo_compra, 0) AS costo FROM variantes "
-                               "WHERE sku = :s FOR UPDATE"), {"s": sku}).fetchone()
-            if not v:
-                raise ValueError(f"El SKU {sku} ya no existe en el panel. No se registró nada.")
-            info = cotizacion_cli.info_sku(c, sku)
-            costo = precios.get(tipo_precio(info), v.costo)
-            c.execute(text("UPDATE variantes SET stock_transito = COALESCE(stock_transito, 0) + :n, costo_compra = :c WHERE sku = :s"),
-                      {"n": n, "c": costo, "s": sku})
-            c.execute(text("""INSERT INTO movimientos (sku, tipo_movimiento, cantidad, stock_anterior, stock_nuevo, costo_unitario, nota, fecha)
-                              VALUES (:s, 'PEDIDO_IMPORT', :n, :a, :d, :c, :nota, NOW())"""),
-                      {"s": sku, "n": n, "a": v.camino, "d": v.camino + n, "c": costo, "nota": nota})
+            info, costo = _sumar_en_camino(c, sku, n, nota, precios)
             nombre = nombre_linea(info)
             lineas.append(f"* {n}u {nombre}" + (f" · S/{costo:.2f} c/u" if costo else ""))
             if not costo:
@@ -642,14 +949,14 @@ def anotar_motorizado(monto, id_pedido=None):
     asegurar_tablas()
     previo = ""
     with engine.connect() as c:
-        u = c.execute(text("""SELECT id, en_camino FROM pedidos_proveedor WHERE CAST(:i AS int) IS NULL OR id = :i
+        u = c.execute(text("""SELECT id, en_camino FROM pedidos_proveedor WHERE (CAST(:i AS int) IS NULL OR id = :i) AND items <> '{}'
                               ORDER BY id DESC LIMIT 1"""), {"i": id_pedido}).fetchone()
     if u and not u.en_camino:
         previo = registrar_en_camino(u.id, preguntar_moto=False) + "\n\n"
         id_pedido = u.id
     with engine.begin() as c:
         p = c.execute(text("""SELECT id, nota_compra, date(en_camino) AS dia FROM pedidos_proveedor
-                              WHERE CAST(:i AS int) IS NULL OR id = :i ORDER BY id DESC LIMIT 1"""), {"i": id_pedido}).fetchone()
+                              WHERE (CAST(:i AS int) IS NULL OR id = :i) AND items <> '{}' ORDER BY id DESC LIMIT 1"""), {"i": id_pedido}).fetchone()
         if not p:
             raise ValueError("No encuentro ese pedido a Zigma.")
         guardar_motorizado(c, p.dia, p.nota_compra, monto)
